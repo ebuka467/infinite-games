@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 
 // The preview must accept its real host/origin (hosted sandbox previews, LAN devices).
@@ -10,7 +11,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
       output: {
-        manualChunks(id) {
+        manualChunks(id: string) {
           if (id.includes('/node_modules/@dimforge/rapier3d-compat/')) return 'rapier';
           if (id.includes('/node_modules/three/examples/')) return 'three-addons';
           if (id.includes('/node_modules/three/')) return 'three';
@@ -24,4 +25,4 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     testTimeout: 60000
   }
-} as any);
+});

@@ -21,6 +21,10 @@ export class Physics {
   }
   static async create(): Promise<Physics> { await RAPIER.init(); return new Physics(); }
   step() { this.world.step(); }
+  /** Collider → gameplay tag (building id, vehicle id, prop id…). */
+  readonly tags = new Map<number, Record<string, unknown>>();
+  tag(c: RAPIER.Collider, data: Record<string, unknown>) { this.tags.set(c.handle, data); }
+  tagOf(c: RAPIER.Collider): Record<string, unknown> | undefined { return this.tags.get(c.handle); }
 
   staticBox(x: number, y: number, z: number, hx: number, hy: number, hz: number, rotY = 0, friction = 0.9): RAPIER.Collider {
     const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(friction).setCollisionGroups(groups(GROUP_WORLD, ALL));
@@ -37,7 +41,7 @@ export class Physics {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z));
     return this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL)), body);
   }
-  removeCollider(c: RAPIER.Collider) { const body = c.parent(); this.world.removeCollider(c, false); if (body && body.numColliders() === 0 && body.isFixed()) this.world.removeRigidBody(body); }
+  removeCollider(c: RAPIER.Collider) { this.tags.delete(c.handle); const body = c.parent(); this.world.removeCollider(c, false); if (body && body.numColliders() === 0 && body.isFixed()) this.world.removeRigidBody(body); }
   removeBody(b: RAPIER.RigidBody) { this.world.removeRigidBody(b); }
 
   /** Ray down from (x, fromY, z); returns hit y or null. */

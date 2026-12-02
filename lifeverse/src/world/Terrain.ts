@@ -208,6 +208,18 @@ export class Terrain {
     return h;
   }
 
+  /** The lot (building footprint + margin) covering a point, if any. */
+  lotAt(x: number, z: number, margin = 1.5): Lot | null {
+    const lots = this.lotGrid.get(this.key(Math.floor(x / GRID), Math.floor(z / GRID)));
+    if (!lots) return null;
+    for (const lot of lots) {
+      const dx = x - lot.x, dz = z - lot.z; const c = Math.cos(lot.rot), s = Math.sin(lot.rot);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) <= lot.hw + margin && Math.abs(lz) <= lot.hd + margin) return lot;
+    }
+    return null;
+  }
+
   /** Cached height on a 1 m lattice for frequent gameplay queries. */
   heightCached(x: number, z: number): number {
     const ix = Math.round(x), iz = Math.round(z), k = (ix + 8192) * 16384 + (iz + 8192);

@@ -1,0 +1,408 @@
+/**
+ * Procedural façade generator. Every building is built from faceted boxes/quads with vertex
+ * colours (solid) plus emissive quads (windows, signs, neon). Deterministic per building seed.
+ */
+import * as THREE from 'three';
+import { Rng } from '../core/Random';
+import type { PlacedBuilding } from '../world/CityPlan';
+import type { DistrictId } from '../world/WorldMap';
+import { box, quad, cylinder, cone, sphere, gableRoof, hipRoof, taperedBox, place, withColor, facet } from './Geo';
+
+export interface BuildingParts {
+  solid: THREE.BufferGeometry[]; emissive: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[];
+  /** local-space colliders (x,y,z centre; half extents) rotated with the building */
+  colliders: { x: number; y: number; z: number; hx: number; hy: number; hz: number }[];
+  /** door gap half width (local X around 0) and height */
+  door: { halfWidth: number; height: number };
+  height: number;
+  /** named animated sub-objects (windmill blades, radar) with local transform */
+  animated: { kind: 'windmill' | 'radar' | 'beacon'; x: number; y: number; z: number }[];
+}
+
+interface Palette { walls: string[]; trims: string[]; roofs: string[]; accent: string[] }
+const PALETTES: Record<DistrictId | 'default', Palette> = {
+  'sunset-bay': { walls: ['#f3e2c4', '#f6d5b0', '#e9c8a6', '#f2e8d8', '#dfe9e2', '#f7e6a8', '#e8d2d8'], trims: ['#ffffff', '#f7f3ea', '#d9c9a8'], roofs: ['#8c4a3c', '#a65d4a', '#6b5b4e', '#5b6b7a', '#7a4f3f'], accent: ['#3f8ad1', '#e86a4a', '#f2b544', '#3bb273'] },
+  capital: { walls: ['#d8cfbd', '#cfc3ad', '#e2dccd', '#c9bfab', '#b9ad96'], trims: ['#efe9dc', '#f5f0e6'], roofs: ['#6c6f73', '#5b5f66', '#8a7f6a'], accent: ['#1f4e79', '#8c2f2f', '#b08d57'] },
+  'ny-quarter': { walls: ['#8b5a44', '#9c6b4e', '#6f6a66', '#7f7a74', '#a7a29a', '#5d5955', '#b1876b'], trims: ['#d9d4cc', '#9c948a'], roofs: ['#4a4845', '#5a5753'], accent: ['#e9d26a', '#d94f4f', '#3a86ff'] },
+  'tokyo-street': { walls: ['#e9e4dc', '#d6d1c8', '#bfc5cc', '#f0e7d9', '#cdd5d0', '#e7d9d0'], trims: ['#333740', '#8e8a84'], roofs: ['#3b3f47', '#51565e'], accent: ['#ff5fa2', '#4cc9f0', '#ffd166', '#06d6a0', '#ff8a3d'] },
+  'venice-canals': { walls: ['#d9915e', '#c9704e', '#e0b377', '#b35a46', '#e6c79a', '#c88a6a', '#a95b52'], trims: ['#f1e6d0', '#e8d9bf'], roofs: ['#9b4a2f', '#a85536', '#8d4630'], accent: ['#2d6a4f', '#1d4e89', '#7b3f3f'] },
+  'village-farm': { walls: ['#d8c9ad', '#c7b69a', '#e3d6bd', '#a89880', '#f0e6d2'], trims: ['#6f5b45', '#8a7458'], roofs: ['#7a5a3e', '#8c6a4a', '#5f4a37', '#6b6b5b'], accent: ['#8c2f2f', '#2d6a4f'] },
+  'pine-wilderness': { walls: ['#8a6a4a', '#7a5a3e', '#9a7b5c'], trims: ['#5a4030'], roofs: ['#4a3a2e', '#3f5a3a'], accent: ['#a53a2a'] },
+  'sunset-airport': { walls: ['#d7dbe0', '#c3c8cf', '#e4e7ea'], trims: ['#2c3e50'], roofs: ['#8a8f96'], accent: ['#2a6fdb', '#f2b544'] },
+  'sunset-port': { walls: ['#9aa3a8', '#7d868c', '#b8bcbf', '#8c7f73', '#5f6b73'], trims: ['#d8dcdf'], roofs: ['#4f5861', '#6a7076'], accent: ['#e04b3a', '#f2b544', '#2a6fdb'] },
+  'rail-yard': { walls: ['#8f7f6f', '#7a6e63', '#a69684'], trims: ['#d3c9bb'], roofs: ['#5a524b'], accent: ['#c93c2e'] },
+  highway: { walls: ['#cfc8bc', '#b8b1a6'], trims: ['#efe9dc'], roofs: ['#6c6f73'], accent: ['#e04b3a'] },
+  default: { walls: ['#d8cfbd'], trims: ['#efe9dc'], roofs: ['#6c6f73'], accent: ['#3a86ff'] }
+};
+
+const WINDOW_DARK = '#1b2838', WINDOW_LIT = '#ffd98a', WINDOW_COOL = '#cfe6ff', GLASS_DAY = '#56809c';
+
+export function buildBuilding(b: PlacedBuilding): BuildingParts {
+  const rng = new Rng(b.seed);
+  const pal = PALETTES[b.district] ?? PALETTES.default;
+  const parts: BuildingParts = { solid: [], emissive: [], glass: [], colliders: [], door: { halfWidth: 0.9, height: 2.3 }, height: 0, animated: [] };
+  switch (b.type.look) {
+    case 'house': genHouse(b, rng, pal, parts); break;
+    case 'civic': genCivic(b, rng, pal, parts); break;
+    case 'commercial': genCommercial(b, rng, pal, parts); break;
+    case 'tower': genTower(b, rng, pal, parts); break;
+    case 'industrial': genIndustrial(b, rng, pal, parts); break;
+    case 'special': genSpecial(b, rng, pal, parts); break;
+  }
+  return parts;
+}
+
+/* ───────────── helpers ───────────── */
+
+/** Walls of one floor as four slabs; the front slab (local +Z) gets a door gap when `doorGap` > 0. */
+function wallsWithDoor(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string, doorGap: number, doorH: number, thickness = 0.35) {
+  const t = thickness;
+  // back
+  parts.solid.push(box(hw * 2, h, t, color, 0, y0 + h / 2, -hd + t / 2));
+  // sides
+  parts.solid.push(box(t, h, hd * 2, color, -hw + t / 2, y0 + h / 2, 0), box(t, h, hd * 2, color, hw - t / 2, y0 + h / 2, 0));
+  parts.colliders.push({ x: 0, y: y0 + h / 2, z: -hd + t / 2, hx: hw, hy: h / 2, hz: t / 2 }, { x: -hw + t / 2, y: y0 + h / 2, z: 0, hx: t / 2, hy: h / 2, hz: hd }, { x: hw - t / 2, y: y0 + h / 2, z: 0, hx: t / 2, hy: h / 2, hz: hd });
+  if (doorGap > 0) {
+    const sideW = hw - doorGap;
+    parts.solid.push(box(sideW, h, t, color, -doorGap - sideW / 2, y0 + h / 2, hd - t / 2), box(sideW, h, t, color, doorGap + sideW / 2, y0 + h / 2, hd - t / 2));
+    parts.colliders.push({ x: -doorGap - sideW / 2, y: y0 + h / 2, z: hd - t / 2, hx: sideW / 2, hy: h / 2, hz: t / 2 }, { x: doorGap + sideW / 2, y: y0 + h / 2, z: hd - t / 2, hx: sideW / 2, hy: h / 2, hz: t / 2 });
+    const lintelH = h - doorH; if (lintelH > 0.05) { parts.solid.push(box(doorGap * 2, lintelH, t, color, 0, y0 + doorH + lintelH / 2, hd - t / 2)); parts.colliders.push({ x: 0, y: y0 + doorH + lintelH / 2, z: hd - t / 2, hx: doorGap, hy: lintelH / 2, hz: t / 2 }); }
+    // frame
+    parts.solid.push(box(doorGap * 2 + 0.3, 0.15, t + 0.1, '#3b2f26', 0, y0 + doorH + 0.07, hd - t / 2), box(0.15, doorH, t + 0.1, '#3b2f26', -doorGap - 0.07, y0 + doorH / 2, hd - t / 2), box(0.15, doorH, t + 0.1, '#3b2f26', doorGap + 0.07, y0 + doorH / 2, hd - t / 2));
+  } else {
+    parts.solid.push(box(hw * 2, h, t, color, 0, y0 + h / 2, hd - t / 2));
+    parts.colliders.push({ x: 0, y: y0 + h / 2, z: hd - t / 2, hx: hw, hy: h / 2, hz: t / 2 });
+  }
+}
+
+/** Solid block for upper floors (single collider). */
+function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string) {
+  parts.solid.push(box(hw * 2, h, hd * 2, color, 0, y0 + h / 2, 0));
+  parts.colliders.push({ x: 0, y: y0 + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd });
+}
+
+/** Windows on a face. `face` 0=+Z front,1=-Z back,2=+X,3=-X. */
+function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false) {
+  const len = face < 2 ? hw * 2 : hd * 2;
+  const count = Math.max(1, Math.floor((len - 1.2) / spacing));
+  const start = -((count - 1) * spacing) / 2;
+  for (let i = 0; i < count; i++) {
+    const u = start + i * spacing;
+    if (skipCentre > 0 && Math.abs(u) < skipCentre) continue;
+    const lit = rng.chance(litChance);
+    const col = lit ? (cool ? WINDOW_COOL : WINDOW_LIT) : WINDOW_DARK;
+    let x = 0, z = 0, rot = 0;
+    if (face === 0) { x = u; z = hd + 0.02; rot = 0; } else if (face === 1) { x = -u; z = -hd - 0.02; rot = Math.PI; } else if (face === 2) { x = hw + 0.02; z = -u; rot = Math.PI / 2; } else { x = -hw - 0.02; z = u; rot = -Math.PI / 2; }
+    parts.emissive.push(quad(ww, wh, col, x, y, z, rot));
+    if (frame) {
+      // sill + lintel bars for a chiselled look
+      const fx = face < 2 ? x : x + (face === 2 ? 0.08 : -0.08), fz = face < 2 ? z + (face === 0 ? 0.08 : -0.08) : z;
+      parts.solid.push(box(ww + 0.2, 0.12, 0.18, frame, fx, y - wh / 2 - 0.05, fz, rot));
+    }
+  }
+}
+
+function roofFor(parts: BuildingParts, kind: string | undefined, hw: number, hd: number, y: number, color: string, rng: Rng) {
+  const w = hw * 2, d = hd * 2;
+  switch (kind) {
+    case 'gable': { const h = Math.min(w, d) * 0.32 + 0.6; parts.solid.push(gableRoof(w, d, h, color, 0.55, 0, y, 0)); parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd }); break; }
+    case 'hip': { const h = Math.min(w, d) * 0.28 + 0.5; parts.solid.push(hipRoof(w, d, h, color, 0.55, 0, y, 0)); parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd }); break; }
+    case 'shed': { const g = withColor(new THREE.BoxGeometry(w + 1, 0.3, d + 1), color); g.translate(0, 0, 0); place(g, 0, y + 0.9, 0, 0, 1, 1, 1, -0.12); parts.solid.push(g); parts.solid.push(box(w, 1.6, 0.3, color, 0, y + 0.8, -hd + 0.15)); break; }
+    case 'dome': { parts.solid.push(cylinder(hw * 0.45, hw * 0.45, 2.4, 10, color, 0, y + 1.2, 0)); parts.solid.push(sphere(hw * 0.45, 1, color, 0, y + 2.4, 0, 1, 0.9, 1)); parts.solid.push(cylinder(0.12, 0.12, 2.5, 4, '#e2c27a', 0, y + 2.4 + hw * 0.45 + 1.2, 0)); break; }
+    default: { // flat: parapet + rooftop clutter
+      parts.solid.push(box(w, 0.6, 0.3, color, 0, y + 0.3, hd - 0.15), box(w, 0.6, 0.3, color, 0, y + 0.3, -hd + 0.15), box(0.3, 0.6, d, color, hw - 0.15, y + 0.3, 0), box(0.3, 0.6, d, color, -hw + 0.15, y + 0.3, 0));
+      const n = rng.int(0, 3);
+      for (let i = 0; i < n; i++) { const ux = rng.range(-hw + 2, hw - 2), uz = rng.range(-hd + 2, hd - 2); parts.solid.push(box(1.4, 0.9, 1.2, '#9a9a96', ux, y + 0.45, uz)); }
+      if (rng.chance(0.3) && w > 14) parts.solid.push(cylinder(1.2, 1.2, 2.2, 8, '#6b5b4e', rng.range(-hw + 3, hw - 3), y + 2.2, rng.range(-hd + 3, hd - 3)), cone(1.3, 0.8, 8, '#4f4540', 0, 0, 0));
+    }
+  }
+}
+
+function steps(parts: BuildingParts, hw: number, hd: number, width: number, count: number, color: string) {
+  for (let i = 0; i < count; i++) { const h = 0.18, dz = 0.35; parts.solid.push(box(width, h, dz * (count - i), color, 0, h / 2 + i * h, hd + (dz * (count - i)) / 2)); }
+  parts.colliders.push({ x: 0, y: count * 0.09, z: hd + (0.35 * count) / 2, hx: width / 2, hy: count * 0.09, hz: (0.35 * count) / 2 });
+}
+
+/* ───────────── generators ───────────── */
+
+function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const wall = rng.pick(pal.walls), trim = rng.pick(pal.trims), roof = rng.pick(pal.roofs);
+  const fh = 3.0; const floors = b.floors;
+  parts.door = { halfWidth: 0.75, height: 2.2 };
+  // plinth
+  parts.solid.push(box(hw * 2 + 0.4, 0.3, hd * 2 + 0.4, '#8f8a80', 0, 0.15, 0));
+  wallsWithDoor(parts, hw, hd, 0.3, fh, wall, 0.75, 2.2);
+  for (let f = 1; f < floors; f++) block(parts, hw, hd, 0.3 + f * fh, fh, f === floors - 1 && rng.chance(0.3) ? rng.pick(pal.walls) : wall);
+  const top = 0.3 + floors * fh;
+  // floor band
+  if (floors > 1) parts.solid.push(box(hw * 2 + 0.3, 0.25, hd * 2 + 0.3, trim, 0, 0.3 + fh, 0));
+  // windows
+  for (let f = 0; f < floors; f++) {
+    const y = 0.3 + f * fh + 1.7;
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 0, 0.6, trim, f === 0 ? 1.6 : 0);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 1, 0.5, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 2, 0.5, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim);
+  }
+  roofFor(parts, b.type.roof ?? 'gable', hw, hd, top, roof, rng);
+  // chimney
+  if (rng.chance(0.6)) parts.solid.push(box(0.8, 2.2, 0.8, '#7a6a60', hw * 0.5, top + 1.2, -hd * 0.3));
+  // porch
+  if (b.type.roof !== 'flat') {
+    parts.solid.push(box(4.2, 0.2, 2.2, '#b79b7a', 0, 0.3, hd + 1.1));
+    parts.colliders.push({ x: 0, y: 0.15, z: hd + 1.1, hx: 2.1, hy: 0.15, hz: 1.1 });
+    parts.solid.push(cylinder(0.12, 0.12, 2.6, 5, trim, -1.8, 1.6, hd + 2.0), cylinder(0.12, 0.12, 2.6, 5, trim, 1.8, 1.6, hd + 2.0));
+    parts.solid.push(place(withColor(new THREE.BoxGeometry(4.8, 0.18, 2.8), roof), 0, 3.05, hd + 1.1, 0, 1, 1, 1, 0.18));
+    steps(parts, hw, hd + 2.2, 2.4, 2, '#a89a86');
+    // porch light
+    parts.emissive.push(quad(0.25, 0.25, WINDOW_LIT, 1.2, 2.3, hd + 0.05));
+  } else steps(parts, hw, hd, 2.4, 2, '#a89a86');
+  // fence + mailbox + yard tree for detached homes
+  if (b.type.id.startsWith('house') || b.type.id === 'village-cottage' || b.type.id === 'farmhouse') {
+    const fx = hw + 2.2, fz = hd + 4.5; const fc = rng.chance(0.5) ? '#f4f0e6' : '#8a6a4a';
+    for (const sx of [-1, 1]) for (let z = -hd - 1; z <= fz; z += 1.6) parts.solid.push(box(0.12, 1.0, 0.12, fc, sx * fx, 0.5, z));
+    for (const sx of [-1, 1]) parts.solid.push(box(0.08, 0.1, fz + hd + 1, fc, sx * fx, 0.85, (fz - hd - 1) / 2), box(0.08, 0.1, fz + hd + 1, fc, sx * fx, 0.45, (fz - hd - 1) / 2));
+    for (let x = -fx; x <= fx; x += 1.6) if (Math.abs(x) > 1.4) parts.solid.push(box(0.12, 1.0, 0.12, fc, x, 0.5, fz));
+    parts.solid.push(box(fx * 2, 0.1, 0.08, fc, 0, 0.85, fz), box(fx * 2, 0.1, 0.08, fc, 0, 0.45, fz));
+    parts.solid.push(box(0.35, 0.25, 0.5, rng.pick(pal.accent), fx - 0.4, 1.1, fz - 0.3), box(0.08, 1.0, 0.08, '#555', fx - 0.4, 0.5, fz - 0.3));
+    // path to door
+    parts.solid.push(box(1.4, 0.06, fz - hd - 0.7, '#c9c1b2', 0, 0.03, hd + 0.7 + (fz - hd - 0.7) / 2));
+    if (rng.chance(0.55)) { const tx = rng.pick([-1, 1]) * (hw - 1), tz = hd + 3; parts.solid.push(cylinder(0.14, 0.2, 1.8, 5, '#6f4e32', tx, 0.9, tz), sphere(1.5, 1, rng.pick(['#4f8a3c', '#5e9a44', '#e08a4a']), tx, 2.6, tz, 1, 0.9, 1)); }
+  }
+  parts.height = top + 3;
+}
+
+function genCivic(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const wall = rng.pick(pal.walls), trim = rng.pick(pal.trims);
+  const fh = 4.2; const floors = b.floors; const id = b.type.id;
+  parts.door = { halfWidth: 1.6, height: 3.2 };
+  parts.solid.push(box(hw * 2 + 1.5, 0.9, hd * 2 + 1.5, '#a8a194', 0, 0.45, 0));
+  parts.colliders.push({ x: 0, y: 0.45, z: 0, hx: hw + 0.75, hy: 0.45, hz: hd + 0.75 });
+  wallsWithDoor(parts, hw, hd, 0.9, fh, wall, 1.6, 3.2, 0.5);
+  for (let f = 1; f < floors; f++) block(parts, hw, hd, 0.9 + f * fh, fh, wall);
+  const top = 0.9 + floors * fh;
+  for (let f = 0; f < floors; f++) {
+    const y = 0.9 + f * fh + 2.3;
+    windowsRow(parts, rng, hw, hd, y, 2.4, 1.3, 3.8, 0, 0.5, trim, f === 0 ? (id === 'capitol' ? 10 : 4.5) : 0, true);
+    windowsRow(parts, rng, hw, hd, y, 2.4, 1.3, 3.8, 1, 0.4, trim, 0, true);
+    windowsRow(parts, rng, hw, hd, y, 2.4, 1.3, 3.8, 2, 0.4, trim, 0, true);
+    windowsRow(parts, rng, hw, hd, y, 2.4, 1.3, 3.8, 3, 0.4, trim, 0, true);
+    parts.solid.push(box(hw * 2 + 0.5, 0.3, hd * 2 + 0.5, trim, 0, 0.9 + (f + 1) * fh, 0));
+  }
+  // portico
+  const porticoW = Math.min(hw * 2 - 4, id === 'capitol' ? 30 : id === 'school' ? 14 : 12);
+  const cols = Math.max(2, Math.floor(porticoW / 4));
+  for (let i = 0; i < cols; i++) { const x = -porticoW / 2 + (i / (cols - 1)) * porticoW; parts.solid.push(cylinder(0.45, 0.5, fh + 0.6, 8, trim, x, 0.9 + (fh + 0.6) / 2, hd + 3.2)); parts.colliders.push({ x, y: 0.9 + fh / 2, z: hd + 3.2, hx: 0.5, hy: fh / 2, hz: 0.5 }); }
+  parts.solid.push(box(porticoW + 2, 0.9, 4.6, trim, 0, 0.9 + fh + 0.9, hd + 2.2));
+  if (id === 'capitol' || id === 'courthouse' || id === 'bank') {
+    const g = withColor(facet(new THREE.CylinderGeometry(0, (porticoW + 2) / 2, 2.6, 3)), trim); g.rotateY(Math.PI / 6); g.scale(1, 1, 0.4); place(g, 0, 0.9 + fh + 1.35 + 1.3, hd + 2.2);
+    parts.solid.push(g);
+  }
+  steps(parts, hw, hd + 4.5, porticoW + 2, 5, '#b8b1a4');
+  // sign / crest
+  parts.emissive.push(quad(Math.min(10, hw), 0.9, rng.pick(['#f6e7b4', '#dfe9ff']), 0, 0.9 + fh - 0.4, hd + 0.06));
+  roofFor(parts, b.type.roof === 'dome' ? 'dome' : b.type.roof === 'gable' ? 'gable' : 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
+  if (id === 'hospital') { parts.emissive.push(quad(3, 3, '#ff5a5a', 0, top - 2, hd + 0.08)); parts.solid.push(box(4, 0.3, 4, '#8c9aa6', hw - 6, top + 0.15, -hd + 6)); parts.emissive.push(quad(3.2, 3.2, '#ffd166', hw - 6, top + 0.32, -hd + 6, 0)); parts.emissive[parts.emissive.length - 1].rotateX(-Math.PI / 2); parts.emissive[parts.emissive.length - 1].translate(hw - 6, top + 0.32, -hd + 6); }
+  if (id === 'police') parts.emissive.push(quad(6, 1.2, '#4c8dff', 0, 0.9 + fh + 1.8, hd + 2.5 + 2.3));
+  if (id === 'church') { parts.solid.push(box(3, 9, 3, wall, 0, top + 4.5, -hd + 2)); parts.solid.push(cone(2.2, 5, 4, rng.pick(pal.roofs), 0, top + 11.5, -hd + 2)); parts.solid.push(box(0.3, 1.8, 0.3, '#d8c27a', 0, top + 15, -hd + 2), box(1.1, 0.3, 0.3, '#d8c27a', 0, top + 15.2, -hd + 2)); }
+  if (id === 'station') parts.emissive.push(quad(5, 1.4, '#ffdd55', 0, 0.9 + fh - 0.6, hd + 0.06));
+  if (id === 'studio') { parts.solid.push(cylinder(0.15, 0.2, 14, 4, '#c8ccd0', hw - 3, top + 7, -hd + 3)); parts.animated.push({ kind: 'radar', x: -hw + 4, y: top + 1.2, z: -hd + 4 }); }
+  parts.height = top + 4;
+}
+
+function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const wall = rng.pick(pal.walls), trim = rng.pick(pal.trims), accent = rng.pick(pal.accent);
+  const gfh = 4.2, fh = 3.5; const floors = b.floors; const id = b.type.id; const neon = b.district === 'tokyo-street';
+  parts.door = { halfWidth: 1.1, height: 2.6 };
+  wallsWithDoor(parts, hw, hd, 0, gfh, wall, 1.1, 2.6, 0.4);
+  for (let f = 1; f < floors; f++) block(parts, hw, hd, gfh + (f - 1) * fh, fh, wall);
+  const top = gfh + (floors - 1) * fh;
+  // shopfront glazing either side of the door
+  const glassW = hw - 1.6;
+  if (glassW > 1) { parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, -(1.4 + glassW / 2), 1.6, hd + 0.03), quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, 1.4 + glassW / 2, 1.6, hd + 0.03)); }
+  // awning
+  if (rng.chance(0.75) && id !== 'dealer' && id !== 'fuel' && id !== 'supermarket') { const g = withColor(new THREE.BoxGeometry(Math.min(hw * 2 - 0.6, 12), 0.12, 1.8), accent); place(g, 0, 3.1, hd + 0.9, 0, 1, 1, 1, 0.3); parts.solid.push(g); }
+  // sign band
+  parts.solid.push(box(hw * 2 + 0.1, 1.0, 0.25, trim === '#333740' ? '#22252b' : '#2f2b28', 0, gfh - 0.5, hd + 0.05));
+  parts.emissive.push(quad(Math.min(hw * 2 - 1, 10), 0.7, accent, 0, gfh - 0.5, hd + 0.2));
+  // upper floors
+  for (let f = 1; f < floors; f++) {
+    const y = gfh + (f - 1) * fh + 1.8;
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 0, 0.55, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 1, 0.45, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 2, 0.45, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 3, 0.45, trim);
+  }
+  // neon verticals
+  if (neon) { const n = rng.int(1, 3); for (let i = 0; i < n; i++) { const x = rng.pick([-1, 1]) * (hw - 0.6); const h = Math.min(top - 4.5, 2 + rng.range(2, 8)); parts.emissive.push(quad(0.9, h, rng.pick(pal.accent), x, gfh + h / 2, hd + 0.5, 0)); parts.solid.push(box(0.15, h, 0.6, '#2b2f36', x, gfh + h / 2, hd + 0.2)); } if (rng.chance(0.5)) parts.solid.push(box(1.0, 1.9, 0.9, rng.pick(['#e63946', '#2a9d8f', '#f4a261']), hw + 0.6, 0.95, hd - 0.8)), parts.emissive.push(quad(0.6, 1.0, '#ffffff', hw + 0.6, 1.2, hd - 0.34)); }
+  // NY fire escapes / water tank
+  if (b.district === 'ny-quarter' && floors > 3 && rng.chance(0.6)) for (let f = 1; f < floors; f++) parts.solid.push(box(3.2, 0.1, 1.0, '#2b2b2b', hw * 0.4, gfh + (f - 1) * fh + 0.1, hd + 0.5), box(3.2, 0.9, 0.05, '#2b2b2b', hw * 0.4, gfh + (f - 1) * fh + 0.55, hd + 1.0));
+  if (id === 'fuel') { // canopy + pumps
+    parts.solid.push(box(hw * 2, 0.5, 10, accent, 0, 5.5, hd + 7), ...[-hw * 0.5, hw * 0.5].map((x) => cylinder(0.3, 0.3, 5.3, 6, trim, x, 2.65, hd + 7)));
+    for (const x of [-hw * 0.5, 0, hw * 0.5]) { parts.solid.push(box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 5), box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 9)); parts.colliders.push({ x, y: 0.85, z: hd + 5, hx: 0.45, hy: 0.85, hz: 0.3 }, { x, y: 0.85, z: hd + 9, hx: 0.45, hy: 0.85, hz: 0.3 }); }
+    parts.emissive.push(quad(4, 1.2, accent, 0, 6.1, hd + 12));
+  }
+  if (id === 'dealer') { parts.emissive.push(quad(hw * 2 - 1, 3.4, WINDOW_COOL, 0, 2.2, hd + 0.04)); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
+  if (id === 'hotel') parts.emissive.push(quad(3.5, 1.2, '#ffd166', 0, top - 1.5, hd + 0.08));
+  roofFor(parts, 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
+  if (id === 'club') { parts.emissive.push(quad(6, 2, '#ff2d95', 0, gfh + 1.2, hd + 0.08)); parts.solid.push(box(5, 0.2, 3, '#8b0a3a', 0, 2.9, hd + 1.5)); }
+  parts.height = top + 2;
+}
+
+function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const floors = b.floors; const fh = 3.5; const id = b.type.id;
+  const glassA = rng.pick(['#5b84a8', '#4b6f8f', '#6a8ea9', '#3f5f7f', '#7fa3b8']), mullion = rng.pick(['#2c3138', '#9ea4ab', '#d9d4cc', '#6c5b4a']);
+  parts.door = { halfWidth: 1.8, height: 3.4 };
+  // lobby
+  wallsWithDoor(parts, hw, hd, 0, 5, mullion, 1.8, 3.4, 0.4);
+  parts.emissive.push(quad(hw - 2.6, 3.6, WINDOW_COOL, -(2.2 + (hw - 2.6) / 2), 2.2, hd + 0.03), quad(hw - 2.6, 3.6, WINDOW_COOL, 2.2 + (hw - 2.6) / 2, 2.2, hd + 0.03));
+  parts.solid.push(box(hw * 2 + 1.2, 0.6, 5, mullion, 0, 5.2, hd + 1.5)); // canopy
+  // tiers
+  const tiers = floors > 24 ? 3 : floors > 14 ? 2 : 1;
+  let y = 5; let f = 1; let thw = hw, thd = hd;
+  for (let t = 0; t < tiers; t++) {
+    const tierFloors = t === tiers - 1 ? floors - f : Math.round((floors - 1) / tiers);
+    const h = tierFloors * fh;
+    parts.solid.push(box(thw * 2, h, thd * 2, glassA, 0, y + h / 2, 0));
+    parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: thw, hy: h / 2, hz: thd });
+    // window bands per floor + vertical mullions
+    for (let k = 0; k < tierFloors; k++) {
+      const wy = y + k * fh + fh * 0.55;
+      const lit = (face: number) => { for (let i = 0; i < 4; i++) { if (i !== face) continue; } return rng.chance(0.45); };
+      void lit;
+      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 0, 0.42, null, 0, rng.chance(0.5));
+      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 1, 0.4, null, 0, true);
+      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 2, 0.4, null, 0, true);
+      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 3, 0.4, null, 0, true);
+      parts.solid.push(box(thw * 2 + 0.2, 0.25, thd * 2 + 0.2, mullion, 0, y + k * fh, 0));
+    }
+    for (let x = -thw; x <= thw + 0.01; x += Math.max(2.4, thw / 3)) parts.solid.push(box(0.25, h, 0.25, mullion, x, y + h / 2, thd + 0.05), box(0.25, h, 0.25, mullion, x, y + h / 2, -thd - 0.05));
+    y += h; f += tierFloors; thw *= 0.82; thd *= 0.82;
+  }
+  // crown
+  const crown = rng.int(0, 3);
+  if (crown === 0) parts.solid.push(cylinder(0.2, 0.4, 14, 4, '#c8ccd0', 0, y + 7, 0));
+  else if (crown === 1) { parts.solid.push(taperedBox(thw * 1.4, 6, thd * 1.4, 0.2, 0.2, mullion).translate(0, y + 3, 0)); }
+  else if (crown === 2) { parts.solid.push(box(thw * 1.2, 2.2, thd * 1.2, mullion, 0, y + 1.1, 0)); parts.solid.push(cylinder(3.5, 3.5, 0.3, 8, '#5a6068', 0, y + 2.35, 0)); parts.emissive.push(quad(1.2, 1.2, '#ffd166', 0, y + 2.52, 0).rotateX(-Math.PI / 2).translate(0, y + 2.52, 0)); }
+  else parts.solid.push(box(thw * 1.0, 3.5, thd * 1.0, mullion, 0, y + 1.75, 0));
+  parts.animated.push({ kind: 'beacon', x: 0, y: y + (crown === 0 ? 14 : 4), z: 0 });
+  if (id === 'tower-glass') parts.emissive.push(quad(thw * 2, 1.0, rng.pick(pal.accent), 0, y - 2, thd + 0.1));
+  parts.height = y + 6;
+}
+
+function genIndustrial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const id = b.type.id;
+  const wall = rng.pick(pal.walls), stripe = rng.pick(pal.trims), accent = rng.pick(pal.accent);
+  const h = id === 'hangar' ? 14 : id === 'warehouse' ? 9 : id === 'parking' ? 12 : id === 'barn' ? 6 : 5.5;
+  parts.door = { halfWidth: id === 'hangar' ? 6 : id === 'warehouse' || id === 'warehouse-small' || id === 'garage' || id === 'barn' ? 2.4 : 1.1, height: id === 'hangar' ? 9 : id === 'barn' ? 3.6 : id === 'garage' || id.startsWith('warehouse') ? 4 : 2.6 };
+  wallsWithDoor(parts, hw, hd, 0, h, wall, parts.door.halfWidth, parts.door.height, 0.3);
+  // corrugation stripes
+  for (let x = -hw + 1.2; x < hw - 0.6; x += 2.4) { parts.solid.push(box(0.9, h - 0.6, 0.08, stripe, x, h / 2, hd + 0.04), box(0.9, h - 0.6, 0.08, stripe, x, h / 2, -hd - 0.04)); }
+  for (let z = -hd + 1.2; z < hd - 0.6; z += 2.4) { parts.solid.push(box(0.08, h - 0.6, 0.9, stripe, hw + 0.04, h / 2, z), box(0.08, h - 0.6, 0.9, stripe, -hw - 0.04, h / 2, z)); }
+  // high window band
+  parts.emissive.push(quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, hd + 0.06), quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, -hd - 0.06, Math.PI));
+  // roller doors (visual) flanking main door on big sheds
+  if (id === 'warehouse' || id === 'hangar') { parts.solid.push(box(5, 4.2, 0.1, accent, -hw * 0.5, 2.1, hd + 0.08), box(5, 4.2, 0.1, accent, hw * 0.5, 2.1, hd + 0.08)); }
+  if (id === 'parking') {
+    // open decks instead of walls above ground
+    for (let f = 1; f < 4; f++) { parts.solid.push(box(hw * 2, 0.4, hd * 2, '#9a9a96', 0, f * 3, 0)); parts.solid.push(box(hw * 2, 1.0, 0.2, '#b4b4b0', 0, f * 3 + 0.7, hd), box(hw * 2, 1.0, 0.2, '#b4b4b0', 0, f * 3 + 0.7, -hd)); }
+    parts.emissive.push(quad(4, 1, '#4cc9f0', 0, 3.4, hd + 0.2));
+  }
+  const roof = rng.pick(pal.roofs);
+  if (b.type.roof === 'gable') roofFor(parts, 'gable', hw, hd, h, roof, rng);
+  else if (b.type.roof === 'shed') roofFor(parts, 'shed', hw, hd, h, roof, rng);
+  else roofFor(parts, 'flat', hw, hd, h, roof, rng);
+  // vents / tanks
+  const vents = rng.int(1, 4); for (let i = 0; i < vents; i++) parts.solid.push(cylinder(0.35, 0.35, 1.2, 6, '#8a8f94', rng.range(-hw + 2, hw - 2), h + 0.8 + (b.type.roof === 'gable' ? Math.min(hw, hd) * 0.1 : 0), rng.range(-hd + 2, hd - 2)));
+  if (id === 'substation') { for (let i = 0; i < 4; i++) { const x = -hw + 3 + i * 4; parts.solid.push(box(1.2, 2.4, 1.2, '#6d6f72', x, 1.2, hd + 3), cylinder(0.25, 0.25, 2.2, 6, '#b9bcc0', x, 3.5, hd + 3)); } parts.solid.push(box(hw * 2 + 6, 2.4, 0.08, '#8f9397', 0, 1.2, hd + 6)); }
+  if (id === 'barn') { parts.solid.push(box(3, 3, 0.1, '#5b2e1e', 0, 1.6, hd + 0.1)); parts.solid.push(cylinder(2.4, 2.4, 9, 10, '#c9c1b2', hw + 3.5, 4.5, -hd + 3), sphere(2.4, 1, '#9b4a2f', hw + 3.5, 9, -hd + 3, 1, 0.7, 1)); parts.colliders.push({ x: hw + 3.5, y: 4.5, z: -hd + 3, hx: 2.4, hy: 4.5, hz: 2.4 }); }
+  parts.height = h + 4;
+}
+
+function genSpecial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
+  const hw = b.hw, hd = b.hd; const id = b.type.id; const wall = rng.pick(pal.walls), trim = rng.pick(pal.trims), accent = rng.pick(pal.accent);
+  switch (id) {
+    case 'villa': case 'hacienda': {
+      const fh = 3.4; const floors = 2; const colour = id === 'villa' ? '#f6f1e6' : '#e8c89a'; const roof = id === 'villa' ? '#c9c4b8' : '#9b4a2f';
+      parts.door = { halfWidth: 1.3, height: 2.8 };
+      parts.solid.push(box(hw * 2 + 1.5, 0.4, hd * 2 + 1.5, '#cfc6b4', 0, 0.2, 0)); parts.colliders.push({ x: 0, y: 0.2, z: 0, hx: hw + 0.75, hy: 0.2, hz: hd + 0.75 });
+      wallsWithDoor(parts, hw, hd, 0.4, fh, colour, 1.3, 2.8);
+      block(parts, hw * 0.7, hd * 0.7, 0.4 + fh, fh, colour);
+      for (let f = 0; f < floors; f++) { const w = f ? hw * 0.7 : hw, d = f ? hd * 0.7 : hd; const y = 0.4 + f * fh + 1.8; for (let face = 0; face < 4; face++) windowsRow(parts, rng, w, d, y, 1.8, 1.4, 3.4, face, 0.55, trim, face === 0 && f === 0 ? 2.4 : 0); }
+      // arcade / arches along front
+      for (let x = -hw + 2; x < hw - 1; x += 4) parts.solid.push(cylinder(0.3, 0.3, fh, 6, trim, x, 0.4 + fh / 2, hd + 2.4));
+      parts.solid.push(box(hw * 2, 0.3, 3, roof, 0, 0.4 + fh + 0.15, hd + 1.5));
+      roofFor(parts, id === 'villa' ? 'flat' : 'hip', hw * 0.7, hd * 0.7, 0.4 + 2 * fh, roof, rng);
+      if (id === 'villa') { parts.solid.push(box(8, 0.3, 5, '#4cc9f0', hw * 0.35, 0.45, hd + 6)); parts.emissive.push(quad(7.4, 4.4, '#7fe0ff', hw * 0.35, 0.62, hd + 6).rotateX(-Math.PI / 2).translate(hw * 0.35, 0.62, hd + 6)); }
+      else for (let i = 0; i < 3; i++) parts.solid.push(cylinder(0.2, 0.3, 2.5, 5, '#8c6b45', -hw + 3 + i * 3, 1.6, hd + 5), sphere(1.2, 1, '#3f9a4b', -hw + 3 + i * 3, 3.3, hd + 5));
+      parts.height = 0.4 + 2 * fh + 3; break;
+    }
+    case 'terminal': {
+      parts.door = { halfWidth: 3, height: 3.6 };
+      wallsWithDoor(parts, hw, hd, 0, 6, '#d7dbe0', 3, 3.6, 0.4);
+      parts.emissive.push(quad(hw * 2 - 8, 4, WINDOW_COOL, 0, 3.2, hd + 0.04), quad(hw * 2 - 4, 4, WINDOW_COOL, 0, 3.2, -hd - 0.04, Math.PI));
+      block(parts, hw, hd, 6, 6, '#c3c8cf');
+      // angular roof segments
+      for (let i = 0; i < 6; i++) { const g = withColor(new THREE.BoxGeometry(hw * 2 / 6 + 0.2, 0.6, hd * 2 + 6), '#8a8f96'); place(g, -hw + (i + 0.5) * (hw * 2 / 6), 12.4 + Math.sin(i / 5 * Math.PI) * 2.5, 0, 0, 1, 1, 1, 0, (i < 3 ? 1 : -1) * 0.18); parts.solid.push(g); }
+      // tower-side jet bridges
+      for (let x = -hw + 15; x < hw; x += 30) { parts.solid.push(box(3, 3.2, 18, '#c8ccd0', x, 6.6, -hd - 9)); parts.colliders.push({ x, y: 6.6, z: -hd - 9, hx: 1.5, hy: 1.6, hz: 9 }); parts.solid.push(cylinder(0.5, 0.5, 6, 6, '#9aa0a6', x, 3, -hd - 16)); }
+      parts.emissive.push(quad(24, 2.4, '#2a6fdb', 0, 10.5, hd + 0.1));
+      parts.height = 16; break;
+    }
+    case 'tower-control': {
+      parts.door = { halfWidth: 1.0, height: 2.6 };
+      wallsWithDoor(parts, hw, hd, 0, 4, '#d7dbe0', 1.0, 2.6);
+      parts.solid.push(cylinder(2.6, 3.4, 26, 8, '#c3c8cf', 0, 4 + 13, 0)); parts.colliders.push({ x: 0, y: 17, z: 0, hx: 3.2, hy: 13, hz: 3.2 });
+      parts.solid.push(cylinder(5.5, 3.5, 4.5, 8, '#2c3e50', 0, 32.2, 0)); parts.emissive.push(withColor(facet(new THREE.CylinderGeometry(5.3, 5.3, 2.2, 8, 1, true)), WINDOW_COOL).translate(0, 33.4, 0));
+      parts.solid.push(cone(5.8, 1.6, 8, '#8a8f96', 0, 35.2, 0));
+      parts.animated.push({ kind: 'radar', x: 0, y: 36, z: 0 }, { kind: 'beacon', x: 0, y: 36.5, z: 0 });
+      parts.height = 38; break;
+    }
+    case 'lighthouse': {
+      parts.door = { halfWidth: 0.8, height: 2.2 };
+      wallsWithDoor(parts, hw * 0.6, hd * 0.6, 0, 3.2, '#f4f1ea', 0.8, 2.2);
+      for (let i = 0; i < 6; i++) parts.solid.push(cylinder(2.4 - i * 0.18, 2.6 - i * 0.18, 4, 10, i % 2 ? '#e04b3a' : '#f4f1ea', 0, 3.2 + i * 4 + 2, 0));
+      parts.colliders.push({ x: 0, y: 15, z: 0, hx: 2.4, hy: 12, hz: 2.4 });
+      parts.solid.push(cylinder(3.2, 3.2, 0.5, 10, '#2c3e50', 0, 27.4, 0)); parts.emissive.push(withColor(facet(new THREE.CylinderGeometry(1.6, 1.6, 2.4, 8, 1, true)), '#fff2b0').translate(0, 28.8, 0));
+      parts.solid.push(cone(2.2, 2, 10, '#2c3e50', 0, 31, 0)); parts.animated.push({ kind: 'beacon', x: 0, y: 28.8, z: 0 });
+      parts.height = 33; break;
+    }
+    case 'windmill': {
+      parts.door = { halfWidth: 0, height: 0 };
+      parts.solid.push(cylinder(2.6, 3.6, 11, 8, '#d8c9ad', 0, 5.5, 0)); parts.colliders.push({ x: 0, y: 5.5, z: 0, hx: 3.4, hy: 5.5, hz: 3.4 });
+      parts.solid.push(cone(3.2, 2.6, 8, '#7a5a3e', 0, 12.3, 0)); parts.solid.push(box(1, 2, 0.1, '#5b3a2a', 0, 1.1, 3.55));
+      parts.animated.push({ kind: 'windmill', x: 0, y: 10.5, z: 3.8 });
+      parts.height = 16; break;
+    }
+    case 'crane': {
+      parts.door = { halfWidth: 0, height: 0 };
+      const c = rng.pick(['#e04b3a', '#2a6fdb', '#f2b544']);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) { parts.solid.push(box(1.2, 22, 1.2, c, sx * (hw - 1), 11, sz * (hd - 1))); parts.colliders.push({ x: sx * (hw - 1), y: 11, z: sz * (hd - 1), hx: 0.6, hy: 11, hz: 0.6 }); }
+      parts.solid.push(box(hw * 2 + 14, 1.6, 2, c, 0, 22.8, hd - 1), box(hw * 2 + 14, 1.6, 2, c, 0, 22.8, -hd + 1), box(2.6, 2.2, hd * 2, '#6d6f72', 0, 23, 0));
+      parts.solid.push(box(3, 2.6, 3, '#d7dbe0', 0, 20.3, hd - 1)); parts.emissive.push(quad(2.4, 1.2, WINDOW_COOL, 0, 20.5, hd + 0.6));
+      parts.solid.push(box(6.1, 2.6, 2.4, rng.pick(['#e04b3a', '#2a6fdb', '#5fa55f', '#f2b544']), 0, 12, 0), cylinder(0.05, 0.05, 9.5, 3, '#333', 0, 17.5, 0));
+      parts.height = 24; break;
+    }
+    case 'mast': {
+      parts.door = { halfWidth: 0, height: 0 };
+      for (let i = 0; i < 8; i++) { const r = 2.2 - i * 0.22; parts.solid.push(box(0.25, 9, 0.25, '#c8ccd0', -r, i * 9 + 4.5, -r), box(0.25, 9, 0.25, '#c8ccd0', r, i * 9 + 4.5, -r), box(0.25, 9, 0.25, '#c8ccd0', 0, i * 9 + 4.5, r * 1.1)); parts.solid.push(box(r * 2, 0.2, 0.2, '#c8ccd0', 0, i * 9, -r), box(0.2, 0.2, r * 2.1, '#c8ccd0', -r / 2, i * 9, 0)); }
+      parts.colliders.push({ x: 0, y: 36, z: 0, hx: 2.2, hy: 36, hz: 2.2 });
+      parts.solid.push(box(3, 3, 3, '#8f7f6f', 0, 1.5, 5)); parts.animated.push({ kind: 'beacon', x: 0, y: 72.5, z: 0 });
+      parts.height = 73; break;
+    }
+    case 'pier': case 'pier-small': {
+      parts.door = { halfWidth: 0, height: 0 };
+      const deckY = 1.2;
+      parts.solid.push(box(hw * 2, 0.3, hd * 2, '#b5946a', 0, deckY, 0)); parts.colliders.push({ x: 0, y: deckY, z: 0, hx: hw, hy: 0.15, hz: hd });
+      for (let z = -hd + 2; z < hd; z += 6) for (const sx of [-1, 1]) { parts.solid.push(cylinder(0.22, 0.25, 7, 5, '#6b5a4a', sx * (hw - 0.4), deckY - 3.2, z)); parts.solid.push(cylinder(0.08, 0.08, 1.0, 4, '#f4f1ea', sx * (hw - 0.4), deckY + 0.6, z)); }
+      for (const sx of [-1, 1]) parts.solid.push(box(0.08, 0.08, hd * 2, '#f4f1ea', sx * (hw - 0.4), deckY + 1.0, 0));
+      if (id === 'pier') { parts.solid.push(box(5, 3, 4, '#f6d5b0', 0, deckY + 1.6, -hd + 3)); parts.colliders.push({ x: 0, y: deckY + 1.6, z: -hd + 3, hx: 2.5, hy: 1.5, hz: 2 }); parts.solid.push(gableRoof(5, 4, 1.5, '#e04b3a', 0.4, 0, deckY + 3.1, -hd + 3)); parts.emissive.push(quad(2, 1, WINDOW_LIT, 0, deckY + 1.8, -hd + 5.03)); for (let i = 0; i < 3; i++) parts.emissive.push(quad(0.3, 0.3, WINDOW_LIT, -hw + 0.6, deckY + 2.2, -hd + 8 + i * 15), quad(0.3, 0.3, WINDOW_LIT, hw - 0.6, deckY + 2.2, -hd + 8 + i * 15)); }
+      parts.height = 6; break;
+    }
+    default: { // capitol etc. land here when look is special
+      parts.door = { halfWidth: 1.6, height: 3.2 };
+      wallsWithDoor(parts, hw, hd, 0, 4.2, wall, 1.6, 3.2); block(parts, hw, hd, 4.2, 4.2 * (b.floors - 1), wall); roofFor(parts, b.type.roof ?? 'flat', hw, hd, 4.2 * b.floors, rng.pick(pal.roofs), rng); parts.height = 4.2 * b.floors + 3;
+      parts.emissive.push(quad(6, 1, accent, 0, 3.6, hd + 0.06));
+    }
+  }
+}

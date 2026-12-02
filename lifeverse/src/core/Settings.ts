@@ -31,7 +31,7 @@ export function defaultSettings(touch = false): Settings {
   return {
     quality: touch ? 'low' : 'medium', dayLengthMinutes: 24, cameraMode: 'third', subtitles: true, subtitleSize: 'medium', colorMode: 'default', uiScale: 1,
     muted: false, masterVolume: 0.8, musicVolume: 0.5, sfxVolume: 0.9, ambienceVolume: 0.8, invertY: false, sensitivity: 1, reduceMotion: false,
-    enhancedHud: true, minimapRotates: true, touchControls: 'auto', bindings: {}, storyMode: true, autosaveMinutes: 2
+    enhancedHud: true, minimapRotates: true, touchControls: 'auto', bindings: {}, storyMode: false, autosaveMinutes: 2
   };
 }
 

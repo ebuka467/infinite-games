@@ -7,6 +7,7 @@
  */
 export const WORLD_HALF = 4608; // 36 chunks of 256 m each side
 export const CHUNK = 256;
+export const CHUNKS_PER_SIDE = (WORLD_HALF * 2) / CHUNK; // 36
 export const SEA_LEVEL = 0;
 
 export type DistrictId =
@@ -324,4 +325,4 @@ export function rotateLocal(rot: number, lx: number, lz: number): [number, numbe
   return [lx * c + lz * s, -lx * s + lz * c];
 }
 
-export const PLAYER_START = { x: -1960, z: 1446, rot: 0 };
+export const PLAYER_START = { x: -1960, z: 1446, heading: 0 };

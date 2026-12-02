@@ -1,0 +1,148 @@
+/**
+ * Streams detailed building meshes per chunk around the focus, keeps a far "massing" mesh of
+ * the whole city always visible, and manages static colliders for nearby buildings.
+ */
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { CityPlanData, PlacedBuilding } from './CityPlan';
+import { CHUNK, WORLD_HALF } from './WorldMap';
+import { buildBuilding, type BuildingParts } from '../render/Buildings';
+import { merge, box } from '../render/Geo';
+import { MAT } from '../render/Materials';
+import type { Physics } from '../core/Physics';
+import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
+
+interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
+
+export class BuildingStreamer {
+  readonly group = new THREE.Group();
+  readonly farMesh: THREE.Mesh;
+  private byChunk = new Map<number, PlacedBuilding[]>();
+  private chunks = new Map<number, BChunk>();
+  private partsCache = new Map<string, BuildingParts>();
+  private focusCx = -999; private focusCz = -999;
+  detailRadius = 4; physicsRadius = 2;
+  /** build budget per frame in ms */
+  budgetMs = 6;
+  private queue: BChunk[] = [];
+  private animatedAll: { obj: THREE.Object3D; kind: string; phase: number }[] = [];
+  /** optional per-building visibility override (e.g. hide shell when inside) */
+  constructor(readonly plan: CityPlanData, readonly physics: Physics) {
+    for (const b of plan.buildings) {
+      const k = this.keyAt(b.x, b.z); let arr = this.byChunk.get(k); if (!arr) { arr = []; this.byChunk.set(k, arr); } arr.push(b);
+    }
+    // far massing: shrunken boxes for all buildings (one draw call)
+    const far: THREE.BufferGeometry[] = [];
+    for (const b of plan.buildings) {
+      if (!b.type.interior && b.type.look === 'special' && (b.type.id === 'pier' || b.type.id === 'pier-small' || b.type.id === 'mast')) continue;
+      const h = estimateHeight(b); const shade = 0.75 + ((b.seed % 100) / 100) * 0.25;
+      const c = new THREE.Color(farColor(b)).multiplyScalar(shade);
+      far.push(box(Math.max(1, b.hw * 2 - 0.8), h, Math.max(1, b.hd * 2 - 0.8), c.getHex(), b.x, b.y + h / 2, b.z, b.rot));
+    }
+    this.farMesh = new THREE.Mesh(merge(far)!, MAT.flat); this.farMesh.castShadow = false; this.farMesh.receiveShadow = false; this.farMesh.matrixAutoUpdate = false; this.farMesh.frustumCulled = false;
+    this.group.add(this.farMesh);
+  }
+  private keyAt(x: number, z: number) { return Math.floor((x + WORLD_HALF) / CHUNK) * 1000 + Math.floor((z + WORLD_HALF) / CHUNK); }
+  private key(cx: number, cz: number) { return cx * 1000 + cz; }
+
+  parts(b: PlacedBuilding): BuildingParts {
+    let p = this.partsCache.get(b.id); if (!p) { p = buildBuilding(b); this.partsCache.set(b.id, p); if (this.partsCache.size > 1500) this.partsCache.clear(); }
+    return p;
+  }
+
+  update(fx: number, fz: number, dt: number) {
+    const cx = Math.floor((fx + WORLD_HALF) / CHUNK), cz = Math.floor((fz + WORLD_HALF) / CHUNK);
+    if (cx !== this.focusCx || cz !== this.focusCz) {
+      this.focusCx = cx; this.focusCz = cz;
+      const wanted = new Set<number>();
+      for (let dz = -this.detailRadius; dz <= this.detailRadius; dz++) for (let dx = -this.detailRadius; dx <= this.detailRadius; dx++) {
+        const k = this.key(cx + dx, cz + dz); if (!this.byChunk.has(k)) continue; wanted.add(k);
+        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
+        const r = Math.max(Math.abs(dx), Math.abs(dz));
+        if (r <= this.physicsRadius && !c.physics) this.attachPhysics(c); else if (r > this.physicsRadius && c.physics) this.detachPhysics(c);
+      }
+      for (const [k, c] of this.chunks) if (!wanted.has(k)) { this.unload(c); this.chunks.delete(k); }
+      this.queue = [...this.chunks.values()].filter((c) => !c.built).sort((a, b) => dist(a, cx, cz) - dist(b, cx, cz));
+    }
+    const start = performance.now();
+    while (this.queue.length && performance.now() - start < this.budgetMs) { const c = this.queue.shift()!; if (!c.built && this.chunks.has(this.key(c.cx, c.cz))) this.build(c); }
+    // animate
+    const t = performance.now() / 1000;
+    for (const a of this.animatedAll) {
+      if (a.kind === 'windmill') a.obj.rotation.z = t * 0.8 + a.phase;
+      else if (a.kind === 'radar') a.obj.rotation.y = t * 1.5 + a.phase;
+      else if (a.kind === 'beacon') { const m = (a.obj as THREE.Mesh).material as THREE.MeshBasicMaterial; m.opacity = 0.35 + 0.65 * (Math.sin(t * 2.5 + a.phase) > 0.5 ? 1 : 0); }
+    }
+    void dt;
+  }
+
+  get pendingCount() { return this.queue.length; }
+
+  private build(c: BChunk) {
+    const list = this.byChunk.get(this.key(c.cx, c.cz)) ?? [];
+    const solid: THREE.BufferGeometry[] = [], emissive: THREE.BufferGeometry[] = [];
+    for (const b of list) {
+      const p = this.parts(b);
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rot), new THREE.Vector3(1, 1, 1));
+      for (const g of p.solid) solid.push(g.clone().applyMatrix4(m));
+      for (const g of p.emissive) emissive.push(g.clone().applyMatrix4(m));
+      for (const a of p.animated) {
+        const obj = makeAnimated(a.kind); obj.position.set(a.x, a.y, a.z); const holder = new THREE.Group(); holder.position.set(b.x, b.y, b.z); holder.rotation.y = b.rot; holder.add(obj); this.group.add(holder);
+        c.animated.push(holder); this.animatedAll.push({ obj, kind: a.kind, phase: (b.seed % 628) / 100 });
+      }
+    }
+    const sg = merge(solid); if (sg) { c.solid = new THREE.Mesh(sg, MAT.flat); c.solid.castShadow = true; c.solid.receiveShadow = true; c.solid.matrixAutoUpdate = false; this.group.add(c.solid); }
+    const eg = merge(emissive); if (eg) { c.emissive = new THREE.Mesh(eg, MAT.emissive); c.emissive.matrixAutoUpdate = false; this.group.add(c.emissive); }
+    c.built = true;
+  }
+
+  private attachPhysics(c: BChunk) {
+    c.physics = true;
+    const list = this.byChunk.get(this.key(c.cx, c.cz)) ?? [];
+    for (const b of list) {
+      const p = this.parts(b); const q = quatY(b.rot); const cs = Math.cos(b.rot), sn = Math.sin(b.rot);
+      for (const col of p.colliders) {
+        const wx = b.x + col.x * cs + col.z * sn, wz = b.z - col.x * sn + col.z * cs;
+        const desc = RAPIER.ColliderDesc.cuboid(col.hx, col.hy, col.hz).setTranslation(wx, b.y + col.y, wz).setRotation(q).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
+        const collider = this.physics.world.createCollider(desc); this.physics.tag(collider, { building: b.id });
+        c.colliders.push(collider);
+      }
+    }
+  }
+  private detachPhysics(c: BChunk) { for (const col of c.colliders) this.physics.world.removeCollider(col, false); c.colliders = []; c.physics = false; }
+  private unload(c: BChunk) {
+    this.detachPhysics(c);
+    if (c.solid) { this.group.remove(c.solid); c.solid.geometry.dispose(); }
+    if (c.emissive) { this.group.remove(c.emissive); c.emissive.geometry.dispose(); }
+    for (const a of c.animated) { this.group.remove(a); const idx = this.animatedAll.findIndex((x) => a.children.includes(x.obj)); if (idx >= 0) this.animatedAll.splice(idx, 1); }
+    c.solid = null; c.emissive = null; c.animated = []; c.built = false;
+  }
+  buildingsInChunkOf(x: number, z: number): PlacedBuilding[] { return this.byChunk.get(this.keyAt(x, z)) ?? []; }
+}
+
+const dist = (c: { cx: number; cz: number }, cx: number, cz: number) => Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz));
+
+export function estimateHeight(b: PlacedBuilding): number {
+  switch (b.type.look) {
+    case 'house': return 0.3 + b.floors * 3 + 2;
+    case 'civic': return 0.9 + b.floors * 4.2 + 1;
+    case 'commercial': return 4.2 + (b.floors - 1) * 3.5 + 0.6;
+    case 'tower': return 5 + (b.floors - 1) * 3.5 + 3;
+    case 'industrial': return b.type.id === 'hangar' ? 14 : b.type.id === 'warehouse' ? 10 : b.type.id === 'parking' ? 12 : 6;
+    default: return b.type.id === 'tower-control' ? 36 : b.type.id === 'lighthouse' ? 30 : b.type.id === 'crane' ? 24 : b.type.id === 'windmill' ? 13 : b.type.id === 'terminal' ? 13 : 8;
+  }
+}
+function farColor(b: PlacedBuilding): string {
+  switch (b.type.look) { case 'tower': return '#6a8ea9'; case 'civic': return '#d2c9b6'; case 'industrial': return '#8d8a84'; case 'house': return b.district === 'venice-canals' ? '#d08a62' : '#e8d8c0'; default: return '#a79c8e'; }
+}
+function makeAnimated(kind: string): THREE.Object3D {
+  if (kind === 'windmill') {
+    const g = new THREE.Group();
+    for (let i = 0; i < 4; i++) { const blade = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7, 0.1), new THREE.MeshStandardMaterial({ color: 0xf4f1ea, flatShading: true })); blade.position.y = 3.5; const arm = new THREE.Group(); arm.rotation.z = (i * Math.PI) / 2; arm.add(blade); g.add(arm); }
+    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 6), new THREE.MeshStandardMaterial({ color: 0x5b3a2a })).rotateX(Math.PI / 2));
+    return g;
+  }
+  if (kind === 'radar') { const m = new THREE.Mesh(new THREE.BoxGeometry(4, 1.2, 0.2), new THREE.MeshStandardMaterial({ color: 0xd7dbe0, flatShading: true })); m.position.y = 0.6; const g = new THREE.Group(); g.add(m); return g; }
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 6, 4), new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 1 }));
+  return beacon;
+}

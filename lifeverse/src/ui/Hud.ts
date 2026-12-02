@@ -1,0 +1,126 @@
+/** In-world HUD: clock, money, district, needs bars, wanted stars, prompt, objective, subtitles, toasts, minimap, banners. */
+import { el, clear, fmtMoney, fmtTime, keyLabel } from './dom';
+import { events } from '../core/Events';
+import { DISTRICTS, LOCATIONS, WORLD_HALF } from '../world/WorldMap';
+import type { Terrain } from '../world/Terrain';
+import type { Input, Action } from '../core/Input';
+
+export interface HudState {
+  hour: number; day: number; weekday: string; money: number; district: string;
+  health: number; stamina: number; energy: number; hunger: number; wanted: number; wantedFlash: boolean;
+  x: number; z: number; heading: number; speedKmh: number | null; inVehicle: boolean;
+  objective: { title: string; text: string; x?: number; z?: number } | null;
+  waypoint: { x: number; z: number; label: string } | null;
+  prompt: { action: Action | null; text: string } | null;
+  perf: string; crosshair: boolean; cinematic: boolean; skipProgress: number | null;
+}
+
+export class Hud {
+  readonly root: HTMLElement;
+  private time = el('div', { class: 'hud-time' }); private date = el('div', { class: 'hud-date' }); private money = el('div', { class: 'hud-money' }); private district = el('div', { class: 'hud-district' });
+  private bars: Record<'health' | 'stamina' | 'energy' | 'hunger', HTMLElement> = { health: el('i'), stamina: el('i'), energy: el('i'), hunger: el('i') };
+  private wanted = el('div', { class: 'hud-wanted' });
+  private prompt = el('div', { class: 'hud-prompt hidden' });
+  private objective = el('div', { class: 'hud-objective hidden' });
+  private subtitle = el('div', { class: 'hud-subtitle hidden' });
+  private toasts = el('div', { class: 'hud-toasts' });
+  private center = el('div', { class: 'hud-center' });
+  private perf = el('div', { class: 'hud-perf hidden' });
+  private crosshair = el('div', { class: 'hud-crosshair hidden' });
+  private speed = el('div', { class: 'hud-card hud-speed hidden' });
+  private skip = el('div', { class: 'hud-skip hidden' });
+  private lbTop = el('div', { class: 'letterbox top' }); private lbBottom = el('div', { class: 'letterbox bottom' });
+  readonly fade = el('div', { class: 'fade' });
+  private minimap: HTMLCanvasElement; private mctx: CanvasRenderingContext2D;
+  private subtitleTimer = 0; private subtitleQueue: { speaker: string; text: string; durationSec: number }[] = [];
+  private topLeft: HTMLElement; private topRight: HTMLElement; private minimapWrap: HTMLElement;
+  showPerf = false; minimapRotates = true; subtitlesOn = true;
+  private mapCache: HTMLCanvasElement | null = null;
+
+  constructor(parent: HTMLElement, readonly input: Input) {
+    this.minimap = el('canvas', { width: 380, height: 380 }); this.mctx = this.minimap.getContext('2d')!;
+    const bars = el('div', { class: 'hud-bars' }, (['health', 'stamina', 'energy', 'hunger'] as const).map((k) => el('div', {}, [el('div', { class: 'bar-label' }, [k[0].toUpperCase() + k.slice(1)]), el('div', { class: `bar ${k}` }, [this.bars[k]])])));
+    this.topLeft = el('div', { class: 'hud-top-left' }, [el('div', { class: 'hud-card' }, [this.time, this.date, this.district, bars])]);
+    this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted])]);
+    this.minimapWrap = el('div', { class: 'hud-minimap' }, [this.minimap, el('div', { class: 'compass' }, ['N'])]);
+    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade]);
+    parent.append(this.root);
+    events.on('ui:toast', (t) => this.toast(t.text, t.kind));
+    events.on('ui:subtitle', (s) => this.say(s.speaker, s.text, s.durationSec));
+  }
+
+  toast(textStr: string, kind: 'info' | 'warn' | 'good' = 'info') {
+    const t = el('div', { class: `toast ${kind}` }, [textStr]); this.toasts.append(t);
+    setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity 0.4s'; setTimeout(() => t.remove(), 400); }, 3200);
+    while (this.toasts.children.length > 4) this.toasts.firstChild?.remove();
+  }
+  say(speaker: string, textStr: string, durationSec = 3) { this.subtitleQueue.push({ speaker, text: textStr, durationSec }); if (this.subtitleTimer <= 0) this.nextSubtitle(); }
+  private nextSubtitle() {
+    const s = this.subtitleQueue.shift(); if (!s) { this.subtitle.classList.add('hidden'); this.subtitleTimer = 0; return; }
+    clear(this.subtitle); this.subtitle.append(el('span', { class: 'speaker' }, [s.speaker]), s.text); this.subtitle.classList.toggle('hidden', !this.subtitlesOn); this.subtitleTimer = s.durationSec;
+  }
+  clearSubtitles() { this.subtitleQueue = []; this.subtitleTimer = 0; this.subtitle.classList.add('hidden'); }
+  banner(kind: 'wasted' | 'busted' | 'mission', title: string, sub = '', ms = 3500) {
+    clear(this.center); const b = el('div', { class: `hud-banner ${kind}` }, [title, sub ? el('small', {}, [sub]) : null]); this.center.append(b);
+    setTimeout(() => { if (b.parentElement) b.remove(); }, ms);
+  }
+  setCinematic(on: boolean) { this.lbTop.classList.toggle('on', on); this.lbBottom.classList.toggle('on', on); this.topLeft.classList.toggle('hidden', on); this.topRight.classList.toggle('hidden', on); this.minimapWrap.classList.toggle('hidden', on); if (on) { this.speed.classList.add('hidden'); } }
+  setFade(on: boolean) { this.fade.classList.toggle('on', on); }
+
+  update(dt: number, s: HudState, terrain: Terrain) {
+    this.time.textContent = fmtTime(s.hour); this.date.textContent = `${s.weekday} · Day ${s.day}`; this.money.textContent = fmtMoney(s.money); this.district.textContent = s.district;
+    this.bars.health.style.width = `${s.health}%`; this.bars.stamina.style.width = `${s.stamina}%`; this.bars.energy.style.width = `${s.energy}%`; this.bars.hunger.style.width = `${s.hunger}%`;
+    if (this.wanted.children.length !== 5) { clear(this.wanted); for (let i = 0; i < 5; i++) this.wanted.append(el('span', { class: 'star' }, ['★'])); }
+    for (let i = 0; i < 5; i++) this.wanted.children[i].classList.toggle('on', i < s.wanted);
+    this.wanted.classList.toggle('flash', s.wantedFlash);
+    if (s.prompt) { clear(this.prompt); const code = s.prompt.action ? this.input.bindings[s.prompt.action]?.[0] : undefined; if (code && !this.input.isTouch) this.prompt.append(el('span', { class: 'key' }, [keyLabel(code)])); this.prompt.append(s.prompt.text); this.prompt.classList.remove('hidden'); } else this.prompt.classList.add('hidden');
+    if (s.objective) { clear(this.objective); const dist = s.objective.x !== undefined ? Math.hypot(s.objective.x - s.x, (s.objective.z ?? 0) - s.z) : null; this.objective.append(el('div', { class: 'title' }, [s.objective.title]), el('div', { class: 'text' }, [s.objective.text])); if (dist !== null) this.objective.append(el('div', { class: 'dist' }, [dist > 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`])); this.objective.classList.remove('hidden'); } else this.objective.classList.add('hidden');
+    if (this.subtitleTimer > 0) { this.subtitleTimer -= dt; if (this.subtitleTimer <= 0) this.nextSubtitle(); }
+    this.perf.classList.toggle('hidden', !this.showPerf); if (this.showPerf) this.perf.textContent = s.perf;
+    this.crosshair.classList.toggle('hidden', !s.crosshair);
+    if (s.speedKmh !== null) { this.speed.classList.remove('hidden'); this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>`; } else this.speed.classList.add('hidden');
+    if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
+    this.drawMinimap(s, terrain);
+  }
+
+  private ensureMapCache(terrain: Terrain) {
+    if (this.mapCache) return this.mapCache;
+    const size = 512; const c = document.createElement('canvas'); c.width = size; c.height = size; const g = c.getContext('2d')!;
+    const img = g.createImageData(size, size);
+    for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+      const x = -WORLD_HALF + (px / size) * WORLD_HALF * 2, z = -WORLD_HALF + (py / size) * WORLD_HALF * 2;
+      const h = terrain.heightCached(Math.round(x / 4) * 4, Math.round(z / 4) * 4); const w = terrain.waterLevelAt(x, z);
+      let r = 60, gg = 110, b = 70;
+      if (h < w) { r = 30; gg = 70; b = 120; } else if (h < w + 2) { r = 200; gg = 185; b = 140; } else if (h > 230) { r = 220; gg = 225; b = 230; } else if (h > 120) { r = 120; gg = 120; b = 110; } else { const d = terrain.roadAt(x, z); if (d && d.dist < d.profile.halfWidth) { r = 50; gg = 52; b = 58; } }
+      const i = (py * size + px) * 4; img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // buildings as dots
+    g.fillStyle = 'rgba(230,220,200,0.55)';
+    for (const b of terrain.plan.buildings) { const px = ((b.x + WORLD_HALF) / (WORLD_HALF * 2)) * size, py = ((b.z + WORLD_HALF) / (WORLD_HALF * 2)) * size; g.fillRect(px - 0.6, py - 0.6, Math.max(1.2, b.hw / 9), Math.max(1.2, b.hd / 9)); }
+    this.mapCache = c; return c;
+  }
+
+  private drawMinimap(s: HudState, terrain: Terrain) {
+    const ctx = this.mctx, size = this.minimap.width; const cache = this.ensureMapCache(terrain);
+    const metresVisible = s.inVehicle ? 700 : 360; const scale = size / metresVisible; // px per metre
+    ctx.save(); ctx.clearRect(0, 0, size, size);
+    ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.clip();
+    ctx.translate(size / 2, size / 2); if (this.minimapRotates) ctx.rotate(s.heading + Math.PI);
+    const mapPxPerMetre = cache.width / (WORLD_HALF * 2);
+    ctx.scale(scale / mapPxPerMetre, scale / mapPxPerMetre);
+    ctx.drawImage(cache, -((s.x + WORLD_HALF) * mapPxPerMetre), -((s.z + WORLD_HALF) * mapPxPerMetre));
+    ctx.restore();
+    ctx.save(); ctx.translate(size / 2, size / 2); if (this.minimapRotates) ctx.rotate(s.heading + Math.PI);
+    // locations
+    ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
+    for (const loc of LOCATIONS) { const dx = (loc.x - s.x) * scale, dz = (loc.z - s.z) * scale; if (dx * dx + dz * dz > (size / 2) * (size / 2)) continue; if (loc.kind === 'story' || loc.kind === 'nature') continue; ctx.save(); ctx.translate(dx, dz); if (this.minimapRotates) ctx.rotate(-(s.heading + Math.PI)); ctx.fillStyle = '#f2b544'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+    if (s.waypoint) { const dx = (s.waypoint.x - s.x) * scale, dz = (s.waypoint.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
+    if (s.objective?.x !== undefined) { const dx = (s.objective.x - s.x) * scale, dz = ((s.objective.z ?? 0) - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#4cc9f0'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+    // player arrow
+    ctx.save(); ctx.translate(size / 2, size / 2); if (!this.minimapRotates) ctx.rotate(-s.heading + Math.PI);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 10); ctx.lineTo(0, 5); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  districtName(x: number, z: number): string { for (const d of DISTRICTS) if (Math.abs(x - d.x) < d.hx + 60 && Math.abs(z - d.z) < d.hz + 60) return d.name; return 'Open country'; }
+}

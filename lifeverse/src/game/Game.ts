@@ -1,0 +1,198 @@
+/**
+ * Game orchestrator: renderer, world streaming, player, camera, HUD and the fixed-step loop.
+ * Systems (vehicles, NPCs, interiors, economy, household, story…) register through `systems`.
+ */
+import * as THREE from 'three';
+import { Physics, FIXED_STEP } from '../core/Physics';
+import { Clock } from '../core/Clock';
+import { Input } from '../core/Input';
+import { Settings, defaultSettings, sanitizeSettings } from '../core/Settings';
+import { events } from '../core/Events';
+import { buildCityPlan, type CityPlanData } from '../world/CityPlan';
+import { Terrain } from '../world/Terrain';
+import { TerrainStreamer, LOD_PRESETS } from '../world/TerrainStreamer';
+import { BuildingStreamer } from '../world/BuildingStreamer';
+import { RoadNetwork } from '../render/Roads';
+import { Sky } from '../render/Sky';
+import { Water } from '../render/Water';
+import { setNightFactor, applyColorMode } from '../render/Materials';
+import { Player } from '../player/Player';
+import { GameCamera } from '../player/Camera';
+import { Hud, type HudState } from '../ui/Hud';
+import { TouchControls } from '../ui/Touch';
+import { PLAYER_START, districtAt } from '../world/WorldMap';
+import { defaultAppearance, type Appearance } from '../characters/Rig';
+import { clamp } from '../core/Random';
+
+export interface GameSystem {
+  name: string;
+  /** fixed-step simulation */
+  fixedUpdate?(dt: number): void;
+  /** per-frame (render) update */
+  update?(dt: number): void;
+  dispose?(): void;
+}
+
+export const SETTINGS_KEY = 'lifeverse:v1:settings';
+
+export class Game {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly physics!: Physics;
+  readonly clock = new Clock();
+  readonly input = new Input();
+  settings: Settings;
+  plan!: CityPlanData; terrain!: Terrain; terrainStreamer!: TerrainStreamer; buildings!: BuildingStreamer; roads!: RoadNetwork; sky!: Sky; water!: Water;
+  player!: Player; camera!: GameCamera; hud!: Hud; touch!: TouchControls;
+  systems: GameSystem[] = [];
+  private accumulator = 0; private last = performance.now(); private running = false; private frameHandle = 0;
+  private fpsSamples: number[] = []; fps = 0; frameMs = 0;
+  paused = false;
+  /** focus for streaming (player or vehicle) */
+  readonly focus = new THREE.Vector3();
+  /** HUD state provided by systems */
+  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, objective: null, waypoint: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null };
+  onFrame: ((dt: number) => void)[] = [];
+  private bootStatus: (text: string, pct: number) => void;
+  private resizeObs?: () => void;
+
+  constructor(readonly canvas: HTMLCanvasElement, readonly uiRoot: HTMLElement, bootStatus: (text: string, pct: number) => void) {
+    this.bootStatus = bootStatus;
+    this.settings = this.loadSettings();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.settings.quality !== 'low', powerPreference: 'high-performance', stencil: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.enabled = this.settings.quality !== 'low'; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
+
+  loadSettings(): Settings {
+    try { const raw = localStorage.getItem(SETTINGS_KEY); return sanitizeSettings(raw ? JSON.parse(raw) : null, this.input.isTouch); } catch { return defaultSettings(this.input.isTouch); }
+  }
+  saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* storage unavailable */ } this.applySettings(); }
+
+  applySettings() {
+    const s = this.settings;
+    document.documentElement.style.setProperty('--ui-scale', String(s.uiScale));
+    document.documentElement.style.setProperty('--subtitle-size', s.subtitleSize === 'small' ? '16px' : s.subtitleSize === 'large' ? '26px' : '20px');
+    applyColorMode(s.colorMode);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.5 : 1));
+    this.renderer.shadowMap.enabled = s.quality !== 'low';
+    if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
+    if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
+    if (this.buildings) { this.buildings.detailRadius = s.quality === 'high' ? 5 : s.quality === 'medium' ? 4 : 3; }
+    this.clock.dayLengthMinutes = s.dayLengthMinutes;
+    this.input.sensitivity = 0.0022 * s.sensitivity; this.input.invertY = s.invertY;
+    for (const [k, v] of Object.entries(s.bindings)) if (v) this.input.bindings[k as keyof typeof this.input.bindings] = v;
+    if (this.hud) { this.hud.minimapRotates = s.minimapRotates; this.hud.subtitlesOn = s.subtitles; this.hud.showPerf = s.enhancedHud && this.showPerfOverlay; }
+    if (this.touch) this.touch.setVisible(s.touchControls === 'on' || (s.touchControls === 'auto' && this.input.isTouch));
+    if (this.camera) this.camera.mode = this.camera.mode === 'first' || this.camera.mode === 'third' ? s.cameraMode : this.camera.mode;
+  }
+  showPerfOverlay = false;
+
+  /** Builds the world. Call once. */
+  async init(appearance?: Appearance) {
+    this.bootStatus('Waking up the physics engine…', 5);
+    (this as { physics: Physics }).physics = await Physics.create();
+    this.bootStatus('Drawing the island…', 15);
+    this.plan = buildCityPlan();
+    await nextFrame();
+    this.terrain = new Terrain(this.plan);
+    await nextFrame();
+    this.bootStatus('Paving roads and canals…', 30);
+    this.roads = new RoadNetwork(this.terrain); this.scene.add(this.roads.group);
+    for (const d of this.roads.deckColliders) this.physics.staticBox(d.x, d.y, d.z, d.hw, d.thickness, d.hd, d.rot);
+    await nextFrame();
+    this.bootStatus('Raising the city…', 45);
+    this.buildings = new BuildingStreamer(this.plan, this.physics); this.scene.add(this.buildings.group);
+    await nextFrame();
+    this.bootStatus('Streaming terrain…', 55);
+    this.terrainStreamer = new TerrainStreamer(this.terrain, this.physics, Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)));
+    this.scene.add(this.terrainStreamer.group);
+    this.sky = new Sky(this.scene);
+    this.water = new Water(); this.scene.add(this.water.group);
+    this.input.attach(this.canvas);
+    this.camera = new GameCamera(this.physics, window.innerWidth / window.innerHeight);
+    const startY = this.terrain.heightAt(PLAYER_START.x, PLAYER_START.z) + 0.2;
+    this.player = new Player(this.physics, this.terrain, appearance ?? defaultAppearance(), PLAYER_START.x, startY, PLAYER_START.z);
+    this.player.heading = PLAYER_START.heading ?? 0; this.camera.yaw = this.player.heading + Math.PI;
+    this.scene.add(this.player.group);
+    this.focus.copy(this.player.position);
+    this.hud = new Hud(this.uiRoot, this.input); this.touch = new TouchControls(this.uiRoot, this.input);
+    this.applySettings();
+    this.terrainStreamer.update(this.focus.x, this.focus.z); this.buildings.update(this.focus.x, this.focus.z, 0);
+    this.canvas.addEventListener('wheel', (e) => { if (!this.input.blocked) this.camera.zoom(Math.sign(e.deltaY)); }, { passive: true });
+    this.canvas.addEventListener('click', () => { if (!this.input.isTouch && !this.input.blocked && this.settings.cameraMode === 'first') this.canvas.requestPointerLock?.(); });
+    this.resizeObs = () => this.resize(); window.addEventListener('resize', this.resizeObs); this.resize();
+    this.bootStatus('Waiting for the ground under your feet…', 75);
+    await this.waitForGround(6000);
+    this.bootStatus('Ready', 100);
+  }
+
+  private waitForGround(timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      const check = () => {
+        this.terrainStreamer.update(this.focus.x, this.focus.z);
+        const pct = 75 + 25 * clamp(1 - this.terrainStreamer.pendingCount / 60, 0, 1); this.bootStatus('Streaming terrain…', pct);
+        if (this.terrainStreamer.hasPhysicsAt(this.focus.x, this.focus.z) || performance.now() - start > timeoutMs) { this.physics.step(); resolve(); return; }
+        requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
+  resize() { const w = window.innerWidth, h = window.innerHeight; this.renderer.setSize(w, h, false); if (this.camera) { this.camera.camera.aspect = w / h; this.camera.camera.updateProjectionMatrix(); } }
+
+  start() { if (this.running) return; this.running = true; this.last = performance.now(); const loop = () => { this.frameHandle = requestAnimationFrame(loop); this.frame(); }; loop(); }
+  stop() { this.running = false; cancelAnimationFrame(this.frameHandle); }
+
+  private frame() {
+    const now = performance.now(); let dt = (now - this.last) / 1000; this.last = now;
+    if (dt > 0.25) dt = 0.25; // tab was hidden; don't explode
+    const t0 = performance.now();
+    const frame = this.input.frame();
+    if (!this.paused) {
+      this.camera.applyLook(frame.lookX, frame.lookY);
+      this.clock.tick(dt);
+      this.accumulator += dt; let steps = 0;
+      while (this.accumulator >= FIXED_STEP && steps < 4) {
+        const hasGround = this.terrainStreamer.hasPhysicsAt(this.player.position.x, this.player.position.z);
+        this.player.step(FIXED_STEP, frame, this.camera.forwardYaw, hasGround);
+        for (const s of this.systems) s.fixedUpdate?.(FIXED_STEP);
+        this.physics.step();
+        this.accumulator -= FIXED_STEP; steps++;
+      }
+      if (steps === 4) this.accumulator = 0;
+      for (const s of this.systems) s.update?.(dt);
+      for (const f of this.onFrame) f(dt);
+      this.player.updateVisual(dt, this.camera.forwardYaw);
+    }
+    // streaming + environment follow the focus
+    if (this.player.mode !== 'driving') this.focus.copy(this.player.position);
+    this.terrainStreamer.update(this.focus.x, this.focus.z);
+    this.buildings.update(this.focus.x, this.focus.z, dt);
+    const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
+    this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
+    this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
+    setNightFactor(this.sky.nightFactor);
+    this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize);
+    this.renderer.render(this.scene, this.camera.camera);
+    const ms = performance.now() - t0; this.frameMs = this.frameMs * 0.9 + ms * 0.1;
+    this.fpsSamples.push(now); while (this.fpsSamples.length && this.fpsSamples[0] < now - 1000) this.fpsSamples.shift(); this.fps = this.fpsSamples.length;
+    // HUD
+    const hs = this.hudState; hs.hour = this.clock.hour; hs.day = this.clock.day; hs.weekday = this.clock.weekday;
+    hs.district = districtAt(this.focus.x, this.focus.z).name; hs.x = this.focus.x; hs.z = this.focus.z; hs.heading = this.camera.mode === 'vehicle' ? this.vehicleHeading ?? this.player.heading : this.player.heading;
+    hs.health = this.player.health; hs.stamina = this.player.stamina; hs.energy = this.player.energy; hs.hunger = this.player.hunger;
+    const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`;
+    this.hud.update(dt, hs, this.terrain);
+  }
+  /** overridden by vehicle system when driving */
+  cameraTarget(): THREE.Vector3 { return this.player.position; }
+  vehicleHeading: number | undefined = undefined; vehicleSize = 1;
+
+  setWeather(w: Sky['weather']) { this.sky.weather = w; }
+  addSystem(s: GameSystem) { this.systems.push(s); return s; }
+  getSystem<T extends GameSystem>(name: string): T | undefined { return this.systems.find((s) => s.name === name) as T | undefined; }
+  dispose() { this.stop(); for (const s of this.systems) s.dispose?.(); this.terrainStreamer.dispose(); this.renderer.dispose(); if (this.resizeObs) window.removeEventListener('resize', this.resizeObs); events.clear(); }
+}
+
+export const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));

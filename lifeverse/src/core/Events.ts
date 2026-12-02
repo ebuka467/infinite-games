@@ -62,6 +62,12 @@ export interface GameEvents extends Record<string, unknown> {
   'audio:sfx': { id: string; x?: number; y?: number; z?: number; gain?: number };
   'audio:stinger': { id: string };
   'world:weatherChanged': { weather: string };
+  'interior:entered': { buildingId: string; name: string; family: string };
+  'interior:exited': { buildingId: string };
+  'interior:loaded': { buildingId: string };
+  'interior:unloaded': { buildingId: string };
+  'interior:use': { action: string; buildingId: string; furnitureId: string };
+  'player:activity': { activity: string; minutes: number };
 }
 
 export const events = new EventBus<GameEvents>();

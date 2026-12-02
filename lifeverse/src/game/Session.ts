@@ -5,7 +5,7 @@ import { Customizer } from '../ui/Customizer';
 import { defaultAppearance, type Appearance } from '../characters/Rig';
 import { el } from '../ui/dom';
 import { PLAYER_START } from '../world/WorldMap';
-import { registerSystems } from './Systems';
+import { registerSystems, startSystems } from './Systems';
 import { events } from '../core/Events';
 
 export class Session {
@@ -66,10 +66,11 @@ export async function bootstrapSession(game: Game, boot: HTMLElement, setStatus:
   }
   registerSystems(game, session);
   for (const sys of game.systems) { const de = (sys as unknown as { deserialize?: (d: unknown) => void }).deserialize; if (de && save.systems[sys.name] !== undefined) { try { de.call(sys, save.systems[sys.name]); } catch (e) { console.error(`[save] ${sys.name} failed to load`, e); } } }
+  startSystems(game);
   game.onFrame.push((dt) => session.tick(dt));
   game.focus.copy(game.player.position); game.terrainStreamer.update(game.focus.x, game.focus.z);
   boot.classList.add('fade'); setTimeout(() => boot.remove(), 700);
   game.start();
-  if (choice.kind === 'new') { events.emit('ui:toast', { text: `Welcome home, ${save.player.name}. This is Sunny House.`, kind: 'good' }); session.persist(0, true); }
+  if (choice.kind === 'new') { events.emit('ui:toast', { text: `Welcome to Sunset Bay, ${save.player.name}. Your flat is right here — press E on things to use them.`, kind: 'good' }); session.persist(0, true); }
   return session;
 }

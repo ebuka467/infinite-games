@@ -45,6 +45,8 @@ export class Game {
   plan!: CityPlanData; terrain!: Terrain; terrainStreamer!: TerrainStreamer; buildings!: BuildingStreamer; roads!: RoadNetwork; sky!: Sky; water!: Water;
   player!: Player; camera!: GameCamera; hud!: Hud; touch!: TouchControls;
   systems: GameSystem[] = [];
+  /** shared interactable registry (set by registerSystems) */
+  interactables!: import('./Interact').Interactables;
   private accumulator = 0; private last = performance.now(); private running = false; private frameHandle = 0;
   private fpsSamples: number[] = []; fps = 0; frameMs = 0;
   paused = false;

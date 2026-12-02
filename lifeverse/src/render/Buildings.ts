@@ -75,6 +75,11 @@ function wallsWithDoor(parts: BuildingParts, hw: number, hd: number, y0: number,
   }
 }
 
+/** True when the interior generator will build a reachable upper floor for this home. */
+export function hasUpperInterior(b: PlacedBuilding): boolean {
+  const fam = b.type.interior;
+  return (fam === 'house' || fam === 'farmhouse' || fam === 'villa' || fam === 'hacienda' || fam === 'inn' || fam === 'cabin') && b.floors >= 2 && (b.hw - 0.4) * 2 >= 9;
+}
 /** Solid block for upper floors (single collider). */
 function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string) {
   parts.solid.push(box(hw * 2, h, hd * 2, color, 0, y0 + h / 2, 0));
@@ -132,7 +137,12 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   // plinth
   parts.solid.push(box(hw * 2 + 0.4, 0.3, hd * 2 + 0.4, '#8f8a80', 0, 0.15, 0));
   wallsWithDoor(parts, hw, hd, 0.3, fh, wall, 0.75, 2.2);
-  for (let f = 1; f < floors; f++) block(parts, hw, hd, 0.3 + f * fh, fh, f === floors - 1 && rng.chance(0.3) ? rng.pick(pal.walls) : wall);
+  // two-storey homes keep the first upper floor hollow so the interior stairs lead somewhere real
+  const hollowUpper = hasUpperInterior(b);
+  for (let f = 1; f < floors; f++) {
+    const c = f === floors - 1 && rng.chance(0.3) ? rng.pick(pal.walls) : wall;
+    if (f === 1 && hollowUpper) wallsWithDoor(parts, hw, hd, 0.3 + fh, fh, c, 0, 0); else block(parts, hw, hd, 0.3 + f * fh, fh, c);
+  }
   const top = 0.3 + floors * fh;
   // floor band
   if (floors > 1) parts.solid.push(box(hw * 2 + 0.3, 0.25, hd * 2 + 0.3, trim, 0, 0.3 + fh, 0));

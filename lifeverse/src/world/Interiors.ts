@@ -1,0 +1,389 @@
+/**
+ * Interior layout generator. Deterministic per building: rooms, partition walls with doorways,
+ * furniture (from the Furniture catalogue), lights, stairs for two-storey homes and spawn spots for
+ * residents/staff. Pure data; InteriorStreamer turns it into meshes + colliders near the player.
+ */
+import { Rng } from '../core/Random';
+import type { PlacedBuilding } from './CityPlan';
+import type { InteriorFamily } from './BuildingTypes';
+import { FURNITURE_BY_ID, type InteriorPalette } from './Furniture';
+import { hasUpperInterior } from '../render/Buildings';
+
+export interface Room { id: string; name: string; x0: number; z0: number; x1: number; z1: number; floor: number; kind: string }
+export interface WallSeg { x0: number; z0: number; x1: number; z1: number; floor: number; /** door gap centre along the wall (0..1) or null */ door: number | null; doorWidth: number }
+export interface PlacedFurniture { id: string; x: number; z: number; rot: number; floor: number; room: string }
+export interface Spawn { role: 'resident' | 'staff' | 'customer' | 'patient' | 'pupil' | 'guard' | 'guest'; x: number; z: number; rot: number; floor: number; anim?: string }
+export interface InteriorLayout {
+  buildingId: string; family: InteriorFamily; palette: InteriorPalette; floorY: number; floorHeight: number; floors: number;
+  hw: number; hd: number; rooms: Room[]; walls: WallSeg[]; furniture: PlacedFurniture[]; lights: { x: number; z: number; floor: number }[];
+  stairs: { x: number; z: number; rot: number; width: number; length: number } | null; spawns: Spawn[];
+  /** stable content hash for distinctness accounting */ hash: number;
+}
+
+const PALETTES: InteriorPalette[] = [
+  { floor: '#b58b5a', wall: '#f1e9d8', trim: '#ffffff', accent: '#e76f51', wood: '#8a5a3a', fabric: '#4a6d8c', metal: '#9ea4ab' },
+  { floor: '#8c6a4a', wall: '#e8e1d2', trim: '#f7f3ea', accent: '#2a9d8f', wood: '#6b4a2e', fabric: '#c9704e', metal: '#8d9298' },
+  { floor: '#c9c1b2', wall: '#dfe7ea', trim: '#ffffff', accent: '#e9c46a', wood: '#a67c52', fabric: '#264653', metal: '#aab0b7' },
+  { floor: '#9a9a96', wall: '#f4f1ea', trim: '#e6e1d6', accent: '#4cc9f0', wood: '#5a4632', fabric: '#6d3b6e', metal: '#b9bcc0' },
+  { floor: '#7a5a3e', wall: '#efe4cf', trim: '#d8c9a8', accent: '#8c2f2f', wood: '#4a3320', fabric: '#8da57a', metal: '#8d9298' },
+  { floor: '#d6cfc2', wall: '#f8f6f1', trim: '#ffffff', accent: '#ff5fa2', wood: '#b58b5a', fabric: '#2f3a6d', metal: '#c9ccd1' },
+  { floor: '#5f6b73', wall: '#d7dbe0', trim: '#f4f4f2', accent: '#2a6fdb', wood: '#8a8f96', fabric: '#44474d', metal: '#b9bcc0' },
+  { floor: '#b35a46', wall: '#f3dfc0', trim: '#fff6e6', accent: '#1d4e89', wood: '#7a4f3f', fabric: '#c9b690', metal: '#9ea4ab' }
+];
+
+const FLOOR_Y: Record<string, number> = { house: 0.3, civic: 0.9, special: 0.4, commercial: 0, tower: 0, industrial: 0 };
+const FLOOR_H: Record<string, number> = { house: 3.0, civic: 4.2, commercial: 4.2, tower: 5, industrial: 5.5, special: 3.4 };
+
+type Set = string[];
+const HOME_SETS: Record<string, Set> = {
+  living: ['sofa', 'tv-stand', 'coffee-table', 'armchair', 'bookshelf', 'lamp-floor', 'plant', 'rug', 'wall-art', 'side-table', 'clock'],
+  kitchen: ['kitchen-counter', 'fridge', 'stove', 'sink', 'dining-table', 'chair', 'chair', 'chair', 'chair'],
+  bedroom: ['bed-double', 'wardrobe', 'nightstand', 'dresser', 'mirror', 'lamp-floor'],
+  kidroom: ['bed-single', 'toy-box', 'wardrobe', 'desk', 'office-chair', 'bookshelf'],
+  nursery: ['crib', 'dresser', 'armchair', 'toy-box', 'rug'],
+  bathroom: ['bath', 'toilet', 'washbasin', 'mirror'],
+  study: ['desk', 'office-chair', 'bookshelf', 'bookshelf', 'plant'],
+  hall: ['coat-rack', 'shoe-rack', 'mirror', 'wall-art']
+};
+
+export function buildInterior(b: PlacedBuilding): InteriorLayout {
+  const rng = new Rng(b.seed ^ 0x51f7);
+  const family = b.type.interior!; const look = b.type.look;
+  const palette = { ...PALETTES[rng.int(0, PALETTES.length - 1)] };
+  if (family === 'hospital' || family === 'clinic') { palette.wall = '#eef3f5'; palette.floor = '#cfd8dc'; palette.accent = '#2a9d8f'; }
+  if (family === 'club') { palette.wall = '#1b1024'; palette.floor = '#2a1636'; palette.accent = '#ff2d95'; palette.trim = '#3a2050'; }
+  if (family === 'police' || family === 'courthouse' || family === 'bank' || family === 'capitol') { palette.wall = '#e8e3d8'; palette.floor = '#b9b2a4'; palette.wood = '#5a3a26'; }
+  if (family === 'warehouse' || family === 'hangar' || family === 'garage' || family === 'parking') { palette.wall = '#9aa3a8'; palette.floor = '#6e7276'; palette.accent = '#f4a261'; }
+  if (family === 'cabin' || family === 'barn' || family === 'farmhouse' || family === 'inn') { palette.wall = '#d9c3a0'; palette.floor = '#8a6a4a'; palette.wood = '#5a4030'; }
+  if (family === 'ramen' || family === 'izakaya' || family === 'arcade') { palette.accent = '#ff5fa2'; palette.wall = '#3a3f47'; palette.floor = '#5a4632'; }
+  const hw = b.hw - 0.4, hd = b.hd - 0.4; // inside the shell walls
+  const floorY = FLOOR_Y[look] ?? 0; const floorHeight = FLOOR_H[look] ?? 3.4;
+  const L: InteriorLayout = { buildingId: b.id, family, palette, floorY, floorHeight, floors: 1, hw, hd, rooms: [], walls: [], furniture: [], lights: [], stairs: null, spawns: [], hash: 0 };
+  if (hasUpperInterior(b)) L.floors = 2;
+  switch (family) {
+    case 'house': case 'farmhouse': case 'cabin': case 'villa': case 'hacienda': homeLayout(L, rng, family); break;
+    case 'apartment': apartmentLayout(L, rng); break;
+    case 'shop': case 'pharmacy': case 'pawn': case 'bakery': case 'clothing': case 'furniture': case 'supermarket': case 'dealer': case 'fuel': shopLayout(L, rng, family); break;
+    case 'cafe': case 'restaurant': case 'ramen': case 'izakaya': case 'club': case 'arcade': case 'inn': venueLayout(L, rng, family); break;
+    case 'office': case 'office-tower': case 'studio': case 'tower-control': officeLayout(L, rng, family); break;
+    case 'hospital': case 'clinic': case 'school': case 'police': case 'courthouse': case 'capitol': case 'hall': case 'bank': case 'hotel': case 'terminal': case 'station': civicLayout(L, rng, family); break;
+    case 'church': churchLayout(L, rng); break;
+    case 'garage': case 'warehouse': case 'hangar': case 'barn': case 'parking': case 'dock': case 'lighthouse': industrialLayout(L, rng, family); break;
+  }
+  if (!L.spawns.length) { const r = L.rooms[0]; if (r) spawn(L, family === 'parking' || family === 'warehouse' ? 'guard' : 'staff', (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 0, r.floor, 'idle'); }
+  // lights: one per room centre
+  for (const r of L.rooms) L.lights.push({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, floor: r.floor });
+  // hash
+  let h = 2166136261; for (const f of L.furniture) { h ^= (f.id.length * 31 + Math.round(f.x * 10) * 7 + Math.round(f.z * 10)) & 0xffff; h = Math.imul(h, 16777619); } for (const r of L.rooms) { h ^= Math.round((r.x1 - r.x0) * (r.z1 - r.z0)); h = Math.imul(h, 16777619); }
+  L.hash = h >>> 0;
+  return L;
+}
+
+/* ── helpers ── */
+function room(L: InteriorLayout, id: string, name: string, kind: string, x0: number, z0: number, x1: number, z1: number, floor = 0): Room { const r = { id, name, kind, x0: Math.min(x0, x1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), z1: Math.max(z0, z1), floor }; L.rooms.push(r); return r; }
+/** Partition wall between two points with an optional door at fraction t. */
+function wall(L: InteriorLayout, x0: number, z0: number, x1: number, z1: number, door: number | null = 0.5, floor = 0, doorWidth = 1.0) { L.walls.push({ x0, z0, x1, z1, door, doorWidth, floor }); }
+
+/** Places furniture around the walls of a room, then centre pieces. Pieces facing into the room. */
+function furnish(L: InteriorLayout, r: Room, set: Set, rng: Rng, opts: { avoidZ1?: boolean; avoidZ0?: boolean; avoidX0?: boolean; avoidX1?: boolean; centre?: string[] } = {}) {
+  const margin = 0.15;
+  const walls: { len: number; place: (t: number, depth: number) => [number, number]; rot: number; blocked: boolean }[] = [
+    { len: r.x1 - r.x0, place: (t, d) => [r.x0 + t, r.z0 + d], rot: 0, blocked: !!opts.avoidZ0 },                 // back wall (z0) faces +Z
+    { len: r.z1 - r.z0, place: (t, d) => [r.x1 - d, r.z0 + t], rot: -Math.PI / 2, blocked: !!opts.avoidX1 },      // right wall faces -X
+    { len: r.x1 - r.x0, place: (t, d) => [r.x1 - t, r.z1 - d], rot: Math.PI, blocked: !!opts.avoidZ1 },           // front wall faces -Z
+    { len: r.z1 - r.z0, place: (t, d) => [r.x0 + d, r.z1 - t], rot: Math.PI / 2, blocked: !!opts.avoidX0 }        // left wall faces +X
+  ];
+  let wi = 0, cursor = 0.4;
+  const centreIds = new Set(opts.centre ?? []);
+  const centrePieces: string[] = [];
+  for (const id of set) {
+    const def = FURNITURE_BY_ID.get(id); if (!def) continue;
+    if (centreIds.has(id) || id === 'rug' || id === 'dining-table' || id === 'coffee-table' || id === 'meeting-table' || id === 'pool-table' || id === 'cafe-table') { centrePieces.push(id); continue; }
+    let tries = 0;
+    while (tries < 4) {
+      const w = walls[wi];
+      if (!w.blocked && cursor + def.w + margin <= w.len - 0.3) {
+        const t = cursor + def.w / 2; const [x, z] = w.place(t, def.d / 2 + 0.05);
+        L.furniture.push({ id, x, z, rot: w.rot, floor: r.floor, room: r.id }); cursor += def.w + margin + rng.range(0, 0.3); break;
+      }
+      wi = (wi + 1) % 4; cursor = 0.4; tries++;
+    }
+  }
+  // centre pieces
+  const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2; let k = 0;
+  for (const id of centrePieces) {
+    const def = FURNITURE_BY_ID.get(id)!; const ox = (k % 2 ? 1 : -1) * Math.min(1.2, (r.x1 - r.x0) / 4) * (k > 0 ? 1 : 0);
+    if (id === 'rug') { L.furniture.push({ id, x: cx, z: cz, rot: 0, floor: r.floor, room: r.id }); continue; }
+    L.furniture.push({ id, x: cx + ox, z: cz + (k > 1 ? 1.2 : 0), rot: 0, floor: r.floor, room: r.id });
+    if (id === 'dining-table' || id === 'cafe-table' || id === 'meeting-table') { // chairs around
+      const n = id === 'meeting-table' ? 6 : id === 'cafe-table' ? 2 : 4; const chairId = id === 'meeting-table' ? 'office-chair' : 'chair';
+      for (let i = 0; i < n; i++) { const side = i % 2 ? 1 : -1; const along = (Math.floor(i / 2) - (n / 2 - 1) / 2) * 0.7; L.furniture.push({ id: chairId, x: cx + ox + along, z: cz + side * (def.d / 2 + 0.35), rot: side > 0 ? Math.PI : 0, floor: r.floor, room: r.id }); }
+    }
+    if (id === 'pool-table') L.furniture.push({ id: 'lamp-floor', x: cx + 1.8, z: cz, rot: 0, floor: r.floor, room: r.id });
+    k++;
+  }
+}
+function grid(L: InteriorLayout, r: Room, id: string, cols: number, rows: number, rot = 0, pad = 0.9, interleave?: string) {
+  const w = r.x1 - r.x0 - pad * 2, d = r.z1 - r.z0 - pad * 2; const def = FURNITURE_BY_ID.get(id)!;
+  cols = Math.max(1, Math.min(cols, Math.floor(w / (def.w + 0.6)))); rows = Math.max(1, Math.min(rows, Math.floor(d / (def.d + 0.9))));
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const x = r.x0 + pad + (cols === 1 ? w / 2 : (i / (cols - 1)) * w), z = r.z0 + pad + (rows === 1 ? d / 2 : (j / (rows - 1)) * d);
+    L.furniture.push({ id, x, z, rot, floor: r.floor, room: r.id });
+    if (interleave) L.furniture.push({ id: interleave, x, z: z + (rot === 0 ? 0.7 : -0.7), rot: rot + Math.PI, floor: r.floor, room: r.id });
+  }
+}
+/** Random clutter along the walls of a room (variety between otherwise identical buildings). */
+function scatter(L: InteriorLayout, r: Room, ids: string[], rng: Rng, n: number) {
+  const pad = 0.6;
+  for (let i = 0; i < n; i++) {
+    const id = rng.pick(ids); const def = FURNITURE_BY_ID.get(id); if (!def) continue;
+    const side = rng.int(0, 3); const t = rng.range(0.15, 0.85);
+    let x = 0, z = 0, rot = 0;
+    if (side === 0) { x = r.x0 + pad + t * (r.x1 - r.x0 - pad * 2); z = r.z0 + def.d / 2 + 0.1; rot = 0; }
+    else if (side === 1) { x = r.x1 - def.d / 2 - 0.1; z = r.z0 + pad + t * (r.z1 - r.z0 - pad * 2); rot = -Math.PI / 2; }
+    else if (side === 2) { x = r.x0 + pad + t * (r.x1 - r.x0 - pad * 2); z = r.z1 - def.d / 2 - 0.1; rot = Math.PI; }
+    else { x = r.x0 + def.d / 2 + 0.1; z = r.z0 + pad + t * (r.z1 - r.z0 - pad * 2); rot = Math.PI / 2; }
+    // keep the front door (local +Z, centre) clear
+    if (r.floor === 0 && Math.abs(x) < 1.6 && z > L.hd - 2.5) continue;
+    L.furniture.push({ id, x, z, rot, floor: r.floor, room: r.id });
+  }
+}
+function spawn(L: InteriorLayout, role: Spawn['role'], x: number, z: number, rot = 0, floor = 0, anim?: string) { L.spawns.push({ role, x, z, rot, floor, anim }); }
+
+/* ── family layouts ── */
+function homeLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L; const W = hw * 2, D = hd * 2;
+  // front band (entry + living) and back band (kitchen + bed/bath)
+  const split = -hd + D * 0.5; // z of the dividing wall
+  const hallW = Math.min(2.6, W * 0.28);
+  const hallX0 = -hallW / 2, hallX1 = hallW / 2;
+  const living = room(L, 'living', 'Living room', 'living', -hw, split, hallX0, hd);
+  const hall = room(L, 'hall', 'Hallway', 'hall', hallX0, split, hallX1, hd);
+  const dining = W > 12 ? room(L, 'dining', 'Dining nook', 'dining', hallX1, split, hw, hd) : null;
+  wall(L, hallX0, split, hallX0, hd, 0.45); if (dining) wall(L, hallX1, split, hallX1, hd, 0.45);
+  // back band split into kitchen (left), bathroom (small), bedroom(s)
+  const kitchenX1 = -hw + W * 0.42;
+  const kitchen = room(L, 'kitchen', 'Kitchen', 'kitchen', -hw, -hd, kitchenX1, split);
+  const bathW = Math.min(3, W * 0.2); const bathX0 = kitchenX1, bathX1 = kitchenX1 + bathW;
+  const bath = room(L, 'bath', 'Bathroom', 'bathroom', bathX0, -hd, bathX1, -hd + Math.min(3.2, D * 0.3));
+  const bedroom = room(L, 'bed1', L.floors === 2 ? 'Guest room' : 'Bedroom', 'bedroom', bathX1, -hd, hw, split);
+  const nook = room(L, 'nook', 'Study nook', 'study', bathX0, bath.z1, bathX1, split);
+  wall(L, -hw, split, hw, split, null);
+  // doors through the dividing wall: from hall into kitchen and bedroom
+  L.walls[L.walls.length - 1] = { x0: -hw, z0: split, x1: hw, z1: split, floor: 0, door: (hallX0 + 0.6 + hw) / W, doorWidth: 1.0 };
+  wall(L, hallX1 - 0.2, split, hw, split, (bedroom.x0 + 1.2 - (hallX1 - 0.2)) / (hw - hallX1 + 0.2));
+  wall(L, kitchenX1, -hd, kitchenX1, split, 0.8); wall(L, bathX1, -hd, bathX1, split, 0.85);
+  wall(L, bathX0, bath.z1, bathX1, bath.z1, 0.5);
+  furnish(L, living, HOME_SETS.living, rng, { avoidX1: true, centre: ['coffee-table'] });
+  furnish(L, kitchen, HOME_SETS.kitchen, rng, { avoidZ1: true, centre: ['dining-table'] });
+  furnish(L, bath, HOME_SETS.bathroom, rng, { avoidZ1: true });
+  furnish(L, bedroom, L.floors === 2 ? ['bed-single', 'wardrobe', 'desk', 'office-chair'] : HOME_SETS.bedroom, rng, { avoidZ1: true, avoidX0: true });
+  furnish(L, nook, ['desk', 'office-chair', 'plant'], rng, { avoidZ1: true });
+  if (dining) furnish(L, dining, ['dining-table', 'plant', 'bookshelf'], rng, { avoidX0: true, centre: ['dining-table'] });
+  furnish(L, hall, HOME_SETS.hall, rng, { avoidZ1: true, avoidZ0: true });
+  if (family === 'cabin' || family === 'farmhouse') L.furniture.push({ id: 'fireplace', x: -hw + 1.2, z: split + 1.0, rot: Math.PI / 2, floor: 0, room: 'living' });
+  if (family === 'villa' || family === 'hacienda') L.furniture.push({ id: 'piano', x: living.x0 + 1.0, z: living.z1 - 1.0, rot: Math.PI / 2, floor: 0, room: 'living' });
+  spawn(L, 'resident', living.x0 + 2, living.z1 - 1.6, Math.PI, 0, 'sit');
+  if (L.floors === 2) {
+    // stairs in the hall, going up toward -Z
+    L.stairs = { x: (hallX0 + hallX1) / 2, z: split + 2.2, rot: 0, width: Math.min(1.2, hallW - 0.6), length: 3.8 };
+    // upper floor: landing + master bedroom + kids/nursery + bath
+    const landing = room(L, 'landing', 'Landing', 'hall', hallX0, split, hallX1, hd, 1);
+    const master = room(L, 'master', 'Main bedroom', 'bedroom', -hw, -hd, -hw + W * 0.5, split + D * 0.25, 1);
+    const kid1 = room(L, 'kid1', 'Child’s room', 'kidroom', master.x1, -hd, hw, split, 1);
+    const upBath = room(L, 'bath2', 'Bathroom', 'bathroom', hallX1, split, hw, hd, 1);
+    const kid2 = room(L, 'kid2', 'Nursery', 'nursery', -hw, master.z1, hallX0, hd, 1);
+    wall(L, -hw, split, hallX0, split, 0.3, 1); wall(L, hallX0, split, hallX0, hd, 0.5, 1); wall(L, hallX1, split, hallX1, hd, 0.5, 1); wall(L, hallX1, split, hw, split, 0.4, 1);
+    wall(L, master.x1, -hd, master.x1, split, 0.5, 1); wall(L, -hw, master.z1, hallX0, master.z1, 0.5, 1);
+    furnish(L, master, HOME_SETS.bedroom, rng, { avoidX1: true });
+    furnish(L, kid1, HOME_SETS.kidroom, rng, { avoidX0: true });
+    furnish(L, kid2, HOME_SETS.nursery, rng, { avoidZ0: true });
+    furnish(L, upBath, HOME_SETS.bathroom, rng, { avoidX0: true, avoidZ0: true });
+    void landing;
+    spawn(L, 'resident', master.x0 + 1.5, master.z0 + 1.5, 0, 1, 'idle');
+  }
+}
+
+function apartmentLayout(L: InteriorLayout, rng: Rng) {
+  // ground floor: lobby with mailboxes + one show apartment behind
+  const { hw, hd } = L; const lobbyD = Math.min(6, hd);
+  const lobby = room(L, 'lobby', 'Lobby', 'hall', -hw, hd - lobbyD, hw, hd);
+  const flat = room(L, 'flat', 'Apartment 1A', 'living', -hw, -hd, 0, hd - lobbyD);
+  const flat2 = room(L, 'flat2', 'Apartment 1B', 'living', 0, -hd, hw, hd - lobbyD);
+  wall(L, -hw, hd - lobbyD, hw, hd - lobbyD, 0.25); wall(L, 0, -hd, 0, hd - lobbyD, null);
+  L.walls.push({ x0: -hw, z0: hd - lobbyD, x1: hw, z1: hd - lobbyD, floor: 0, door: 0.75, doorWidth: 1.0 });
+  furnish(L, lobby, ['bench-row', 'plant', 'mirror', 'locker-row', 'plant'], rng, { avoidZ1: true });
+  furnish(L, flat, ['bed-double', 'wardrobe', 'sofa', 'tv-stand', 'kitchen-counter', 'fridge', 'dining-table', 'chair', 'chair', 'bookshelf'], rng, { avoidX1: true, centre: ['dining-table'] });
+  furnish(L, flat2, ['bed-single', 'desk', 'office-chair', 'sofa', 'tv-stand', 'kitchen-counter', 'fridge', 'bath', 'toilet'], rng, { avoidX0: true });
+  scatter(L, lobby, ['plant', 'wall-art', 'clock', 'vending', 'coat-rack'], rng, rng.int(1, 3));
+  spawn(L, 'resident', flat.x0 + 2, flat.z1 - 2, 0, 0, 'sit'); spawn(L, 'resident', flat2.x1 - 2, flat2.z0 + 2, Math.PI, 0, 'read');
+}
+
+function shopLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L; const backD = Math.min(4, hd * 0.6);
+  const sales = room(L, 'sales', 'Shop floor', 'shop', -hw, -hd + backD, hw, hd);
+  const back = room(L, 'back', 'Stock room', 'stock', -hw, -hd, hw, -hd + backD);
+  wall(L, -hw, -hd + backD, hw, -hd + backD, 0.85);
+  const counterX = hw - 1.6, counterZ = hd - 2.2;
+  const counterId = family === 'pawn' ? 'pawn-counter' : family === 'bakery' ? 'display-case' : 'counter';
+  L.furniture.push({ id: counterId, x: counterX - 0.6, z: counterZ, rot: Math.PI / 2, floor: 0, room: 'sales' });
+  L.furniture.push({ id: 'register', x: counterX - 0.6, z: counterZ - 1.0, rot: Math.PI / 2, floor: 0, room: 'sales' });
+  spawn(L, 'staff', counterX + 0.5, counterZ, -Math.PI / 2, 0, 'cashier');
+  const wallSet: Set = family === 'pharmacy' ? ['pharmacy-shelf', 'pharmacy-shelf', 'fridge-case', 'pharmacy-shelf'] : family === 'clothing' ? ['clothes-rack', 'clothes-rack', 'mirror', 'clothes-rack', 'mannequin'] : family === 'furniture' ? ['sofa', 'bed-double', 'wardrobe', 'bookshelf', 'dining-table', 'armchair'] : family === 'bakery' ? ['oven-bakery', 'display-case', 'shelf-unit', 'cafe-table'] : family === 'supermarket' ? ['fridge-case', 'fridge-case', 'produce-bin', 'shelf-unit', 'shelf-unit', 'fridge-case'] : family === 'pawn' ? ['shelf-unit', 'guitar-stand', 'tv-stand', 'safe', 'shelf-unit'] : family === 'dealer' ? ['office-desk', 'office-chair', 'plant', 'water-cooler'] : family === 'fuel' ? ['fridge-case', 'shelf-unit', 'coffee-machine', 'vending'] : ['shelf-unit', 'shelf-unit', 'fridge-case', 'shelf-unit', 'mannequin'];
+  furnish(L, sales, wallSet, rng, { avoidZ1: true, avoidX1: true, centre: ['cafe-table', 'dining-table'] });
+  if (family === 'supermarket' || (family === 'shop' && hw > 5)) grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'shelf-unit', 3, 3, 0);
+  if (family === 'clothing') grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'clothes-rack', 2, 2, 0);
+  if (family === 'dealer') grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 4, z0: sales.z0 + 2.5, z1: sales.z1 - 3 }, 'showroom-car', 3, 2, 0);
+  furnish(L, back, ['shelf-unit', 'crate', 'crate', 'locker-row', 'barrel'], rng, { avoidZ1: true });
+  scatter(L, sales, ['plant', 'wall-art', 'clock', 'vending', 'mannequin', 'side-table'], rng, rng.int(1, 3));
+  spawn(L, 'customer', 0, 0, rng.next() * 6.28, 0, 'look-around');
+}
+
+function venueLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L; const kitchenD = Math.min(4, hd * 0.55);
+  const floor = room(L, 'floor', family === 'club' ? 'Dance floor' : family === 'arcade' ? 'Arcade' : 'Dining room', 'venue', -hw, -hd + kitchenD, hw, hd);
+  const kitchen = room(L, 'kitchen', family === 'arcade' ? 'Prize counter' : family === 'club' ? 'Backstage' : 'Kitchen', 'kitchen', -hw, -hd, hw, -hd + kitchenD);
+  wall(L, -hw, -hd + kitchenD, hw, -hd + kitchenD, 0.9);
+  if (family === 'club') {
+    L.furniture.push({ id: 'bar-counter', x: -hw + 1.2, z: 0, rot: Math.PI / 2, floor: 0, room: 'floor' });
+    for (let i = 0; i < 4; i++) L.furniture.push({ id: 'bar-stool', x: -hw + 2.3, z: -1.2 + i * 0.8, rot: 0, floor: 0, room: 'floor' });
+    L.furniture.push({ id: 'dj-booth', x: 0, z: -hd + kitchenD + 1.2, rot: 0, floor: 0, room: 'floor' }, { id: 'speaker', x: -2.2, z: -hd + kitchenD + 1, rot: 0, floor: 0, room: 'floor' }, { id: 'speaker', x: 2.2, z: -hd + kitchenD + 1, rot: 0, floor: 0, room: 'floor' });
+    for (let i = 0; i < 3; i++) L.furniture.push({ id: 'booth', x: hw - 1.6, z: -hd + kitchenD + 2 + i * 2.2, rot: -Math.PI / 2, floor: 0, room: 'floor' });
+    for (let i = 0; i < 6; i++) spawn(L, 'guest', -1.5 + (i % 3) * 1.5, 1 + Math.floor(i / 3) * 1.5, rng.next() * 6.28, 0, `dance-${1 + (i % 4)}`);
+    spawn(L, 'staff', -hw + 0.6, 0, Math.PI / 2, 0, 'cashier');
+  } else if (family === 'arcade') {
+    grid(L, { ...floor, x0: floor.x0 + 1, x1: floor.x1 - 1, z0: floor.z0 + 1, z1: floor.z1 - 2.5 }, 'arcade-cabinet', 4, 2, Math.PI);
+    L.furniture.push({ id: 'vending', x: hw - 0.8, z: hd - 1.5, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'counter', x: -hw + 1.2, z: hd - 2.5, rot: Math.PI / 2, floor: 0, room: 'floor' });
+    spawn(L, 'staff', -hw + 0.5, hd - 2.5, Math.PI / 2, 0, 'cashier'); spawn(L, 'customer', 0, 0, 0, 0, 'arcade-machine');
+  } else {
+    const counterId = family === 'ramen' || family === 'izakaya' ? 'ramen-counter' : 'bar-counter';
+    L.furniture.push({ id: counterId, x: 0, z: -hd + kitchenD + 1.0, rot: 0, floor: 0, room: 'floor' });
+    for (let i = 0; i < 4; i++) L.furniture.push({ id: 'bar-stool', x: -1.1 + i * 0.7, z: -hd + kitchenD + 1.9, rot: Math.PI, floor: 0, room: 'floor' });
+    grid(L, { ...floor, x0: floor.x0 + 1, x1: floor.x1 - 1, z0: floor.z0 + 3.2, z1: floor.z1 - 2.5 }, 'cafe-table', 3, 2, 0);
+    // chairs for each table
+    for (const f of [...L.furniture]) if (f.id === 'cafe-table') { L.furniture.push({ id: 'chair', x: f.x, z: f.z + 0.7, rot: Math.PI, floor: 0, room: 'floor' }, { id: 'chair', x: f.x, z: f.z - 0.7, rot: 0, floor: 0, room: 'floor' }); }
+    if (family === 'inn') {
+      L.furniture.push({ id: 'fireplace', x: hw - 1.2, z: 0, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'hotel-desk', x: -hw + 1.6, z: hd - 1.5, rot: Math.PI / 2, floor: 0, room: 'floor' }); spawn(L, 'staff', -hw + 0.5, hd - 1.5, Math.PI / 2, 0, 'cashier');
+      if (L.floors === 2) upperGuestRooms(L, rng, -hw + 2.2, hd - 3.2);
+    }
+    if (family === 'izakaya') L.furniture.push({ id: 'jukebox', x: hw - 0.8, z: hd - 1.2, rot: -Math.PI / 2, floor: 0, room: 'floor' });
+    spawn(L, 'staff', 0, -hd + kitchenD + 0.3, Math.PI, 0, 'cook'); spawn(L, 'customer', floor.x0 + 1.5, floor.z0 + 3.9, 0, 0, 'eat');
+  }
+  scatter(L, floor, ['plant', 'wall-art', 'clock', 'jukebox', 'coat-rack', 'vending'], rng, rng.int(1, 3));
+  furnish(L, kitchen, family === 'club' ? ['locker-row', 'crate', 'mirror', 'armchair'] : family === 'arcade' ? ['shelf-unit', 'crate', 'counter'] : ['kitchen-counter', 'stove', 'fridge', 'sink', 'shelf-unit', 'fridge-case'], rng, { avoidZ1: true });
+}
+
+function officeLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L;
+  if (family === 'tower-control') { const r = room(L, 'ops', 'Tower operations', 'office', -hw, -hd, hw, hd); L.furniture.push({ id: 'control-console', x: 0, z: -hd + 1, rot: 0, floor: 0, room: 'ops' }, { id: 'office-chair', x: 0, z: -hd + 2, rot: 0, floor: 0, room: 'ops' }, { id: 'locker-row', x: hw - 0.4, z: 0, rot: -Math.PI / 2, floor: 0, room: 'ops' }); spawn(L, 'staff', 0, -hd + 2, 0, 0, 'type'); void r; return; }
+  const lobbyD = Math.min(5, hd * 0.5);
+  const lobby = room(L, 'lobby', 'Reception', 'hall', -hw, hd - lobbyD, hw, hd);
+  const open = room(L, 'open', family === 'studio' ? 'Studio floor' : 'Open plan office', 'office', -hw, -hd, hw * 0.4, hd - lobbyD);
+  const meeting = room(L, 'meeting', family === 'studio' ? 'Control room' : 'Meeting room', 'meeting', hw * 0.4, -hd, hw, hd - lobbyD);
+  wall(L, -hw, hd - lobbyD, hw, hd - lobbyD, 0.3); wall(L, hw * 0.4, -hd, hw * 0.4, hd - lobbyD, 0.5);
+  L.furniture.push({ id: 'hotel-desk', x: 0, z: hd - lobbyD + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 1.6, z: hd - 0.6, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.6, z: hd - 0.6, rot: 0, floor: 0, room: 'lobby' });
+  spawn(L, 'staff', 0, hd - lobbyD + 0.5, 0, 0, 'type');
+  if (family === 'studio') {
+    L.furniture.push({ id: 'news-desk', x: open.x0 + (open.x1 - open.x0) / 2, z: open.z0 + 2, rot: Math.PI, floor: 0, room: 'open' }, { id: 'office-chair', x: open.x0 + (open.x1 - open.x0) / 2, z: open.z0 + 1.2, rot: Math.PI, floor: 0, room: 'open' });
+    for (let i = 0; i < 3; i++) L.furniture.push({ id: 'tv-camera', x: open.x0 + 2 + i * 3, z: open.z0 + 6, rot: 0, floor: 0, room: 'open' }, { id: 'stage-light', x: open.x0 + 1.5 + i * 3.5, z: open.z0 + 4, rot: 0, floor: 0, room: 'open' });
+    furnish(L, meeting, ['control-console', 'office-chair', 'office-chair', 'filing-cabinet', 'coffee-machine'], rng, { avoidX0: true });
+    spawn(L, 'staff', open.x0 + (open.x1 - open.x0) / 2, open.z0 + 1.2, Math.PI, 0, 'present');
+  } else {
+    grid(L, open, 'office-desk', 3, 4, 0, 1.2, 'office-chair');
+    furnish(L, meeting, ['meeting-table', 'whiteboard', 'filing-cabinet', 'water-cooler', 'plant'], rng, { avoidX0: true, centre: ['meeting-table'] });
+    L.furniture.push({ id: 'photocopier', x: open.x1 - 0.8, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' }, { id: 'coffee-machine', x: open.x0 + 0.5, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' });
+    spawn(L, 'staff', open.x0 + 2.2, open.z0 + 2.3, Math.PI, 0, 'type'); spawn(L, 'staff', open.x0 + 5.2, open.z0 + 5.3, Math.PI, 0, 'type');
+  }
+  scatter(L, lobby, ['plant', 'wall-art', 'clock', 'water-cooler', 'coat-rack'], rng, rng.int(1, 3));
+  scatter(L, open, ['filing-cabinet', 'plant', 'wall-art', 'clock', 'water-cooler', 'photocopier'], rng, rng.int(1, 4));
+}
+
+function civicLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L; const W = hw * 2;
+  const corridorW = Math.min(3.2, W * 0.2);
+  const lobbyD = Math.min(6, hd * 0.6);
+  const lobby = room(L, 'lobby', family === 'hotel' ? 'Hotel lobby' : family === 'bank' ? 'Banking hall' : family === 'hospital' ? 'Emergency reception' : family === 'school' ? 'Entrance hall' : family === 'terminal' ? 'Departures hall' : family === 'station' ? 'Concourse' : family === 'courthouse' ? 'Courtroom' : family === 'capitol' ? 'Assembly hall' : family === 'police' ? 'Front desk' : 'Main hall', 'hall', -hw, hd - lobbyD, hw, hd);
+  wall(L, -hw, hd - lobbyD, hw, hd - lobbyD, 0.5, 0, 1.6);
+  const corridor = room(L, 'corridor', 'Corridor', 'corridor', -corridorW / 2, -hd, corridorW / 2, hd - lobbyD);
+  // rooms along both sides of the corridor
+  const roomD = Math.max(3.5, Math.min(6, (hd * 2 - lobbyD) / 2));
+  const nRooms = Math.max(1, Math.floor((hd * 2 - lobbyD) / roomD));
+  const roomKinds: Record<string, [string, string, Set]> = {
+    hospital: ['ward', 'Ward', ['hospital-bed', 'hospital-bed', 'medical-cart', 'nightstand', 'armchair']],
+    clinic: ['exam', 'Exam room', ['exam-bed', 'desk', 'office-chair', 'medical-cart', 'pharmacy-shelf']],
+    school: ['class', 'Classroom', ['whiteboard', 'desk', 'office-chair', 'bookshelf']],
+    police: ['office', 'Detective office', ['office-desk', 'office-chair', 'filing-cabinet', 'whiteboard', 'coffee-machine']],
+    courthouse: ['chambers', 'Chambers', ['office-desk', 'office-chair', 'bookshelf', 'bookshelf', 'filing-cabinet']],
+    capitol: ['office', 'Minister’s office', ['office-desk', 'office-chair', 'bookshelf', 'meeting-table', 'plant']],
+    bank: ['office', 'Advisor office', ['office-desk', 'office-chair', 'filing-cabinet', 'plant']],
+    hotel: ['room', 'Hotel room', ['bed-double', 'nightstand', 'wardrobe', 'desk', 'office-chair', 'tv-stand', 'bath']],
+    hall: ['room', 'Club room', ['dining-table', 'chair', 'chair', 'bookshelf', 'piano']],
+    terminal: ['gate', 'Gate lounge', ['bench-row', 'bench-row', 'vending', 'ticket-machine']],
+    station: ['room', 'Waiting room', ['bench-row', 'vending', 'ticket-machine']]
+  };
+  const [kind, name, set] = roomKinds[family] ?? roomKinds.hall;
+  for (let i = 0; i < nRooms; i++) {
+    const z0 = -hd + i * roomD, z1 = Math.min(hd - lobbyD, z0 + roomD);
+    for (const side of [-1, 1]) {
+      const x0 = side < 0 ? -hw : corridorW / 2, x1 = side < 0 ? -corridorW / 2 : hw;
+      const r = room(L, `${kind}${i}${side < 0 ? 'L' : 'R'}`, `${name} ${i * 2 + (side < 0 ? 1 : 2)}`, kind, x0, z0, x1, z1);
+      wall(L, side < 0 ? x1 : x0, z0, side < 0 ? x1 : x0, z1, 0.5); if (i > 0) wall(L, x0, z0, x1, z0, null);
+      if (family === 'school') { grid(L, { ...r, z0: r.z0 + 1.6 }, 'school-desk', 3, 3, Math.PI); L.furniture.push({ id: 'whiteboard', x: (x0 + x1) / 2, z: z0 + 0.1, rot: 0, floor: 0, room: r.id }, { id: 'desk', x: (x0 + x1) / 2 + 1.5, z: z0 + 1.0, rot: Math.PI, floor: 0, room: r.id }); if (i === 0) { spawn(L, 'staff', (x0 + x1) / 2, z0 + 0.7, 0, 0, 'teach'); spawn(L, 'pupil', (x0 + x1) / 2, z0 + 3.2, 0, 0, 'raise-hand'); } }
+      else if (family === 'hospital') { grid(L, r, 'hospital-bed', 2, 2, 0, 1.0); if (i === 0 && side < 0) spawn(L, 'patient', (x0 + x1) / 2, (z0 + z1) / 2, 0, 0, 'sit'); if (i === 0 && side > 0) spawn(L, 'staff', (x0 + x1) / 2, (z0 + z1) / 2, Math.PI, 0, 'examine-patient'); }
+      else { furnish(L, r, set, rng, { [side < 0 ? 'avoidX1' : 'avoidX0']: true, centre: ['meeting-table', 'dining-table'] }); if (i === 0 && side > 0) spawn(L, 'staff', (x0 + x1) / 2, (z0 + z1) / 2, 0, 0, family === 'hotel' ? 'sleep' : 'type'); }
+    }
+  }
+  // lobby contents by family
+  const cx = 0, lz = hd - lobbyD;
+  switch (family) {
+    case 'bank': for (let i = 0; i < 3; i++) L.furniture.push({ id: 'bank-teller', x: -2.5 + i * 2.5, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'atm', x: hw - 0.6, z: hd - 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'safe', x: -hw + 1, z: lz + 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', 0, lz + 0.5, 0, 0, 'type'); spawn(L, 'guard', hw - 1.5, lz + 1, Math.PI, 0, 'idle'); break;
+    case 'hospital': case 'clinic': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: hw - 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 1, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'patient', -hw + 2, hd - 1.2, 0, 0, 'sit'); break;
+    case 'police': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'cell-bars', x: hw - 1.5, z: lz + 2.5, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'pew', x: hw - 0.8, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'guard', 2, hd - 1.5, Math.PI, 0, 'idle'); break;
+    case 'courthouse': L.furniture.push({ id: 'court-bench', x: cx, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: -1.5, z: lz + 3, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: 1.5, z: lz + 3, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 3; i++) { L.furniture.push({ id: 'pew', x: -1.6, z: lz + 4.2 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'pew', x: 1.6, z: lz + 4.2 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }); } spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'write'); spawn(L, 'guard', hw - 1, lz + 2, -Math.PI / 2, 0, 'idle'); break;
+    case 'capitol': L.furniture.push({ id: 'podium', x: cx, z: lz + 1.5, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) L.furniture.push({ id: 'pew', x: sx * 2.2, z: lz + 3 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'plant', x: -hw + 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.6, 0, 0, 'present'); spawn(L, 'guard', hw - 1.2, hd - 1.2, Math.PI, 0, 'idle'); break;
+    case 'hotel': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'sofa', x: -hw + 2.5, z: hd - 1.2, rot: 0, floor: 0, room: 'lobby' }, { id: 'armchair', x: -hw + 0.8, z: hd - 2.5, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'coffee-table', x: -hw + 2.5, z: hd - 2.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'piano', x: hw - 1.2, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'guest', -hw + 2.5, hd - 1.4, Math.PI, 0, 'sit'); break;
+    case 'terminal': for (let i = 0; i < 4; i++) L.furniture.push({ id: 'check-in', x: -4.5 + i * 3, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 3; i++) L.furniture.push({ id: 'bench-row', x: -3 + i * 3, z: hd - 1.2, rot: 0, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'vending', x: hw - 0.6, z: lz + 1, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'ticket-machine', x: -hw + 0.6, z: lz + 1, rot: Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', -4.5, lz + 0.5, 0, 0, 'type'); spawn(L, 'staff', -1.5, lz + 0.5, 0, 0, 'type'); spawn(L, 'guest', 0, hd - 1.4, Math.PI, 0, 'sit'); break;
+    case 'station': L.furniture.push({ id: 'ticket-machine', x: -2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'ticket-machine', x: 2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: hw - 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'guest', -hw + 2, hd - 1.2, Math.PI, 0, 'sit'); break;
+    case 'school': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'locker-row', x: -hw + 1, z: hd - 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'locker-row', x: hw - 1, z: hd - 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 1.2, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); break;
+    default: L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type');
+  }
+  scatter(L, lobby, ['plant', 'wall-art', 'clock', 'vending', 'bench-row', 'water-cooler'], rng, rng.int(1, 3));
+  void corridor;
+}
+
+/** Stairs at (sx, sz) going toward -Z and a corridor of guest rooms upstairs. */
+function upperGuestRooms(L: InteriorLayout, rng: Rng, sx: number, sz: number) {
+  const { hw, hd } = L; const width = 1.2, length = 3.6;
+  L.stairs = { x: sx, z: sz, rot: 0, width, length };
+  const corridorX1 = sx + width / 2 + 1.0; // corridor along the stairs side
+  const corridor = room(L, 'corridor2', 'Upstairs corridor', 'corridor', -hw, -hd, corridorX1, hd, 1);
+  const roomD = Math.max(3.4, Math.min(5, (hd * 2) / 3)); const n = Math.max(1, Math.floor((hd * 2) / roomD));
+  for (let i = 0; i < n; i++) {
+    const z0 = -hd + i * roomD, z1 = Math.min(hd, z0 + roomD);
+    const r = room(L, `guest${i}`, `Room ${i + 1}`, 'bedroom', corridorX1, z0, hw, z1, 1);
+    wall(L, corridorX1, z0, corridorX1, z1, 0.5, 1); if (i > 0) wall(L, corridorX1, z0, hw, z0, null, 1);
+    furnish(L, r, ['bed-double', 'nightstand', 'wardrobe', 'desk', 'office-chair', 'wall-art'], rng, { avoidX0: true });
+  }
+  void corridor;
+}
+
+function churchLayout(L: InteriorLayout, rng: Rng) {
+  const { hw, hd } = L; const nave = room(L, 'nave', 'Nave', 'hall', -hw, -hd, hw, hd);
+  L.furniture.push({ id: 'altar', x: 0, z: -hd + 1.4, rot: 0, floor: 0, room: 'nave' });
+  const rows = Math.floor((hd * 2 - 5) / 1.1);
+  for (let i = 0; i < rows; i++) for (const sx of [-1, 1]) L.furniture.push({ id: 'pew', x: sx * Math.min(1.8, hw / 2), z: -hd + 3.5 + i * 1.1, rot: Math.PI, floor: 0, room: 'nave' });
+  L.furniture.push({ id: 'piano', x: hw - 1.2, z: -hd + 2.5, rot: -Math.PI / 2, floor: 0, room: 'nave' }, { id: 'plant', x: -hw + 0.7, z: -hd + 0.7, rot: 0, floor: 0, room: 'nave' });
+  scatter(L, nave, ['plant', 'wall-art', 'coat-rack'], rng, rng.int(1, 3));
+  spawn(L, 'staff', 0, -hd + 2.4, Math.PI, 0, 'pray'); spawn(L, 'guest', -1.8, -hd + 4.6, 0, 0, 'sit');
+}
+
+function industrialLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+  const { hw, hd } = L; const main = room(L, 'floor', family === 'garage' ? 'Workshop' : family === 'hangar' ? 'Hangar floor' : family === 'barn' ? 'Barn' : family === 'parking' ? 'Parking level' : family === 'dock' ? 'Dock house' : family === 'lighthouse' ? 'Keeper’s room' : 'Warehouse floor', 'industrial', -hw, -hd, hw, hd);
+  if (family === 'garage') { L.furniture.push({ id: 'car-lift', x: 0, z: 0, rot: 0, floor: 0, room: 'floor' }, { id: 'workbench', x: -hw + 1, z: -hd + 1.5, rot: Math.PI / 2, floor: 0, room: 'floor' }, { id: 'tool-chest', x: -hw + 0.5, z: 0, rot: Math.PI / 2, floor: 0, room: 'floor' }, { id: 'barrel', x: hw - 0.6, z: -hd + 1, rot: 0, floor: 0, room: 'floor' }, { id: 'shelf-unit', x: hw - 0.4, z: 0, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'office-desk', x: hw - 1.2, z: hd - 1.2, rot: Math.PI, floor: 0, room: 'floor' }); spawn(L, 'staff', -hw + 1.8, -hd + 1.5, -Math.PI / 2, 0, 'hammer'); }
+  else if (family === 'warehouse' || family === 'hangar' || family === 'dock') { grid(L, { ...main, z1: main.z1 - 3 }, family === 'hangar' ? 'crate' : 'pallet-rack', family === 'hangar' ? 3 : 4, family === 'hangar' ? 2 : 3, 0, 2.0); L.furniture.push({ id: 'forklift-parked', x: hw - 2, z: hd - 2.5, rot: Math.PI, floor: 0, room: 'floor' }, { id: 'office-desk', x: -hw + 1.2, z: hd - 1.2, rot: Math.PI, floor: 0, room: 'floor' }, { id: 'locker-row', x: -hw + 1.2, z: -hd + 0.3, rot: 0, floor: 0, room: 'floor' }); spawn(L, 'staff', -hw + 1.2, hd - 2.2, 0, 0, 'carry-box'); }
+  else if (family === 'barn') { for (let i = 0; i < 4; i++) L.furniture.push({ id: 'hay-bale', x: -hw + 1 + (i % 2) * 1.3, z: -hd + 1 + Math.floor(i / 2) * 1.0, rot: 0, floor: 0, room: 'floor' }); L.furniture.push({ id: 'feed-trough', x: hw - 0.6, z: 0, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'feed-trough', x: hw - 0.6, z: 2.5, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'workbench', x: -hw + 1, z: hd - 1.2, rot: Math.PI / 2, floor: 0, room: 'floor' }, { id: 'barrel', x: 0, z: -hd + 0.6, rot: 0, floor: 0, room: 'floor' }); spawn(L, 'staff', 0, 0, 0, 0, 'sweep'); }
+  else if (family === 'parking') { grid(L, main, 'showroom-car', 3, 2, 0, 2.5); L.furniture.push({ id: 'ticket-machine', x: 0, z: hd - 0.4, rot: Math.PI, floor: 0, room: 'floor' }); }
+  else if (family === 'lighthouse') { furnish(L, main, ['bed-single', 'desk', 'office-chair', 'bookshelf', 'kitchen-counter', 'armchair'], rng); spawn(L, 'resident', 0, 0, 0, 0, 'read'); }
+  else furnish(L, main, ['crate', 'crate', 'barrel', 'shelf-unit', 'workbench'], rng);
+  scatter(L, main, ['barrel', 'crate', 'tool-chest', 'shelf-unit', 'hay-bale', 'locker-row'].filter((id) => family === 'barn' ? id !== 'tool-chest' : id !== 'hay-bale'), rng, rng.int(2, 6));
+}

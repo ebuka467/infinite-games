@@ -2,8 +2,22 @@
 import type { Game } from './Game';
 import type { Session } from './Session';
 import { PauseMenu } from '../ui/Menus';
+import { Interactables, InteractSystem } from './Interact';
+import { InteriorStreamer } from '../world/InteriorStreamer';
+import { Economy } from './Economy';
+import { Activities } from './Activities';
 
 export function registerSystems(game: Game, session: Session) {
-  const menu = new PauseMenu(game, session);
-  game.addSystem(menu);
+  const registry = new Interactables();
+  game.interactables = registry;
+  game.addSystem(new Economy(game));
+  game.addSystem(new InteriorStreamer(game, registry));
+  game.addSystem(new InteractSystem(game, registry));
+  game.addSystem(new Activities(game));
+  game.addSystem(new PauseMenu(game, session));
+}
+
+/** Called after saves have been restored into the systems. */
+export function startSystems(game: Game) {
+  for (const s of game.systems) (s as unknown as { start?: () => void }).start?.();
 }

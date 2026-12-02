@@ -7,6 +7,10 @@ import * as THREE from 'three';
 import type { Action } from '../core/Input';
 import type { Game, GameSystem } from './Game';
 import { events } from '../core/Events';
+import { keyLabel } from '../ui/dom';
+
+const MAIN_ACTIONS = new Set<Action>(['interact', 'enterVehicle', 'secondary']);
+const TALK_ACTIONS = new Set<Action>(['talk']);
 
 export interface Interactable {
   id: string;
@@ -60,14 +64,18 @@ export class InteractSystem implements GameSystem {
   constructor(private game: Game, readonly registry: Interactables) {}
   update() {
     const g = this.game; const p = g.player;
-    if (this.suppressed || g.input.blocked || p.mode === 'scene' || p.mode === 'driving') { this.current = null; g.hudState.prompt = null; return; }
+    if (this.suppressed || g.input.blocked || p.mode === 'scene' || p.mode === 'driving' || p.mode === 'seated') { this.current = null; g.hudState.prompt = null; return; }
     const heading = p.heading;
-    const cand = this.registry.best(p.position, heading);
-    this.current = cand;
-    if (!cand) { g.hudState.prompt = null; return; }
-    const text = cand.secondary ? `${cand.label}  ·  [Q] ${cand.secondary.label}` : cand.label;
-    g.hudState.prompt = { action: cand.action ?? 'interact', text };
-    if (g.input.consume(cand.action ?? 'interact')) { events.emit('player:interacted', { kind: cand.tags?.[0] ?? 'object', id: cand.id }); cand.onUse(); }
-    else if (cand.secondary && g.input.consume('secondary')) cand.secondary.onUse();
+    const cand = this.registry.best(p.position, heading, MAIN_ACTIONS);
+    const talk = this.registry.best(p.position, heading, TALK_ACTIONS);
+    this.current = cand ?? talk;
+    if (!cand && !talk) { g.hudState.prompt = null; return; }
+    const parts: string[] = [];
+    if (cand) parts.push(cand.secondary ? `${cand.label}  ·  [${keyLabel(g.input.bindingFor('secondary'))}] ${cand.secondary.label}` : cand.label);
+    if (talk) parts.push(`[${keyLabel(g.input.bindingFor('talk'))}] ${talk.label}`);
+    g.hudState.prompt = { action: cand ? cand.action ?? 'interact' : null, text: parts.join('   ') };
+    if (cand && g.input.consume(cand.action ?? 'interact')) { events.emit('player:interacted', { kind: cand.tags?.[0] ?? 'object', id: cand.id }); cand.onUse(); }
+    else if (cand?.secondary && g.input.consume('secondary')) cand.secondary.onUse();
+    else if (talk && g.input.consume('talk')) { events.emit('player:interacted', { kind: 'npc', id: talk.id }); talk.onUse(); }
   }
 }

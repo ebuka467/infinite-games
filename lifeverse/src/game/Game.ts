@@ -50,6 +50,7 @@ export class Game {
   private accumulator = 0; private last = performance.now(); private running = false; private frameHandle = 0;
   private fpsSamples: number[] = []; fps = 0; frameMs = 0;
   paused = false;
+  playerName = 'Alex';
   /** focus for streaming (player or vehicle) */
   readonly focus = new THREE.Vector3();
   /** HUD state provided by systems */

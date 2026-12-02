@@ -15,7 +15,7 @@ import { clamp } from '../core/Random';
 import { itemById, WARDROBE, type Slot } from '../characters/Wardrobe';
 import { fmtMoney, keyLabel } from '../ui/dom';
 import type { PlacedBuilding } from '../world/CityPlan';
-import { PLAYER_START } from '../world/WorldMap';
+import { findStartHome } from './Home';
 
 interface Option { action: Action; label: string; run: () => void }
 interface Occupation { anim: string; options: Option[]; exit: THREE.Vector3; exitHeading: number; timeScale: number; onExit?: () => void }
@@ -59,11 +59,7 @@ export class Activities implements GameSystem {
 
   /** Called once after systems are registered and saves restored. */
   start() {
-    if (!this.homeId) { // nearest home to the start position becomes the player's rented flat
-      let best: PlacedBuilding | null = null, bd = Infinity;
-      for (const b of this.game.plan.buildings) { if (!b.enterable || (b.type.interior !== 'house' && b.type.interior !== 'apartment')) continue; const d = Math.hypot(b.x - PLAYER_START.x, b.z - PLAYER_START.z); if (d < bd) { bd = d; best = b; } }
-      this.homeId = best?.id ?? null;
-    }
+    if (!this.homeId) this.homeId = findStartHome(this.game.plan)?.id ?? null; // the rented flat you wake up in
     const eco = this.economy;
     if (eco && eco.owned.size === 0) { // starter wardrobe: what you wear plus a few basics
       const app = this.game.player.model.appearance as unknown as Record<string, unknown>;

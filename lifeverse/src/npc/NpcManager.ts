@@ -1,0 +1,330 @@
+/**
+ * Materialises the virtual population around the player: pedestrians on sidewalks, residents and
+ * staff inside streamed interiors, bump reactions, speech bubbles, conversations and relationship
+ * memory. Budgeted by quality setting.
+ */
+import * as THREE from 'three';
+import type { Game, GameSystem } from '../game/Game';
+import type { Interactables, InteractSystem } from '../game/Interact';
+import type { InteriorStreamer } from '../world/InteriorStreamer';
+import { InteriorStreamer as IS } from '../world/InteriorStreamer';
+import type { RoadProfile } from '../world/Terrain';
+import type { PlacedBuilding } from '../world/CityPlan';
+import { Census, isOpen, type Person, type Whereabouts } from './Census';
+import { Npc, type Route } from './Npc';
+import { DialogueUI, type Choice, type Tone } from '../ui/Dialogue';
+import { greeting, playerChoices, reaction, bumpLine, idleLine, type Relationship, type TalkContext } from './Smalltalk';
+import { events } from '../core/Events';
+import { el } from '../ui/dom';
+import { Rng, hashString, wrapAngle, dampAngle, clamp } from '../core/Random';
+import { FURNITURE_BY_ID } from '../world/Furniture';
+
+const CELL = 24;
+export interface DialogueHook { (npc: Npc, ctx: TalkContext): { text: string; run: () => Promise<void> | void } | null }
+
+export class NpcManager implements GameSystem {
+  readonly name = 'npcs';
+  readonly census: Census;
+  readonly group = new THREE.Group();
+  npcs: Npc[] = []; private byPerson = new Map<string, Npc>();
+  relationships = new Map<string, Relationship>();
+  private nodeCells = new Map<number, { p: RoadProfile; i: number }[]>();
+  private walkerPool: Person[] = []; private poolCentre = new THREE.Vector3(1e9, 0, 1e9); private poolHour = -1;
+  private evalTimer = 0; private spawnTimer = 0;
+  private bubbleRoot: HTMLElement; private bubbles: { el: HTMLElement; npc: Npc; ttl: number }[] = [];
+  readonly dialogue: DialogueUI;
+  talking: Npc | null = null;
+  hooks: DialogueHook[] = [];
+  maxStreet = 20; maxInterior = 14;
+  stats = { spawned: 0, conversations: 0, bumps: 0 };
+  private tmp = new THREE.Vector3();
+  constructor(private game: Game, private registry: Interactables) {
+    this.census = new Census(game.plan);
+    game.scene.add(this.group);
+    for (const p of game.terrain.roadProfiles) { if (p.road.cls === 'highway' || p.road.cls === 'runway' || p.road.cls === 'taxiway') continue; p.nodes.forEach((n, i) => { const k = this.cellKey(n.x, n.z); const a = this.nodeCells.get(k) ?? []; a.push({ p, i }); this.nodeCells.set(k, a); }); }
+    this.bubbleRoot = el('div', { class: 'bubbles' }); game.uiRoot.appendChild(this.bubbleRoot);
+    this.dialogue = new DialogueUI(game.uiRoot, game.input);
+    this.applyQuality();
+  }
+  applyQuality() { const q = this.game.settings.quality; this.maxStreet = q === 'high' ? 26 : q === 'medium' ? 16 : 8; this.maxInterior = q === 'low' ? 8 : 14; }
+  private cellKey(x: number, z: number) { return Math.floor(x / CELL) * 100000 + Math.floor(z / CELL); }
+  get interiors() { return this.game.getSystem<InteriorStreamer>('interiors'); }
+  rel(p: Person): Relationship { let r = this.relationships.get(p.id); if (!r) { r = { affinity: 0, met: 0, lastDay: 0, lastTone: null, name: p.name }; this.relationships.set(p.id, r); } return r; }
+  npcOf(personId: string) { return this.byPerson.get(personId); }
+
+  /* ───────────── spawning ───────────── */
+  update(dt: number) {
+    const g = this.game; this.dialogue.update(dt);
+    this.evalTimer -= dt; this.spawnTimer -= dt;
+    if (this.evalTimer <= 0) { this.evalTimer = 0.5; this.evaluate(); }
+    if (this.spawnTimer <= 0) { this.spawnTimer = 0.35; this.spawnStreet(); }
+    // visuals with LOD
+    const f = g.focus; const cam = g.camera.camera;
+    for (const n of this.npcs) {
+      const d2 = n.position.distanceToSquared(f);
+      n.lodTick++;
+      const full = d2 < 45 * 45 || (d2 < 90 * 90 && n.lodTick % 2 === 0) || n.lodTick % 4 === 0;
+      n.model.mesh.castShadow = d2 < 35 * 35;
+      n.updateVisual(dt, full);
+      // ambient lines
+      if (!n.interior && n.state === 'wander' && d2 < 20 * 20) { n.lineTimer -= dt; if (n.lineTimer <= 0) { n.lineTimer = 25 + Math.random() * 40; const line = idleLine(n.person, this.context(n.person)); if (line) this.bubble(n, line, 3.5); } }
+    }
+    // talk interactables follow their NPCs
+    for (const n of this.npcs) { const e = this.registry.get(`npc:${n.person.id}`); if (e) { e.x = n.position.x; e.y = n.position.y + 0.5; e.z = n.position.z; } }
+    // bubbles
+    const w = g.canvas.clientWidth, h = g.canvas.clientHeight;
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i]; b.ttl -= dt;
+      if (b.ttl <= 0 || !this.npcs.includes(b.npc)) { b.el.remove(); this.bubbles.splice(i, 1); continue; }
+      this.tmp.set(b.npc.position.x, b.npc.position.y + b.npc.height + 0.25, b.npc.position.z).project(cam);
+      const dist = b.npc.position.distanceTo(cam.position);
+      if (this.tmp.z > 1 || dist > 28) { b.el.style.display = 'none'; continue; }
+      b.el.style.display = ''; b.el.style.left = `${((this.tmp.x + 1) / 2) * w}px`; b.el.style.top = `${((1 - this.tmp.y) / 2) * h}px`; b.el.style.opacity = String(clamp(b.ttl * 2, 0, 1) * clamp(1.4 - dist / 28, 0.3, 1));
+    }
+  }
+  bubble(npc: Npc, text: string, ttl = 3) {
+    const existing = this.bubbles.find((b) => b.npc === npc); if (existing) { existing.el.textContent = text; existing.ttl = ttl; return; }
+    if (this.bubbles.length > 8) { const old = this.bubbles.shift()!; old.el.remove(); }
+    const e = el('div', { class: 'bubble' }, [text]); this.bubbleRoot.appendChild(e); this.bubbles.push({ el: e, npc, ttl });
+  }
+
+  private evaluate() {
+    const g = this.game; const f = g.focus; const clock = g.clock; const hour = clock.hour; const weekend = clock.isWeekend;
+    // 1. interiors: who should be here now
+    const interiors = this.interiors; const wantedInside = new Set<string>();
+    if (interiors) {
+      let anchoredCount = this.npcs.filter((n) => n.interior).length;
+      for (const b of interiors.loadedBuildings) {
+        const layout = interiors.layout(b); const people = this.peopleIn(b, hour, weekend);
+        let used = 0;
+        for (const { person, where } of people) {
+          if (used >= 10) break; wantedInside.add(person.id); used++;
+          if (this.byPerson.has(person.id)) { const n = this.byPerson.get(person.id)!; if (n.interior && n.anchor && n.anchor.anim !== where.anim && n.state === 'anchored') { n.anchor.anim = where.anim; n.animator.play(where.anim, 0.4); } continue; }
+          if (anchoredCount >= this.maxInterior) break;
+          const spot = this.anchorSpot(b, layout, where, used - 1);
+          if (!spot) continue;
+          const n = this.spawn(person, spot.x, spot.y, spot.z, spot.rot); n.interior = true; n.state = 'anchored'; n.anchor = { ...spot, anim: where.anim, buildingId: b.id }; n.animator.play(where.anim, 0, true); n.animator.params.phase = Math.random(); anchoredCount++;
+        }
+      }
+    }
+    // 2. despawn: anchored people no longer wanted, street walkers too far, over budget
+    const far2 = 150 * 150;
+    const street = this.npcs.filter((n) => !n.interior);
+    for (const n of [...this.npcs]) {
+      if (n === this.talking) continue;
+      if (n.interior) { if (!wantedInside.has(n.person.id)) this.despawn(n); continue; }
+      const d2 = n.position.distanceToSquared(f);
+      if (d2 > far2 || (n.state === 'flee' && d2 > 60 * 60)) this.despawn(n);
+    }
+    if (street.length > this.maxStreet) { street.sort((a, b) => b.position.distanceToSquared(f) - a.position.distanceToSquared(f)); for (let i = 0; i < street.length - this.maxStreet; i++) if (street[i] !== this.talking && street[i].position.distanceToSquared(f) > 40 * 40) this.despawn(street[i]); }
+  }
+
+  /** Residents/staff/customers expected inside a building right now. */
+  peopleIn(b: PlacedBuilding, hour: number, weekend: boolean): { person: Person; where: Whereabouts }[] {
+    const fam = b.type.interior!; const out: { person: Person; where: Whereabouts }[] = [];
+    if (this.census.homes.includes(b)) { for (const p of this.census.household(b).members) { const w = this.census.whereabouts(p, hour, weekend); if (w.buildingId === b.id) out.push({ person: p, where: w }); } return out; }
+    if (!isOpen(fam, hour, weekend)) return out;
+    for (const p of this.census.staffOf(b)) out.push({ person: p, where: this.census.whereabouts(p, hour, weekend) });
+    // customers: deterministic pick from the walker pool
+    const rng = new Rng(b.seed ^ (Math.floor(hour) * 7919) ^ this.game.clock.day);
+    const n = fam === 'club' ? rng.int(2, 5) : ['cafe', 'restaurant', 'ramen', 'izakaya', 'arcade', 'supermarket', 'hospital', 'terminal', 'station', 'bank', 'hotel'].includes(fam) ? rng.int(1, 3) : fam === 'school' ? 3 : fam === 'church' || fam === 'capitol' || fam === 'courthouse' ? 2 : rng.int(0, 2);
+    const pool = this.walkers(); if (!pool.length) return out;
+    for (let i = 0; i < n && pool.length; i++) { const p = pool[rng.int(0, pool.length - 1)]; if (out.some((o) => o.person.id === p.id)) continue; const anim = fam === 'school' ? (p.age === 'child' || p.age === 'teen' ? 'raise-hand' : 'sit') : fam === 'club' ? `dance-${1 + rng.int(0, 3)}` : fam === 'cafe' || fam === 'restaurant' || fam === 'ramen' || fam === 'izakaya' ? 'eat' : fam === 'arcade' ? 'idle' : fam === 'church' ? 'pray' : fam === 'hospital' ? 'sit' : fam === 'bank' || fam === 'supermarket' || fam === 'shop' || fam === 'pharmacy' ? 'look-around' : 'sit'; out.push({ person: p, where: { place: 'leisure', buildingId: b.id, anim } }); }
+    return out;
+  }
+
+  private anchorSpot(b: PlacedBuilding, layout: ReturnType<InteriorStreamer['layout']>, where: Whereabouts, idx: number): { x: number; y: number; z: number; rot: number } | null {
+    const fy = (floor: number) => b.y + layout.floorY + floor * layout.floorHeight;
+    const used = new Set(this.npcs.filter((n) => n.anchor?.buildingId === b.id).map((n) => `${n.anchor!.x.toFixed(1)},${n.anchor!.z.toFixed(1)}`));
+    const free = (x: number, z: number) => !used.has(`${x.toFixed(1)},${z.toFixed(1)}`);
+    const toWorld = (lx: number, lz: number, floor: number, rot: number, dy = 0) => { const [wx, wz] = IS.world(b, lx, lz); return { x: wx, y: fy(floor) + dy, z: wz, rot: rot + b.rot }; };
+    if (where.anim === 'sleep') {
+      for (const f of layout.furniture) if (f.id.startsWith('bed') || f.id === 'bunk-bed' || f.id === 'hospital-bed') { const def = FURNITURE_BY_ID.get(f.id)!; const off = idx % 2 === 0 ? -0.35 : 0.35; const lx = f.x + Math.cos(f.rot) * (f.id === 'bed-double' ? off : 0), lz = f.z - Math.sin(f.rot) * (f.id === 'bed-double' ? off : 0); const s = toWorld(lx, lz, f.floor, f.rot + Math.PI / 2, def.h * 0.75); if (free(s.x, s.z)) return s; }
+    }
+    if (where.anim === 'sit' || where.anim === 'eat' || where.anim === 'read' || where.anim === 'type' || where.anim === 'phone-call' || where.anim === 'raise-hand') {
+      const seats = layout.furniture.filter((f) => ['chair', 'sofa', 'armchair', 'bar-stool', 'booth', 'bench-row', 'pew', 'office-chair', 'school-desk'].includes(f.id));
+      for (const f of seats) { const s = toWorld(f.x + (f.id === 'school-desk' ? Math.sin(f.rot) * 0.5 : 0), f.z + (f.id === 'school-desk' ? Math.cos(f.rot) * 0.5 : 0), f.floor, f.rot); if (free(s.x, s.z)) return s; }
+    }
+    const roleOrder = where.place === 'work' ? ['staff', 'guard'] : where.place === 'home' || where.place === 'asleep' ? ['resident'] : ['customer', 'guest', 'patient', 'pupil'];
+    for (const role of roleOrder) for (const sp of layout.spawns) if (sp.role === role) { const s = toWorld(sp.x, sp.z, sp.floor, sp.rot); if (free(s.x, s.z)) return s; }
+    for (const sp of layout.spawns) { const s = toWorld(sp.x, sp.z, sp.floor, sp.rot); if (free(s.x, s.z)) return s; }
+    for (const r of layout.rooms) { const s = toWorld((r.x0 + r.x1) / 2 + (idx % 3 - 1) * 0.8, (r.z0 + r.z1) / 2, r.floor, Math.PI); if (free(s.x, s.z)) return s; }
+    return null;
+  }
+
+  /** Persons from nearby homes who are out and about right now. */
+  private walkers(): Person[] {
+    const f = this.game.focus; const hour = this.game.clock.hour; const hb = Math.floor(hour * 2);
+    if (f.distanceToSquared(this.poolCentre) < 150 * 150 && hb === this.poolHour) return this.walkerPool;
+    this.poolCentre.copy(f); this.poolHour = hb;
+    const weekend = this.game.clock.isWeekend;
+    const homes = this.census.homes.filter((b) => Math.abs(b.x - f.x) < 420 && Math.abs(b.z - f.z) < 420).sort((a, b) => (a.x - f.x) ** 2 + (a.z - f.z) ** 2 - ((b.x - f.x) ** 2 + (b.z - f.z) ** 2)).slice(0, 70);
+    const pool: Person[] = [];
+    for (const b of homes) for (const p of this.census.household(b).members) { const w = this.census.whereabouts(p, hour, weekend); if (w.place === 'street' || w.place === 'leisure') pool.push(p); }
+    // keep streets alive at odd hours with a few night owls
+    if (pool.length < 4) for (const b of homes.slice(0, 20)) for (const p of this.census.household(b).members) if (p.age === 'adult' && p.personality.chatty > 0.7) pool.push(p);
+    this.walkerPool = pool; return pool;
+  }
+
+  private spawnStreet() {
+    const g = this.game; const f = g.focus;
+    const street = this.npcs.filter((n) => !n.interior).length; if (street >= this.maxStreet) return;
+    const pool = this.walkers(); if (!pool.length) return;
+    // candidate node near the focus but out of the immediate area
+    const cx = Math.floor(f.x / CELL), cz = Math.floor(f.z / CELL); const R = 5;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const k = (cx + Math.floor(Math.random() * (R * 2 + 1)) - R) * 100000 + (cz + Math.floor(Math.random() * (R * 2 + 1)) - R);
+      const list = this.nodeCells.get(k); if (!list || !list.length) continue;
+      const pick = list[Math.floor(Math.random() * list.length)]; const node = pick.p.nodes[pick.i];
+      const d = Math.hypot(node.x - f.x, node.z - f.z); if (d < 38 || d > 125) continue;
+      if (this.npcs.some((n) => n.position.distanceToSquared(this.tmp.set(node.x, 0, node.z).setY(n.position.y)) < 6 * 6)) continue;
+      const person = pool[Math.floor(Math.random() * pool.length)]; if (this.byPerson.has(person.id)) continue;
+      const route: Route = { profile: pick.p, s: node.s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: pick.p.halfWidth + 1.4 + Math.random() * 1.4 };
+      const pos = this.routePoint(route); const y = g.terrain.heightAt(pos.x, pos.z);
+      if (y < 0.5) continue; // not in the sea
+      const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
+      return;
+    }
+  }
+
+  spawn(person: Person, x: number, y: number, z: number, rot: number): Npc {
+    const n = new Npc(person, this.game.physics, x, y, z, rot); this.group.add(n.group); this.npcs.push(n); this.byPerson.set(person.id, n); this.stats.spawned++;
+    this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
+    return n;
+  }
+  despawn(n: Npc) { if (n === this.talking) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
+
+  /* ───────────── movement ───────────── */
+  private routePoint(r: Route, out = new THREE.Vector3()): THREE.Vector3 {
+    const nodes = r.profile.nodes; const s = clamp(r.s, 0, r.profile.length);
+    let i = 0; while (i + 2 < nodes.length && nodes[i + 1].s < s) i++;
+    const a = nodes[i], b = nodes[Math.min(nodes.length - 1, i + 1)]; const len = Math.max(1e-6, b.s - a.s); const t = clamp((s - a.s) / len, 0, 1);
+    const dx = (b.x - a.x) / Math.max(1e-6, Math.hypot(b.x - a.x, b.z - a.z)), dz = (b.z - a.z) / Math.max(1e-6, Math.hypot(b.x - a.x, b.z - a.z));
+    const px = -dz, pz = dx; // perpendicular
+    out.set(a.x + (b.x - a.x) * t + px * r.side * r.offset, 0, a.z + (b.z - a.z) * t + pz * r.side * r.offset);
+    return out;
+  }
+  fixedUpdate(dt: number) {
+    const g = this.game; const p = g.player; const terrain = g.terrain;
+    for (const n of this.npcs) {
+      n.bumpCooldown -= dt;
+      if (n.state === 'wander' && n.route) {
+        const r = n.route; n.stateTimer -= dt;
+        // player avoidance
+        const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const dist = Math.hypot(dx, dz);
+        const fx = Math.sin(n.heading), fz = Math.cos(n.heading); const ahead = dist > 0.01 ? (dx * fx + dz * fz) / dist : 0;
+        let slow = 1;
+        if (dist < 2.2 && ahead > 0.6) { const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 3; slow = dist < 1.1 ? 0.15 : 0.6; }
+        n.sideShift *= Math.max(0, 1 - dt * 1.5); n.sideShift = clamp(n.sideShift, -1.2, 1.2);
+        n.speed += (n.targetSpeed * slow - n.speed) * Math.min(1, dt * 4);
+        r.s += r.dir * n.speed * dt;
+        if (r.s <= 0 || r.s >= r.profile.length) { r.dir = -r.dir as 1 | -1; r.s = clamp(r.s, 0, r.profile.length); if (!this.switchRoad(n, 1)) { /* turned around */ } }
+        const pt = this.routePoint(r, this.tmp);
+        const px = -Math.cos(n.heading) * 0, pz = 0; void px; void pz;
+        const tx = pt.x + Math.cos(n.heading) * n.sideShift * 0.6, tz = pt.z - Math.sin(n.heading) * n.sideShift * 0.6;
+        const mx = tx - n.position.x, mz = tz - n.position.z; const md = Math.hypot(mx, mz);
+        if (md > 0.02) n.heading = dampAngle(n.heading, Math.atan2(mx, mz), 8, dt);
+        n.position.x = tx; n.position.z = tz;
+        const gy = terrain.heightAt(tx, tz); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        if (n.stateTimer <= 0) {
+          n.stateTimer = 5 + Math.random() * 6;
+          const roll = Math.random();
+          if (roll < 0.35) this.switchRoad(n, 0.4);
+          else if (roll < 0.43) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
+        }
+      } else if (n.state === 'stand') {
+        n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+      } else if (n.state === 'flee') {
+        const dx = n.position.x - p.position.x, dz = n.position.z - p.position.z; const d = Math.hypot(dx, dz) || 1;
+        n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 6, dt); n.speed += (4.2 - n.speed) * Math.min(1, dt * 3);
+        n.position.x += Math.sin(n.heading) * n.speed * dt; n.position.z += Math.cos(n.heading) * n.speed * dt; const gy = terrain.heightAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        n.stateTimer -= dt; if (n.stateTimer <= 0 && n.route) { n.state = 'wander'; this.resnap(n); }
+      } else if (n.state === 'stunned') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 3; } }
+      else if (n.state === 'down') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = 'flee'; n.stateTimer = 6; n.animator.play('idle', 0.4); } }
+      else if (n.state === 'talk') { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 6, dt); n.speed = 0; }
+      // bumps
+      if (n.bumpCooldown <= 0 && n.state !== 'down' && n.state !== 'talk' && p.mode === 'walk') {
+        const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const d2 = dx * dx + dz * dz;
+        if (d2 < 0.85 * 0.85 && Math.abs(p.position.y - n.position.y) < 1.5 && p.speed > 4.2) this.bump(n, p.speed);
+      }
+      n.syncBody();
+    }
+  }
+  private resnap(n: Npc) { if (!n.route) return; // put the walker back on its sidewalk
+    const r = n.route; let best = 0, bd = Infinity; for (const nd of r.profile.nodes) { const d = (nd.x - n.position.x) ** 2 + (nd.z - n.position.z) ** 2; if (d < bd) { bd = d; best = nd.s; } } r.s = best; }
+  private switchRoad(n: Npc, prob: number): boolean {
+    if (!n.route || Math.random() > prob) return false;
+    const k = this.cellKey(n.position.x, n.position.z); const cands: { p: RoadProfile; i: number }[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const list = this.nodeCells.get(k + dx * 100000 + dz); if (!list) continue; for (const c of list) { if (c.p === n.route.profile) continue; const nd = c.p.nodes[c.i]; if ((nd.x - n.position.x) ** 2 + (nd.z - n.position.z) ** 2 < 15 * 15) cands.push(c); } }
+    if (!cands.length) return false;
+    const c = cands[Math.floor(Math.random() * cands.length)];
+    n.route = { profile: c.p, s: c.p.nodes[c.i].s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: c.p.halfWidth + 1.4 + Math.random() * 1.4 };
+    return true;
+  }
+  bump(n: Npc, speed: number) {
+    n.bumpCooldown = 2.5; this.stats.bumps++;
+    n.animator.play('hit-react', 0.05, true); n.state = 'stunned'; n.stateTimer = 0.8; n.speed = 0;
+    this.bubble(n, bumpLine(n.person, speed), 2.5);
+    const r = this.rel(n.person); r.affinity = Math.max(-10, r.affinity - (speed > 7 ? 2 : 1)); r.lastDay = this.game.clock.day;
+    events.emit('npc:bumped', { npcId: n.person.id, speed });
+    if (n.person.personality.patience < 0.25 && speed > 6) { n.state = 'flee'; n.stateTimer = 5; }
+  }
+  /** Called by vehicles when they strike a pedestrian. */
+  hit(n: Npc, impulse: number) {
+    if (n.state === 'down') return;
+    n.state = 'down'; n.stateTimer = 12; n.animator.play('dead-faint', 0.1, true); n.speed = 0; this.bubble(n, impulse > 8 ? 'Aaah!' : 'Hey!!', 3);
+    const r = this.rel(n.person); r.affinity = -10; events.emit('crime:committed', { kind: 'hit-pedestrian', severity: impulse > 8 ? 3 : 2 });
+  }
+
+  /* ───────────── conversation ───────────── */
+  context(p: Person): TalkContext {
+    const g = this.game; const c = g.clock; const rel = this.rel(p);
+    let venue: PlacedBuilding | null = null, bd = Infinity;
+    for (const b of g.buildings.buildingsInChunkOf(g.focus.x, g.focus.z)) { const fam = b.type.interior; if (fam && ['cafe', 'restaurant', 'ramen', 'bakery', 'izakaya'].includes(fam)) { const d = (b.x - g.focus.x) ** 2 + (b.z - g.focus.z) ** 2; if (d < bd) { bd = d; venue = b; } } }
+    return { hour: c.hour, day: c.day, weekend: c.isWeekend, weather: g.sky.weather, district: g.hudState.district, rel, playerName: g.playerName, nearbyVenue: venue?.name ?? null, nearbyVenueKind: venue?.type.interior ?? null, wanted: g.hudState.wanted, playerLooksRough: g.player.health < 40 };
+  }
+  async converse(n: Npc) {
+    if (this.talking || this.dialogue.open) return;
+    const g = this.game; const p = g.player; const person = n.person;
+    this.talking = n; const prevState = n.state; n.state = 'talk'; n.speed = 0;
+    const prevMode = p.mode; p.mode = 'scene'; p.heading = Math.atan2(n.position.x - p.position.x, n.position.z - p.position.z); p.animator.play('idle', 0.3);
+    const interact = g.getSystem<InteractSystem>('interact'); if (interact) interact.suppressed = true;
+    g.touch?.setMode('scene');
+    const rel = this.rel(person); rel.met++; rel.lastDay = g.clock.day; this.stats.conversations++;
+    try {
+      const ctx = this.context(person);
+      n.animator.play('talk', 0.3, true);
+      const base = playerChoices(person, ctx);
+      const hookChoices = this.hooks.map((h) => h(n, ctx)).filter((x): x is { text: string; run: () => Promise<void> | void } => !!x);
+      const choices: (Choice & { run?: () => Promise<void> | void; tone: Tone })[] = [...hookChoices.map((h) => ({ text: h.text, tone: 'story' as Tone, run: h.run })), ...base].slice(0, 3);
+      choices.push({ text: 'Bye.', tone: 'leave' });
+      const idx = await this.dialogue.choose(person.name, greeting(person, ctx), choices);
+      const ch = choices[idx]; const tone = ch.tone;
+      if (ch.run) { n.animator.play('talk-animated', 0.3, true); await ch.run(); }
+      else if (tone !== 'leave') {
+        if (tone === 'kind') rel.affinity += 1; else if (tone === 'rude') rel.affinity -= 2; else if (tone === 'joke') rel.affinity += person.personality.humour > 0.5 ? 1 : 0;
+        rel.affinity = clamp(rel.affinity, -10, 10); rel.lastTone = tone;
+        p.animator.play(tone === 'rude' ? 'talk-animated' : 'talk', 0.3, true);
+        n.animator.play(tone === 'rude' ? 'talk-animated' : 'talk', 0.3, true);
+        await this.dialogue.say(person.name, reaction(person, ctx, tone));
+        if (tone === 'ask' && person.personality.chatty > 0.45) {
+          const more = await this.dialogue.choose(person.name, 'Anything else?', [{ text: 'Tell me more.', tone: 'ask', hint: 'ask' }, { text: 'Thanks, that\'s all.', tone: 'leave' }]);
+          if (more === 0) await this.dialogue.say(person.name, reaction(person, { ...ctx, hour: ctx.hour + 1 }, 'ask'));
+        }
+        events.emit('npc:talked', { npcId: person.id, tone: tone === 'kind' || tone === 'joke' ? 'kind' : tone === 'rude' ? 'rude' : 'neutral' });
+        if (tone === 'rude' && person.personality.patience < 0.3) { n.state = 'flee'; n.stateTimer = 5; }
+      }
+    } finally {
+      this.dialogue.close();
+      if (n.state === 'talk') n.state = prevState === 'talk' ? 'stand' : prevState;
+      if (n.state === 'anchored' && n.anchor) n.animator.play(n.anchor.anim, 0.4); else n.animator.play('idle', 0.3);
+      p.mode = prevMode === 'scene' ? 'walk' : prevMode; p.animator.play('idle', 0.2);
+      if (interact) interact.suppressed = false; g.touch?.setMode('walk'); this.talking = null;
+    }
+  }
+
+  serialize() { const rels = [...this.relationships.entries()].filter(([, r]) => r.met > 0 || r.affinity !== 0).sort((a, b) => b[1].lastDay - a[1].lastDay).slice(0, 400); return { relationships: Object.fromEntries(rels), stats: this.stats }; }
+  deserialize(d: { relationships?: Record<string, Relationship>; stats?: NpcManager['stats'] } | undefined) { if (!d) return; this.relationships = new Map(Object.entries(d.relationships ?? {})); if (d.stats) this.stats = { ...this.stats, ...d.stats }; }
+  dispose() { for (const n of [...this.npcs]) { this.talking = null; this.despawn(n); } this.bubbleRoot.remove(); this.dialogue.close(); this.game.scene.remove(this.group); }
+}
+void hashString; void wrapAngle;

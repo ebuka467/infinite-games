@@ -80,6 +80,7 @@ export class Player {
       else if (!this.grounded) this.velocityY -= GRAVITY * dt; else this.velocityY = Math.max(this.velocityY, -0.5) - GRAVITY * dt * 0.1;
     }
     if (!hasGround) { this.velocityY = 0; }
+    const prevX = this.position.x, prevZ = this.position.z;
     const dispX = (this.moveTarget.x + this.platformVelocity.x) * dt, dispZ = (this.moveTarget.z + this.platformVelocity.z) * dt, dispY = (this.velocityY + this.platformVelocity.y) * dt;
     this.controller.computeColliderMovement(this.collider, { x: dispX, y: dispY, z: dispZ }, undefined, groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC));
     const mv = this.controller.computedMovement();
@@ -88,6 +89,8 @@ export class Player {
     if (!hasGround && !swimming) { // no physics yet: ride the analytic terrain height
       const h = this.terrain.heightAt(this.position.x + dispX, this.position.z + dispZ); this.position.x += dispX; this.position.z += dispZ; this.position.y = Math.max(h, water < h ? h : water - 1.0); this.grounded = true;
     } else { this.position.x += mv.x; this.position.y += mv.y; this.position.z += mv.z; }
+    // actual horizontal speed (so pushing against a wall doesn't animate a full stride)
+    { const actual = Math.hypot(this.position.x - prevX, this.position.z - prevZ) / Math.max(1e-6, dt); this.speed = Math.min(this.speed, actual * 1.05 + 0.05); }
     if (this.grounded) { if (this.velocityY < -1) this.velocityY = -1; }
     if (this.grounded && !wasGrounded) { const fall = this.fallStartY - this.position.y; if (fall > 4.5) { const dmg = Math.round((fall - 4.5) * 9); this.damage(dmg, 'fall'); this.animator.play('jump-land', 0.05, true); this.landTimer = 0.35; } else if (fall > 1.2) { this.animator.play('jump-land', 0.05, true); this.landTimer = 0.2; } }
     if (!this.grounded && wasGrounded) this.fallStartY = this.position.y;

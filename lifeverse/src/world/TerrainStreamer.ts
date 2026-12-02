@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CHUNK, WORLD_HALF, CHUNKS_PER_SIDE } from './WorldMap';
 import type { Terrain } from './Terrain';
-import type { ChunkData } from './ChunkBuilder';
+import { buildChunk, type ChunkData } from './ChunkBuilder';
 import { chunkOrigin } from './ChunkBuilder';
 import { MAT } from '../render/Materials';
 import { buildScatterGroup } from '../render/Vegetation';
@@ -52,11 +52,22 @@ export class TerrainStreamer {
   onFirstNearReady: (() => void) | null = null;
   private firstNearFired = false;
 
-  constructor(readonly terrain: Terrain, readonly physics: Physics, workerCount = 1) {
+  /** when true, chunks are built on the main thread (no Worker support / headless tests) */
+  readonly inline: boolean;
+  constructor(readonly terrain: Terrain, readonly physics: Physics, workerCount = 1, forceInline = false) {
     workerCount = Math.max(1, Math.min(3, workerCount));
+    this.inline = forceInline || typeof Worker === 'undefined';
+    if (this.inline) {
+      // a fake worker that builds synchronously but delivers asynchronously, keeping the same protocol
+      const fake = { postMessage: (m: { type: string; id: number; cx: number; cz: number; res: number; scatter: boolean }) => { const data = buildChunk(this.terrain, m.cx, m.cz, m.res, m.scatter); queueMicrotask(() => this.onMessage({ type: 'chunk', id: m.id, ...data } as ChunkData & { type: string; id: number }, 0)); }, terminate: () => undefined, onmessage: null } as unknown as Worker;
+      this.workers.push(fake); this.workerLoad.push(0);
+      queueMicrotask(() => this.onMessage({ type: 'ready', id: 0 } as ChunkData & { type: string; id: number }, 0));
+      return;
+    }
     for (let i = 0; i < workerCount; i++) {
       const w = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e) => this.onMessage(e.data as ChunkData & { type: string; id: number }, i);
+      w.onerror = (e) => console.error('[terrain worker]', e);
       this.workers.push(w); this.workerLoad.push(0);
     }
   }

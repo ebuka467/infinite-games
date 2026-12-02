@@ -105,6 +105,7 @@ export class Input {
     return false;
   }
   /** Returns the raw key code pressed this frame, for remapping UI. */
+  bindingFor(action: Action): string | undefined { return this.bindings[action]?.[0]; }
   anyPressedCode(): string | null { const it = this.pressed.values().next(); return it.done ? null : it.value; }
   rebind(action: Action, code: string, slot = 0) {
     const list = [...(this.bindings[action] ?? [])]; list[slot] = code; this.bindings[action] = list;

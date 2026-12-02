@@ -1,0 +1,30 @@
+{
+  "name": "lifeverse",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lifeverse — an original open-world life-simulation and crime-drama game (TypeScript, Three.js, Rapier, Vite).",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173 --strictPort",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bot": "vitest run tests/bot-playthrough.test.ts",
+    "inventory": "node tools/inventory-report.mjs",
+    "package": "node tools/package-source.mjs",
+    "verify": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.19.3",
+    "three": "0.176.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.176.0",
+    "typescript": "5.8.3",
+    "vite": "6.3.5",
+    "vitest": "3.2.4"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,172 @@
+/**
+ * Turns the authored map into concrete lots and placed buildings. Pure data, deterministic.
+ * Flat districts use their street grid; hilly districts (Sunset Bay, Village) terrace each lot
+ * into the terrain (see Terrain.ts), which is what produces retaining walls and stepped streets.
+ */
+import { Rng, hashString } from '../core/Random';
+import { BUILDING_TYPES, buildingTypeById, type BuildingType } from './BuildingTypes';
+import { ARTERIALS, CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, ROAD_WIDTH, districtStreets, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
+
+export interface PlacedBuilding {
+  id: string; type: BuildingType; district: DistrictId; x: number; z: number; rot: number; floors: number; seed: number;
+  /** half extents in the building's local frame */ hw: number; hd: number;
+  locationId?: string; name: string;
+  /** set by Terrain: lot terrace height (ground level of the building) */ y: number;
+  enterable: boolean;
+}
+
+export interface Lot { x: number; z: number; hw: number; hd: number; rot: number; y: number; district: DistrictId }
+
+export interface CityPlanData { buildings: PlacedBuilding[]; lots: Lot[]; plazas: { x: number; z: number; r: number; district: DistrictId }[] }
+
+const SIDEWALK = 3.2;
+/** Structures that stand in water or on legs never terrace the ground. */
+const NO_LOT = new Set(['pier', 'pier-small', 'crane', 'mast', 'dock', 'lighthouse']);
+
+function nearestRoadFacing(x: number, z: number, roads: Road[]): { rot: number; dist: number } {
+  let best = { rot: 0, dist: Infinity };
+  for (const r of roads) for (let i = 0; i + 1 < r.points.length; i++) {
+    const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
+    const vx = bx - ax, vz = bz - az, len2 = vx * vx + vz * vz || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / len2));
+    const px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz);
+    if (d < best.dist) best = { dist: d, rot: Math.atan2(px - x, pz - z) };
+  }
+  return best;
+}
+
+export function buildCityPlan(): CityPlanData {
+  const buildings: PlacedBuilding[] = [];
+  const lots: Lot[] = [];
+  const plazas: CityPlanData['plazas'] = [{ x: 0, z: -60, r: 95, district: 'capital' }, { x: 1500, z: -760, r: 70, district: 'ny-quarter' }, { x: -1900, z: -1500, r: 40, district: 'village-farm' }, { x: -400, z: 2450, r: 40, district: 'venice-canals' }];
+  const allRoadsList: Road[] = [...ARTERIALS, ...DISTRICTS.flatMap(districtStreets)];
+  const used = new Set<string>();
+
+  const place = (type: BuildingType, district: District, x: number, z: number, rot: number, rng: Rng, name?: string, locationId?: string) => {
+    const floors = rng.int(type.floors[0], type.floors[1]);
+    const id = locationId ?? `${district.id}-${type.id}-${buildings.length}`;
+    if (used.has(id)) return null;
+    used.add(id);
+    const b: PlacedBuilding = { id, type, district: district.id, x, z, rot, floors, seed: hashString(id), hw: type.w / 2, hd: type.d / 2, locationId, name: name ?? type.label, y: 0, enterable: !!type.interior };
+    buildings.push(b);
+    if (!NO_LOT.has(type.id)) lots.push({ x, z, hw: type.w / 2 + 2.5, hd: type.d / 2 + 2.5, rot, y: 0, district: district.id });
+    return b;
+  };
+
+  // 1. Special, story-critical buildings exactly where the map says.
+  for (const loc of LOCATIONS) {
+    if (!loc.building) continue;
+    const type = buildingTypeById(loc.building);
+    const district = DISTRICTS.find((d) => d.id === loc.district)!;
+    const facing = nearestRoadFacing(loc.x, loc.z, allRoadsList);
+    const rot = loc.rot ?? facing.rot;
+    place(type, district, loc.x, loc.z, rot, new Rng(loc.id), loc.name, loc.id);
+  }
+  const overlapsSpecial = (x: number, z: number, hw: number, hd: number) => {
+    for (const b of buildings) {
+      const r = Math.max(b.hw, b.hd) + Math.max(hw, hd) + 4;
+      if (Math.abs(b.x - x) < r && Math.abs(b.z - z) < r) return true;
+    }
+    for (const p of plazas) if (Math.hypot(p.x - x, p.z - z) < p.r + Math.max(hw, hd)) return true;
+    return false;
+  };
+
+  // 2. Grid districts: lots around each block.
+  for (const d of DISTRICTS) {
+    if (!d.grid) continue;
+    const rng = new Rng(`plan:${d.id}`);
+    const nx = Math.floor((d.hx * 2) / d.grid), nz = Math.floor((d.hz * 2) / d.grid);
+    const streetHalf = ROAD_WIDTH[d.style === 'suburb' || d.style === 'neon' ? 'lane' : 'street'] / 2 + SIDEWALK;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const lx0 = -d.hx + i * d.grid + streetHalf, lx1 = -d.hx + (i + 1) * d.grid - streetHalf;
+      const lz0 = -d.hz + j * d.grid + streetHalf, lz1 = -d.hz + (j + 1) * d.grid - streetHalf;
+      const bw = lx1 - lx0, bd = lz1 - lz0; if (bw < 14 || bd < 14) continue;
+      const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
+      const blockRng = rng.fork(`${i},${j}`);
+      // Occasional park/plaza blocks keep the city breathable.
+      if (d.style !== 'port' && blockRng.chance(d.style === 'suburb' ? 0.08 : 0.05)) { const [wx, wz] = fromDistrictLocal(d, cx, cz); plazas.push({ x: wx, z: wz, r: Math.min(bw, bd) / 2, district: d.id }); continue; }
+      const palette = stylePalette(d);
+      // lots along the four edges; the building's front (+Z local) faces outward to the street
+      const edges: { axis: 'x' | 'z'; sign: 1 | -1 }[] = [{ axis: 'z', sign: -1 }, { axis: 'z', sign: 1 }, { axis: 'x', sign: -1 }, { axis: 'x', sign: 1 }];
+      for (const edge of edges) {
+        const length = edge.axis === 'z' ? bw : bd;
+        let cursor = -length / 2;
+        const spanAvailable = edge.axis === 'z' ? length : Math.max(0, length - 2 * palette.depth);
+        if (edge.axis === 'x') cursor = -spanAvailable / 2;
+        while (true) {
+          const pick = blockRng.pick(palette.types);
+          const type = buildingTypeById(pick);
+          const w = type.w, dpt = Math.min(type.d, palette.depth);
+          if (cursor + w > (edge.axis === 'z' ? length / 2 : spanAvailable / 2) + 0.01) break;
+          if (dpt > (edge.axis === 'z' ? bd : bw) / 2) { cursor += w + 2; continue; }
+          const along = cursor + w / 2;
+          let lx: number, lz: number, rotLocal: number;
+          if (edge.axis === 'z') { lx = cx + along; lz = cz + edge.sign * ((edge.axis === 'z' ? bd : bw) / 2 - dpt / 2); rotLocal = edge.sign > 0 ? 0 : Math.PI; }
+          else { lz = cz + along; lx = cx + edge.sign * (bw / 2 - dpt / 2); rotLocal = edge.sign > 0 ? Math.PI / 2 : -Math.PI / 2; }
+          const [wx, wz] = fromDistrictLocal(d, lx, lz);
+          if (!overlapsSpecial(wx, wz, w / 2, dpt / 2) && blockRng.chance(palette.density)) {
+            const b = place({ ...type, d: dpt }, d, wx, wz, -d.rot + rotLocal, blockRng);
+            if (b) { b.hd = dpt / 2; }
+          }
+          cursor += w + palette.gap;
+        }
+      }
+    }
+  }
+
+  // 3. Roadside and canal-side placement for organic districts.
+  const linear = (districtId: DistrictId, roads: [number, number][][], offset: number, spacing: number, types: string[], density: number, startSeed: string) => {
+    const d = DISTRICTS.find((x) => x.id === districtId)!;
+    const rng = new Rng(startSeed);
+    for (const poly of roads) {
+      let acc = spacing * 0.5;
+      for (let i = 0; i + 1 < poly.length; i++) {
+        const [ax, az] = poly[i], [bx, bz] = poly[i + 1];
+        const len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
+        for (let s = acc; s < len; s += spacing) {
+          for (const side of [-1, 1]) {
+            if (!rng.chance(density)) continue;
+            const type = buildingTypeById(rng.pick(types));
+            const px = ax + ux * s + -uz * side * (offset + type.d / 2), pz = az + uz * s + ux * side * (offset + type.d / 2);
+            // front faces the road: direction from building toward road is (uz*side, -ux*side)
+            const rot = Math.atan2(uz * side, -ux * side);
+            if (overlapsSpecial(px, pz, type.w / 2, type.d / 2)) continue;
+            place(type, d, px, pz, rot, rng);
+          }
+        }
+        acc = (acc + Math.ceil((len - acc) / spacing) * spacing) - len;
+      }
+    }
+  };
+  const roadPts = (id: string) => ARTERIALS.find((r) => r.id === id)!.points;
+  linear('village-farm', [roadPts('village-road'), roadPts('farm-lane'), roadPts('hacienda-drive')], ROAD_WIDTH.street / 2 + 5, 26, ['village-cottage', 'village-cottage', 'house-c', 'house-a', 'shop-corner', 'barn'], 0.75, 'village');
+  linear('venice-canals', CANALS, CANAL_WIDTH / 2 + 4, 11, ['canal-house', 'canal-house', 'canal-house', 'townhouse', 'cafe', 'shop'], 0.9, 'venice');
+  linear('pine-wilderness', [roadPts('lake-road')], 14, 90, ['cabin', 'cabin'], 0.4, 'pine');
+  linear('highway', [roadPts('ring')], ROAD_WIDTH.highway / 2 + 10, 420, ['barn', 'cabin', 'warehouse-small', 'fastfood'], 0.35, 'ring');
+  linear('sunset-airport', [[[-2100, 160], [-1900, 160]]], 12, 60, ['warehouse-small'], 0.9, 'air-cargo');
+  linear('rail-yard', [[[700, 300], [850, 300]]], 12, 40, ['warehouse-small'], 0.7, 'yard');
+
+  return { buildings, lots, plazas };
+}
+
+function stylePalette(d: District): { types: string[]; depth: number; gap: number; density: number } {
+  switch (d.style) {
+    case 'civic': return { types: ['office-small', 'office-mid', 'shop', 'cafe', 'restaurant', 'apartments', 'townhouse', 'townhouse', 'bakery', 'pharmacy', 'office-mid', 'hotel'], depth: 24, gap: 2, density: 0.92 };
+    case 'towers': return { types: ['tower', 'office-tower', 'apartments-tall', 'apartments', 'shop', 'club', 'neon-shop', 'office-mid', 'fastfood', 'parking'], depth: 30, gap: 2, density: 0.95 };
+    case 'neon': return { types: ['neon-shop', 'neon-shop', 'ramen', 'izakaya', 'arcade', 'shop', 'townhouse', 'apartments', 'cafe'], depth: 12, gap: 0.6, density: 0.97 };
+    case 'suburb': return { types: ['house-a', 'house-b', 'house-c', 'house-d', 'house-e', 'house-b', 'townhouse'], depth: 14, gap: 7, density: 0.85 };
+    case 'port': return { types: ['warehouse', 'warehouse-small', 'garage', 'office-small'], depth: 30, gap: 8, density: 0.7 };
+    default: return { types: ['shop', 'office-small'], depth: 14, gap: 3, density: 0.6 };
+  }
+}
+
+/** World position of the front door and the point just outside it. */
+export function frontDoor(b: PlacedBuilding): { x: number; z: number; outsideX: number; outsideZ: number; rot: number } {
+  const [dx, dz] = rotateLocal(b.rot, 0, b.hd);
+  const [ox, oz] = rotateLocal(b.rot, 0, b.hd + 2.2);
+  return { x: b.x + dx, z: b.z + dz, outsideX: b.x + ox, outsideZ: b.z + oz, rot: b.rot };
+}
+
+export function buildingAtLocation(plan: CityPlanData, locationId: string): PlacedBuilding | undefined { return plan.buildings.find((b) => b.locationId === locationId); }
+
+export const ALL_BUILDING_TYPE_IDS = BUILDING_TYPES.map((b) => b.id);

@@ -1,0 +1,562 @@
+{
+  "format": "glTF 2.0 binary",
+  "coordinateSystem": "Y-up, forward -Z, origin at rear axle on the road",
+  "notes": "Static high-detail artwork, including separate wheel pivots. Physics, animated behavior, game LODs and the optional driver are in the Lifeverse source; they are not baked into the GLBs. Procedural source is authoritative.",
+  "models": [
+    {
+      "id": "azure-sedan",
+      "name": "Azure Sedan",
+      "dimensions": {
+        "length": 4.9,
+        "width": 1.85,
+        "height": 1.47,
+        "wheelbase": 2.8,
+        "track": 1.6,
+        "wheelRadius": 0.38,
+        "mass": 1450
+      },
+      "path": "assets/vehicles/azure-sedan.glb",
+      "bytes": 648144,
+      "sha256": "dd9964c2c8f57092b35078cc6bbea0ecf1150311dacb906a6def90ba14f6d26f",
+      "meshes": 205,
+      "triangles": 13864,
+      "bounds": {
+        "min": [
+          -1.13,
+          -0.012000000432133675,
+          -3.897000000104308
+        ],
+        "max": [
+          1.13,
+          1.4900000095367432,
+          1.0940000001043084
+        ],
+        "size": [
+          2.26,
+          1.5020000099688768,
+          4.991000000208617
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "pearl-sport-sedan",
+      "name": "Pearl Sport Sedan",
+      "dimensions": {
+        "length": 4.6,
+        "width": 1.8,
+        "height": 1.44,
+        "wheelbase": 2.7,
+        "track": 1.56,
+        "wheelRadius": 0.36,
+        "mass": 1350
+      },
+      "path": "assets/vehicles/pearl-sport-sedan.glb",
+      "bytes": 644608,
+      "sha256": "3f53fa4f2dc0234b0e60bac88b8a469333deb0ae623ab5cc2dd6753c68b4bc27",
+      "meshes": 202,
+      "triangles": 13838,
+      "bounds": {
+        "min": [
+          -1.0994594594594593,
+          -0.011368421462021357,
+          -3.71454081657833
+        ],
+        "max": [
+          1.0994594594594593,
+          1.4595918460768096,
+          0.9913061225469011
+        ],
+        "size": [
+          2.1989189189189187,
+          1.470960267538831,
+          4.705846939125231
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "silver-upright-sedan",
+      "name": "Silver Upright Sedan",
+      "dimensions": {
+        "length": 4.74,
+        "width": 1.84,
+        "height": 1.45,
+        "wheelbase": 2.84,
+        "track": 1.59,
+        "wheelRadius": 0.37,
+        "mass": 1500
+      },
+      "path": "assets/vehicles/silver-upright-sedan.glb",
+      "bytes": 652072,
+      "sha256": "19c76cd656d25b9632a0747c7b0f54c102f05fc8d0da706ff1e17554c62de2d9",
+      "meshes": 206,
+      "triangles": 13886,
+      "bounds": {
+        "min": [
+          -1.1238918918918919,
+          -0.011684210947077516,
+          -3.8565051023002788
+        ],
+        "max": [
+          1.1238918918918919,
+          1.469727900563454,
+          0.9925632654070248
+        ],
+        "size": [
+          2.2477837837837837,
+          1.4814121115105316,
+          4.849068367707304
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "charcoal-executive",
+      "name": "Charcoal Executive",
+      "dimensions": {
+        "length": 5,
+        "width": 1.87,
+        "height": 1.47,
+        "wheelbase": 2.96,
+        "track": 1.62,
+        "wheelRadius": 0.38,
+        "mass": 1650
+      },
+      "path": "assets/vehicles/charcoal-executive.glb",
+      "bytes": 644556,
+      "sha256": "25c42bb2f95436bef3a97fdd72d4e8e646888731068701459eea866d178c5d8a",
+      "meshes": 202,
+      "triangles": 13838,
+      "bounds": {
+        "min": [
+          -1.1422162162162164,
+          -0.012000000432133675,
+          -4.050153061498185
+        ],
+        "max": [
+          1.1422162162162164,
+          1.4900000095367432,
+          1.0648979592901107
+        ],
+        "size": [
+          2.2844324324324328,
+          1.5020000099688768,
+          5.115051020788296
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "midnight-spindle",
+      "name": "Midnight Sedan",
+      "dimensions": {
+        "length": 4.9,
+        "width": 1.86,
+        "height": 1.45,
+        "wheelbase": 2.85,
+        "track": 1.61,
+        "wheelRadius": 0.38,
+        "mass": 1580
+      },
+      "path": "assets/vehicles/midnight-spindle.glb",
+      "bytes": 648260,
+      "sha256": "9d646759904a4a079d1d9231b0bc1091563fe5fd7e7538d8adfe284b63d5be80",
+      "meshes": 204,
+      "triangles": 13864,
+      "bounds": {
+        "min": [
+          -1.1361081081081081,
+          -0.012000000432133675,
+          -3.943750000268221
+        ],
+        "max": [
+          1.1361081081081081,
+          1.469727900563454,
+          1.0690000001043083
+        ],
+        "size": [
+          2.2722162162162163,
+          1.4817279009955877,
+          5.012750000372529
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "red-compact-suv",
+      "name": "Red Compact SUV",
+      "dimensions": {
+        "length": 4.55,
+        "width": 1.85,
+        "height": 1.69,
+        "wheelbase": 2.68,
+        "track": 1.6,
+        "wheelRadius": 0.4,
+        "mass": 1550
+      },
+      "path": "assets/vehicles/red-compact-suv.glb",
+      "bytes": 668432,
+      "sha256": "92d90fc984f9801c18177c327d00edca76b844aa0701aa20feb18c8a156b604a",
+      "meshes": 212,
+      "triangles": 14190,
+      "bounds": {
+        "min": [
+          -1.13,
+          -0.012631579402245935,
+          -3.678839285963348
+        ],
+        "max": [
+          1.13,
+          1.757003433039399,
+          0.9758571429540003
+        ],
+        "size": [
+          2.26,
+          1.7696350124416451,
+          4.654696428917348
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "olive-compact-suv",
+      "name": "Olive Compact SUV",
+      "dimensions": {
+        "length": 4.58,
+        "width": 1.86,
+        "height": 1.65,
+        "wheelbase": 2.72,
+        "track": 1.61,
+        "wheelRadius": 0.4,
+        "mass": 1600
+      },
+      "path": "assets/vehicles/olive-compact-suv.glb",
+      "bytes": 672288,
+      "sha256": "7c917529e37ce588c31a0f9dc799bdd8cab37fa9609e7da13b540a9112a90a46",
+      "meshes": 214,
+      "triangles": 14216,
+      "bounds": {
+        "min": [
+          -1.1361081081081081,
+          -0.012631579402245937,
+          -3.7142602043323376
+        ],
+        "max": [
+          1.1361081081081081,
+          1.7153978834346848,
+          0.971126530709741
+        ],
+        "size": [
+          2.2722162162162163,
+          1.7280294628369308,
+          4.685386735042078
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "bronze-sloped-suv",
+      "name": "Bronze Touring SUV",
+      "dimensions": {
+        "length": 4.78,
+        "width": 1.91,
+        "height": 1.68,
+        "wheelbase": 2.82,
+        "track": 1.64,
+        "wheelRadius": 0.41,
+        "mass": 1750
+      },
+      "path": "assets/vehicles/bronze-sloped-suv.glb",
+      "bytes": 672212,
+      "sha256": "1bd65cb3cde203a7792f3c43cd1e5daade412101108b3043e6e472db72dbbe1b",
+      "meshes": 214,
+      "triangles": 14216,
+      "bounds": {
+        "min": [
+          -1.1666486486486485,
+          -0.01294736888730209,
+          -3.867066326792264
+        ],
+        "max": [
+          1.1666486486486485,
+          1.7465418406895228,
+          1.0229224490813456
+        ],
+        "size": [
+          2.333297297297297,
+          1.7594892095768249,
+          4.88998877587361
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "grey-mid-suv",
+      "name": "Grey Mid SUV",
+      "dimensions": {
+        "length": 4.83,
+        "width": 1.91,
+        "height": 1.75,
+        "wheelbase": 2.89,
+        "track": 1.65,
+        "wheelRadius": 0.41,
+        "mass": 1800
+      },
+      "path": "assets/vehicles/grey-mid-suv.glb",
+      "bytes": 668516,
+      "sha256": "fa0d1b8421b867bdb2424ba74a618e4d2ea5eac4116d14759481e83b90329ebd",
+      "meshes": 212,
+      "triangles": 14190,
+      "bounds": {
+        "min": [
+          -1.1666486486486485,
+          -0.01294736888730215,
+          -3.927767857407246
+        ],
+        "max": [
+          1.1666486486486485,
+          1.8194786139896937,
+          1.0133714286742466
+        ],
+        "size": [
+          2.333297297297297,
+          1.8324259828769958,
+          4.941139286081492
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "teal-electric",
+      "name": "Teal Electric Crossover",
+      "dimensions": {
+        "length": 4.65,
+        "width": 1.87,
+        "height": 1.62,
+        "wheelbase": 2.86,
+        "track": 1.62,
+        "wheelRadius": 0.4,
+        "mass": 1950
+      },
+      "path": "assets/vehicles/teal-electric.glb",
+      "bytes": 645760,
+      "sha256": "107c09379bb6b04e6822245b7b66e4d1eb26540bc087a9e25cd5eb5dd54a6a88",
+      "meshes": 204,
+      "triangles": 13746,
+      "bounds": {
+        "min": [
+          -1.1422162162162164,
+          -0.012631579402245935,
+          -3.820242347193312
+        ],
+        "max": [
+          1.1422162162162164,
+          1.642040826836411,
+          0.9367551021398028
+        ],
+        "size": [
+          2.2844324324324328,
+          1.654672406238657,
+          4.756997449333115
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "sand-offroader",
+      "name": "Sand Outrider",
+      "dimensions": {
+        "length": 4.75,
+        "width": 1.91,
+        "height": 1.91,
+        "wheelbase": 2.78,
+        "track": 1.64,
+        "wheelRadius": 0.44,
+        "mass": 1900
+      },
+      "path": "assets/vehicles/sand-offroader.glb",
+      "bytes": 704116,
+      "sha256": "8f93c7d05e8e107c44922c7c2eea18b5572ed58ece5805f9b0212cc381154c4a",
+      "meshes": 223,
+      "triangles": 14922,
+      "bounds": {
+        "min": [
+          -1.1666486486486485,
+          -0.013894737342470511,
+          -3.852244896659133
+        ],
+        "max": [
+          1.1666486486486485,
+          2.000952331387267,
+          1.0722448966591334
+        ],
+        "size": [
+          2.333297297297297,
+          2.0148470687297375,
+          4.9244897933182665
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "olive-square",
+      "name": "Olive Square Utility",
+      "dimensions": {
+        "length": 4.85,
+        "width": 1.93,
+        "height": 1.94,
+        "wheelbase": 2.85,
+        "track": 1.65,
+        "wheelRadius": 0.44,
+        "mass": 2200
+      },
+      "path": "assets/vehicles/olive-square.glb",
+      "bytes": 677464,
+      "sha256": "0c6133cfde62c9ef7fc963f8070daaadb6d307057afa09e03f6b25b715cc2523",
+      "meshes": 215,
+      "triangles": 14206,
+      "bounds": {
+        "min": [
+          -1.178864864864865,
+          -0.013894737342470567,
+          -3.939081631325641
+        ],
+        "max": [
+          1.178864864864865,
+          1.966394570409035,
+          1.1682653061224488
+        ],
+        "size": [
+          2.35772972972973,
+          1.9802893077515056,
+          5.1073469374480895
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "scarlet-hatch",
+      "name": "Scarlet Hot Hatch",
+      "dimensions": {
+        "length": 4.35,
+        "width": 1.83,
+        "height": 1.45,
+        "wheelbase": 2.64,
+        "track": 1.59,
+        "wheelRadius": 0.38,
+        "mass": 1380
+      },
+      "path": "assets/vehicles/scarlet-hatch.glb",
+      "bytes": 657456,
+      "sha256": "e4317101aa32c465ad15da6c29ca94de37a9c5203748f9d47d04cf0c712c1e3a",
+      "meshes": 209,
+      "triangles": 13922,
+      "bounds": {
+        "min": [
+          -1.1177837837837838,
+          -0.012000000432133675,
+          -3.55603316350342
+        ],
+        "max": [
+          1.1177837837837838,
+          1.5215136042663029,
+          0.894061224582396
+        ],
+        "size": [
+          2.2355675675675677,
+          1.5335136046984366,
+          4.450094388085816
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "grey-grand-suv",
+      "name": "Grey Grand SUV",
+      "dimensions": {
+        "length": 5.1,
+        "width": 1.98,
+        "height": 1.91,
+        "wheelbase": 3.02,
+        "track": 1.7,
+        "wheelRadius": 0.44,
+        "mass": 2200
+      },
+      "path": "assets/vehicles/grey-grand-suv.glb",
+      "bytes": 684912,
+      "sha256": "a7a27908470cc702bc0990d126e518ed87578802b644b6cec7df5cde868e8cef",
+      "meshes": 221,
+      "triangles": 14298,
+      "bounds": {
+        "min": [
+          -1.2094054054054053,
+          -0.013894737342470511,
+          -4.153673467991911
+        ],
+        "max": [
+          1.2094054054054053,
+          1.9855800210213173,
+          1.133673467991911
+        ],
+        "size": [
+          2.4188108108108106,
+          1.9994747583637877,
+          5.287346935983822
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    },
+    {
+      "id": "black-electric",
+      "name": "Black Electric SUV",
+      "dimensions": {
+        "length": 4.95,
+        "width": 1.95,
+        "height": 1.68,
+        "wheelbase": 2.98,
+        "track": 1.68,
+        "wheelRadius": 0.42,
+        "mass": 2200
+      },
+      "path": "assets/vehicles/black-electric.glb",
+      "bytes": 638280,
+      "sha256": "f46e3f8e9f6dc2610aa639c3605af47d777a3b62357c7aa9f260e74fc33bc655",
+      "meshes": 200,
+      "triangles": 13698,
+      "bounds": {
+        "min": [
+          -1.191081081081081,
+          -0.013263158372358249,
+          -4.034451530883203
+        ],
+        "max": [
+          1.191081081081081,
+          1.7028571537562778,
+          1.029448979697209
+        ],
+        "size": [
+          2.382162162162162,
+          1.716120312128636,
+          5.063900510580412
+        ]
+      },
+      "steeringPivots": 4,
+      "spinPivots": 4
+    }
+  ]
+}

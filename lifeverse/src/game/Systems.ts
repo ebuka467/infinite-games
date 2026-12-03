@@ -14,6 +14,7 @@ import { FerrySystem } from '../transit/Ferry';
 import { PoliceSystem } from './Police';
 import { JobsSystem } from './Jobs';
 import { HouseholdSystem } from './Household';
+import { StorySystem } from '../story/Story';
 import { AtlasSystem } from '../ui/Atlas';
 import { PhoneSystem } from '../ui/Phone';
 
@@ -32,6 +33,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new PoliceSystem(game));
   game.addSystem(new JobsSystem(game));
   game.addSystem(new HouseholdSystem(game));
+  game.addSystem(new StorySystem(game));
   game.addSystem(new AtlasSystem(game));
   game.addSystem(new PhoneSystem(game, session));
   game.addSystem(new PauseMenu(game, session));

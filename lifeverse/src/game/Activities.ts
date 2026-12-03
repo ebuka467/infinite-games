@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { Game, GameSystem } from './Game';
 import { DEFAULT_BINDINGS, type Action } from '../core/Input';
-import type { InteriorUse } from '../world/InteriorStreamer';
+import type { InteriorUse, InteriorStreamer } from '../world/InteriorStreamer';
 import type { Economy } from './Economy';
 import type { InteractSystem } from './Interact';
 import { Panel } from '../ui/Panel';
@@ -256,7 +256,7 @@ export class Activities implements GameSystem {
   }
   openFurnitureShop(b: PlacedBuilding) {
     const eco = this.economy; const items = [['plant', 'Potted plant', 35], ['lamp', 'Floor lamp', 60], ['rug', 'Woven rug', 80], ['bookshelf', 'Bookshelf', 140], ['piano', 'Upright piano', 900], ['tv', 'Bigger TV', 420]] as const;
-    new Panel(this.game.uiRoot, this.game.input, b.name, `Home décor · Cash ${fmtMoney(eco.money)}`).list(items.map(([id, label, price]) => ({ id, label, price, sub: 'Delivered to your home', onPick: () => { if (!eco.pay(price, label)) return 'keep'; eco.addItem(`decor:${id}`, 1); events.emit('shop:purchased', { shopId: b.id, items: [id], total: price }); this.toast(`${label} will be delivered to your place.`, 'good'); } })), eco.money);
+    new Panel(this.game.uiRoot, this.game.input, b.name, `Home décor · Cash ${fmtMoney(eco.money)}`).list(items.map(([id, label, price]) => ({ id, label, price, sub: 'Delivered to your home', onPick: () => { if (!eco.pay(price, label)) return 'keep'; events.emit('shop:purchased', { shopId: b.id, items: [id], total: price }); const home = this.homeId ? this.game.plan.buildings.find((x) => x.id === this.homeId) : null; const piece: Record<string, [string, string[]]> = { plant: ['plant', ['living', 'hall', 'kitchen', 'bedroom']], lamp: ['lamp-floor', ['living', 'bedroom', 'hall']], rug: ['rug', ['living', 'bedroom']], bookshelf: ['bookshelf', ['living', 'study', 'bedroom', 'hall']], piano: ['piano', ['living', 'hall']], tv: ['tv-stand', ['living', 'bedroom']] }; const placed = home ? this.game.getSystem<InteriorStreamer>('interiors')?.addFurniture(home, piece[id][0], piece[id][1]) : null; if (placed) this.toast(`${label} delivered — it's in the ${placed.room === 'living' ? 'living room' : placed.room}.`, 'good'); else { eco.addItem(`decor:${id}`, 1); this.toast(`${label} delivered, but there's no room for it yet — it's in storage.`, 'info'); } } })), eco.money);
   }
   openPawn(b: PlacedBuilding) {
     const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `Pawn & trade · Cash ${fmtMoney(eco.money)}`);

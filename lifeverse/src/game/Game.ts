@@ -56,7 +56,8 @@ export class Game {
   /** focus for streaming (player or vehicle) */
   readonly focus = new THREE.Vector3();
   /** HUD state provided by systems */
-  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null };
+  /** duration of the last rendered frame in seconds (clamped) */ lastDt = 1 / 60;
+  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, markers: [] };
   onFrame: ((dt: number) => void)[] = [];
   private bootStatus: (text: string, pct: number) => void;
   private resizeObs?: () => void;
@@ -153,6 +154,7 @@ export class Game {
   private frame() {
     const now = performance.now(); let dt = (now - this.last) / 1000; this.last = now;
     if (dt > 0.25) dt = 0.25; // tab was hidden; don't explode
+    this.lastDt = dt;
     const t0 = performance.now();
     const frame = this.input.frame();
     if (!this.paused) {

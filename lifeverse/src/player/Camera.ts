@@ -23,6 +23,11 @@ export class GameCamera {
   set fovBase(v: number) { this._fovBase = v; }
   constructor(readonly physics: Physics, aspect: number) { this.camera = new THREE.PerspectiveCamera(this._fovBase, aspect, 0.1, 9000); }
 
+  /** Hard cut: place the scene camera immediately (no blend) and keep it there until the next cut/dolly. */
+  cut(pos: THREE.Vector3, look: THREE.Vector3, fov = 42) {
+    this.mode = 'scene'; this.sceneBlend = 1; this.scenePos.copy(pos); this.sceneLook.copy(look); this.sceneFov = fov;
+    this.camera.position.copy(pos); this.look.copy(look); this.camera.lookAt(look); this.camera.fov = fov; this.camera.updateProjectionMatrix();
+  }
   applyLook(lookX: number, lookY: number) {
     if (this.mode === 'scene') return;
     this.yaw -= lookX; this.pitch = clamp(this.pitch + lookY, this.mode === 'first' ? -1.3 : -0.35, this.mode === 'first' ? 1.3 : 1.25);

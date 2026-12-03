@@ -1,5 +1,6 @@
 /** Pause menu: resume, save/load slots, export/import, settings (graphics, audio, accessibility, controls remap), credits. */
 import type { Game, GameSystem } from '../game/Game';
+import type { StorySystem } from '../story/Story';
 import type { Session } from '../game/Session';
 import { el, clear, keyLabel, fmtMoney } from './dom';
 import { ACTION_LABELS, DEFAULT_BINDINGS, type Action } from '../core/Input';
@@ -42,7 +43,7 @@ export class PauseMenu implements GameSystem {
     }
   }
   private renderMain(body: HTMLElement) {
-    const g = this.game;
+    const g = this.game; const story = g.getSystem<StorySystem>('story');
     body.append(
       el('div', { class: 'kv muted' }, [el('span', {}, ['Day']), el('b', {}, [String(g.clock.day)]), el('span', {}, ['Location']), el('b', {}, [g.hudState.district]), el('span', {}, ['Money']), el('b', {}, [fmtMoney(g.hudState.money)])]),
       el('div', { class: 'opt-row', style: 'margin-top:14px' }, [
@@ -50,6 +51,7 @@ export class PauseMenu implements GameSystem {
         el('button', { onclick: () => { this.session.persist(0); this.render(); } }, ['Quick save']),
         el('button', { onclick: () => { this.tab = 'save'; this.render(); } }, ['Save & Load…']),
         el('button', { onclick: () => { this.session.exportToFile(); } }, ['Export save file']),
+        ...(story?.current ? [el('button', { class: 'danger', onclick: () => { story.quit(); this.close(); } }, [`Abandon mission · ${story.current.def.code}`])] : []),
         el('button', { onclick: () => { g.showPerfOverlay = !g.showPerfOverlay; g.hud.showPerf = g.showPerfOverlay; this.render(); } }, [g.showPerfOverlay ? 'Hide performance overlay' : 'Show performance overlay']),
         el('button', { class: 'danger', onclick: () => { if (confirm('Quit to the title screen? Unsaved progress since the last autosave will be lost.')) { this.session.persist(0, true); location.reload(); } } }, ['Save & quit'])
       ]),

@@ -113,7 +113,7 @@ export class NpcManager implements GameSystem {
     const far2 = 150 * 150;
     const street = this.npcs.filter((n) => !n.interior);
     for (const n of [...this.npcs]) {
-      if (n === this.talking) continue;
+      if (n === this.talking || n.scripted) continue;
       if (n.interior) { if (!wantedInside.has(n.person.id)) this.despawn(n); continue; }
       const d2 = n.position.distanceToSquared(f);
       if (d2 > far2 || (n.state === 'flee' && d2 > 60 * 60)) this.despawn(n);
@@ -195,7 +195,7 @@ export class NpcManager implements GameSystem {
     this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && n.state !== 'pursue' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
     return n;
   }
-  despawn(n: Npc) { if (n === this.talking || !this.npcs.includes(n)) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
+  despawn(n: Npc) { if (n === this.talking || !this.npcs.includes(n) || n.scripted) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
 
   /* ───────────── movement ───────────── */
   private routePoint(r: Route, out = new THREE.Vector3()): THREE.Vector3 {
@@ -211,6 +211,7 @@ export class NpcManager implements GameSystem {
     const g = this.game; const p = g.player; const terrain = g.terrain;
     for (const n of this.npcs) {
       n.bumpCooldown -= dt;
+      if (n.scripted) { n.syncBody(); continue; }
       if (n.state === 'wander' && n.route) {
         const r = n.route; n.stateTimer -= dt;
         // player avoidance

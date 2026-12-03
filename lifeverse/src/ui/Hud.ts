@@ -15,6 +15,7 @@ export interface HudState {
   waypoint: { x: number; z: number; label: string } | null;
   prompt: { action: Action | null; text: string } | null;
   perf: string; crosshair: boolean; cinematic: boolean; skipProgress: number | null;
+  /** lettered story markers */ markers: { x: number; z: number; letter: string; label: string; active: boolean }[];
 }
 
 export class Hud {
@@ -79,7 +80,7 @@ export class Hud {
     for (let i = 0; i < 5; i++) this.wanted.children[i].classList.toggle('on', i < s.wanted);
     this.wanted.classList.toggle('flash', s.wantedFlash);
     if (s.prompt) { clear(this.prompt); const code = s.prompt.action ? this.input.bindings[s.prompt.action]?.[0] : undefined; if (code && !this.input.isTouch) this.prompt.append(el('span', { class: 'key' }, [keyLabel(code)])); this.prompt.append(s.prompt.text); this.prompt.classList.remove('hidden'); } else this.prompt.classList.add('hidden');
-    if (s.objective) { clear(this.objective); const dist = s.objective.x !== undefined ? Math.hypot(s.objective.x - s.x, (s.objective.z ?? 0) - s.z) : null; this.objective.append(el('div', { class: 'title' }, [s.objective.title]), el('div', { class: 'text' }, [s.objective.text])); if (dist !== null) this.objective.append(el('div', { class: 'dist' }, [dist > 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`])); this.objective.classList.remove('hidden'); } else this.objective.classList.add('hidden');
+    if (s.objective) { clear(this.objective); const dist = s.objective.x !== undefined ? Math.hypot(s.objective.x - s.x, (s.objective.z ?? 0) - s.z) : null; this.objective.append(el('div', { class: 'title' }, [s.objective.title]), el('div', { class: 'text' }, [s.objective.text])); if (dist !== null) this.objective.append(el('div', { class: 'dist' }, [dist > 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`])); this.objective.classList.toggle('hidden', s.cinematic); } else this.objective.classList.add('hidden');
     if (this.subtitleTimer > 0) { this.subtitleTimer -= dt; if (this.subtitleTimer <= 0) this.nextSubtitle(); }
     this.perf.classList.toggle('hidden', !this.showPerf); if (this.showPerf) this.perf.textContent = s.perf;
     this.crosshair.classList.toggle('hidden', !s.crosshair);
@@ -151,6 +152,7 @@ export class Hud {
     ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
     for (const loc of LOCATIONS) { const dx = (loc.x - s.x) * scale, dz = (loc.z - s.z) * scale; if (dx * dx + dz * dz > (size / 2) * (size / 2)) continue; if (loc.kind === 'story' || loc.kind === 'nature') continue; ctx.save(); ctx.translate(dx, dz); if (this.minimapRotates) ctx.rotate(-(s.heading + Math.PI)); ctx.fillStyle = '#f2b544'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
     if (s.waypoint) { const dx = (s.waypoint.x - s.x) * scale, dz = (s.waypoint.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
+    for (const m of s.markers) { const dx = (m.x - s.x) * scale, dz = (m.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; const mx = size / 2 + dx * k, mz = size / 2 + dz * k; ctx.fillStyle = m.active ? '#f4a261' : 'rgba(244,162,97,0.45)'; ctx.beginPath(); ctx.arc(mx, mz, 8, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#1b1b1f'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m.letter, mx, mz + 0.5); }
     if (s.objective?.x !== undefined) { const dx = (s.objective.x - s.x) * scale, dz = ((s.objective.z ?? 0) - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#4cc9f0'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
     // player arrow

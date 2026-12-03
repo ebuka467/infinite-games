@@ -20,6 +20,7 @@ import { randomAppearance } from '../characters/Rig';
 import { FEMININE, MASCULINE } from '../npc/Names';
 import { fmtMoney } from '../ui/dom';
 import { findStartHome } from './Home';
+import type { InteriorStreamer } from '../world/InteriorStreamer';
 
 export type Stage = 'single' | 'seeing' | 'dating' | 'engaged' | 'married';
 export interface Plan { kind: 'date' | 'wedding'; personId: string; buildingId: string; buildingName: string; day: number; hour: number }
@@ -254,9 +255,31 @@ export class HouseholdSystem implements GameSystem {
     const child: Person = { id, first: rng.pick(feminine ? FEMININE : MASCULINE), last: partner.last, name: '', feminine, age: 'child', years, homeId: home, role: 'child', job: null, appearance: app, personality: { warmth: 0.8, chatty: rng.range(0.4, 1), patience: 0.3, humour: rng.range(0.3, 1) }, district: npcs.census.building(home)?.district ?? '', idx: 9 };
     child.name = `${child.first} ${child.last}`;
     npcs.census.addPerson(child); npcs.census.moveIn(child, home); this.state.children.push(child); this.state.expecting = null;
+    this.furnishForChild(home);
     this.game.hud.banner('mission', `Welcome home, ${child.first}`, `${years} years old · school on weekdays`, 5000);
     this.note(`${child.first} has joined the family. They go to school on weekdays and are home by the evening.`, 'good');
     events.emit('household:childStage', { stage: 'arrived' });
+  }
+
+  /** A child needs a bed (and a toy box) — added to the real home layout, persistently. */
+  private furnishForChild(homeId: string) {
+    const interiors = this.game.getSystem<InteriorStreamer>('interiors'); const b = this.game.plan.buildings.find((x) => x.id === homeId); if (!interiors || !b) return;
+    const beds = interiors.layout(b).furniture.filter((f) => f.id === 'bed-single' || f.id === 'bunk-bed').length;
+    if (beds < this.state.children.length) interiors.addFurniture(b, 'bed-single', ['kidroom', 'nursery', 'bedroom', 'study', 'living', 'hall']);
+    if (!interiors.layout(b).furniture.some((f) => f.id === 'toy-box')) interiors.addFurniture(b, 'toy-box', ['kidroom', 'nursery', 'living', 'bedroom', 'hall']);
+  }
+  /** Story-mode casting: an existing single neighbour becomes your spouse and (optionally) a child joins — same people, no duplicates. */
+  castFamily(spouse: Person, child: { first: string; feminine: boolean; years: number } | null) {
+    const npcs = this.npcs; const home = this.homeId; if (!npcs || !home) return;
+    const s = this.state; if (s.stage !== 'married') s.marriedDay = 0; s.stage = 'married'; s.partnerId = spouse.id; s.lastTogetherDay = this.game.clock.day; s.dates = Math.max(s.dates, 3); s.plan = null; s.homeId = home;
+    spouse.partnerId = 'player'; npcs.census.moveIn(spouse, home); npcs.rel(spouse).affinity = Math.max(npcs.rel(spouse).affinity, 8); npcs.rel(spouse).met = Math.max(npcs.rel(spouse).met, 20);
+    if (child && !s.children.length) {
+      const rng = new Rng(0xfa31 ^ child.years); const app = randomAppearance(rng, 'child', 'casual' as never, child.feminine); app.skin = spouse.appearance.skin;
+      const id = `${home}#c1`;
+      const kid: Person = { id, first: child.first, last: spouse.last, name: `${child.first} ${spouse.last}`, feminine: child.feminine, age: 'child', years: child.years, homeId: home, role: 'child', job: null, appearance: app, personality: { warmth: 0.85, chatty: 0.7, patience: 0.3, humour: 0.7 }, district: npcs.census.building(home)?.district ?? '', idx: 9 };
+      npcs.census.addPerson(kid); npcs.census.moveIn(kid, home); s.children.push(kid); npcs.rel(kid).affinity = 9; npcs.rel(kid).met = 50;
+    }
+    this.furnishForChild(home);
   }
 
   update() {

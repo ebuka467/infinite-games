@@ -23,6 +23,7 @@ export class Npc {
   readonly height: number;
   stateTimer = 0; bumpCooldown = 0; sideShift = 0; lineTimer = 8 + Math.random() * 20;
   lodTick = 0; visible = true; interior = false;
+  /** driven by a cinematic scene: the population logic neither moves nor despawns them */ scripted = false;
   constructor(readonly person: Person, physics: Physics, x: number, y: number, z: number, heading: number) {
     this.model = buildCharacter(person.appearance); this.group.add(this.model.root);
     this.position.set(x, y, z); this.heading = heading; this.group.position.copy(this.position); this.group.rotation.y = heading;
@@ -36,7 +37,10 @@ export class Npc {
   }
   get name() { return this.person.name; }
   get first() { return this.person.first; }
+  /** true once the rigid body has been removed — any further physics call would trap inside Rapier */
+  disposed = false;
   syncBody() {
+    if (this.disposed) return;
     const s = AGE_SCALE[this.person.appearance.age] * this.person.appearance.height; const half = Math.max(0.2, 0.5 * s), r = 0.3 * s;
     this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + half + r, z: this.position.z });
   }
@@ -46,5 +50,5 @@ export class Npc {
     if (full) { a.update(dt); applyPose(this.model.bones, a.pose); }
     this.group.position.copy(this.position); this.group.rotation.y = this.heading;
   }
-  dispose(physics: Physics) { physics.world.removeRigidBody(this.body); this.group.removeFromParent(); this.model.dispose(); }
+  dispose(physics: Physics) { if (this.disposed) return; this.disposed = true; physics.world.removeRigidBody(this.body); this.group.removeFromParent(); this.model.dispose(); }
 }

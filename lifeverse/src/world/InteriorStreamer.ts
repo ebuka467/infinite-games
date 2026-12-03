@@ -44,9 +44,45 @@ export class InteriorStreamer implements GameSystem {
 
   layout(b: PlacedBuilding): InteriorLayout {
     let l = this.layouts.get(b.id);
-    if (!l) { l = buildInterior(b); this.layouts.set(b.id, l); if (this.layouts.size > 300) { const first = this.layouts.keys().next().value; if (first !== undefined) this.layouts.delete(first); } }
+    if (!l) {
+      l = buildInterior(b);
+      const extra = this.extras.get(b.id); if (extra?.length) l = { ...l, furniture: [...l.furniture, ...extra] };
+      this.layouts.set(b.id, l); if (this.layouts.size > 300) { const first = this.layouts.keys().next().value; if (first !== undefined) this.layouts.delete(first); }
+    }
     return l;
   }
+
+  /* ───────── furniture added after generation (a child's bed, décor deliveries) — persistent ───────── */
+  private extras = new Map<string, PlacedFurniture[]>();
+  extrasOf(buildingId: string) { return this.extras.get(buildingId) ?? []; }
+  /** Find a free floor spot for `pieceId` in one of the given room kinds (first kind preferred) and add it. Returns the piece or null. */
+  addFurniture(b: PlacedBuilding, pieceId: string, roomKinds: string[], opts: { againstWall?: boolean } = {}): PlacedFurniture | null {
+    const def = FURNITURE_BY_ID.get(pieceId); if (!def) return null; const L = this.layout(b);
+    const r = Math.max(def.w, def.d) / 2 + 0.25;
+    const blocked = (x: number, z: number, floor: number) => L.furniture.some((f) => { const d = FURNITURE_BY_ID.get(f.id); const rr = d ? Math.max(d.w, d.d) / 2 : 0.4; return f.floor === floor && Math.hypot(f.x - x, f.z - z) < rr + r; }) || (floor === 0 && Math.abs(x) < 1.6 && z > L.hd - 2.6) || (!!L.stairs && Math.hypot(L.stairs.x - x, L.stairs.z - z) < 2.2);
+    for (const kind of roomKinds) for (const room of L.rooms.filter((q) => q.kind === kind)) {
+      const cands: { x: number; z: number; rot: number }[] = [];
+      const inset = r + 0.05;
+      if (opts.againstWall !== false) {
+        for (let t = 0.15; t <= 0.85; t += 0.175) {
+          cands.push({ x: room.x0 + inset, z: room.z0 + (room.z1 - room.z0) * t, rot: Math.PI / 2 }, { x: room.x1 - inset, z: room.z0 + (room.z1 - room.z0) * t, rot: -Math.PI / 2 });
+          cands.push({ x: room.x0 + (room.x1 - room.x0) * t, z: room.z0 + inset, rot: 0 }, { x: room.x0 + (room.x1 - room.x0) * t, z: room.z1 - inset, rot: Math.PI });
+        }
+      }
+      cands.push({ x: (room.x0 + room.x1) / 2, z: (room.z0 + room.z1) / 2, rot: 0 });
+      for (const c of cands) {
+        if (c.x - r < room.x0 - 0.01 || c.x + r > room.x1 + 0.01 || c.z - r < room.z0 - 0.01 || c.z + r > room.z1 + 0.01) continue;
+        if (blocked(c.x, c.z, room.floor)) continue;
+        const piece: PlacedFurniture = { id: pieceId, x: +c.x.toFixed(2), z: +c.z.toFixed(2), rot: c.rot, floor: room.floor, room: room.id };
+        const list = this.extras.get(b.id) ?? []; list.push(piece); this.extras.set(b.id, list);
+        this.layouts.delete(b.id); const loaded = this.loaded.get(b.id); if (loaded) { this.unload(loaded); this.loaded.delete(b.id); }
+        return piece;
+      }
+    }
+    return null;
+  }
+  serialize() { return { extras: Object.fromEntries(this.extras) }; }
+  deserialize(d: unknown) { const s = d as { extras?: Record<string, PlacedFurniture[]> } | undefined; if (!s?.extras) return; for (const [id, list] of Object.entries(s.extras)) if (Array.isArray(list)) this.extras.set(id, list.filter((f) => FURNITURE_BY_ID.has(f.id))); this.layouts.clear(); }
   get loadedBuildings(): PlacedBuilding[] { return [...this.loaded.values()].map((l) => l.b); }
   isLoaded(id: string) { return this.loaded.has(id); }
   /** Interactable furniture use-points of a loaded building (empty when it is not streamed in). */
@@ -88,7 +124,8 @@ export class InteriorStreamer implements GameSystem {
     // lights: nearest room centres of loaded interiors
     const night = Math.max(0.35, this.game.sky.nightFactor);
     const centres: { v: THREE.Vector3; d: number }[] = [];
-    for (const L of this.loaded.values()) for (const c of L.roomCentres) centres.push({ v: c, d: c.distanceToSquared(p) });
+    const cam = this.game.camera; const ref = cam?.mode === 'scene' ? cam.camera.position : p; // cinematics light what the camera sees
+    for (const L of this.loaded.values()) for (const c of L.roomCentres) centres.push({ v: c, d: c.distanceToSquared(ref) });
     centres.sort((a, b) => a.d - b.d);
     for (let i = 0; i < LIGHT_POOL; i++) { const l = this.lights[i]; const c = centres[i]; if (c && c.d < 30 * 30) { l.position.copy(c.v); l.intensity = 14 * night; } else l.intensity = 0; }
   }

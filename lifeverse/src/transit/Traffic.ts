@@ -208,7 +208,7 @@ export class TrafficSystem implements GameSystem {
     const sp = this.spawnDriven(pick, node.x, node.z, 'traffic', { paint: TRAFFIC_PAINTS[Math.floor(Math.random() * TRAFFIC_PAINTS.length)], minDistFromPlayer: 90, towards: dest }); if (!sp) return;
     this.wander(sp.driver, dest);
   }
-  private wander(d: Driver, dest?: { x: number; z: number }) {
+  wander(d: Driver, dest?: { x: number; z: number }) {
     const v = d.v; const to = dest ?? this.graph.nodes[this.graph.randomNodeNear(v.position.x, v.position.z, 500, 1600)];
     if (this.routeTo(d, to.x, to.z, () => { d.hold = 0.5; this.wander(d); }) === null) d.hold = 2;
   }

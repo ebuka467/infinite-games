@@ -11,6 +11,7 @@ import { VehicleManager } from '../vehicles/VehicleManager';
 import { TrafficSystem } from '../transit/Traffic';
 import { RailSystem } from '../transit/Rail';
 import { FerrySystem } from '../transit/Ferry';
+import { PoliceSystem } from './Police';
 
 export function registerSystems(game: Game, session: Session) {
   const registry = new Interactables();
@@ -24,6 +25,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new TrafficSystem(game));
   game.addSystem(new RailSystem(game));
   game.addSystem(new FerrySystem(game));
+  game.addSystem(new PoliceSystem(game));
   game.addSystem(new PauseMenu(game, session));
 }
 

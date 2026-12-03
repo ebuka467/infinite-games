@@ -189,7 +189,7 @@ export class NpcManager implements GameSystem {
 
   spawn(person: Person, x: number, y: number, z: number, rot: number): Npc {
     const n = new Npc(person, this.game.physics, x, y, z, rot); this.group.add(n.group); this.npcs.push(n); this.byPerson.set(person.id, n); this.stats.spawned++;
-    this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
+    this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && n.state !== 'pursue' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
     return n;
   }
   despawn(n: Npc) { if (n === this.talking) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
@@ -239,6 +239,13 @@ export class NpcManager implements GameSystem {
         n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 6, dt); n.speed += (4.2 - n.speed) * Math.min(1, dt * 3);
         n.position.x += Math.sin(n.heading) * n.speed * dt; n.position.z += Math.cos(n.heading) * n.speed * dt; const gy = terrain.heightAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
         n.stateTimer -= dt; if (n.stateTimer <= 0 && n.route) { n.state = 'wander'; this.resnap(n); }
+      } else if (n.state === 'pursue') {
+        // officers on foot: close on the player and stop an arm's length away
+        const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const d = Math.hypot(dx, dz) || 1;
+        n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 7, dt);
+        const want = d > 1.6 ? (d > 6 ? 5.2 : 2.4) : 0; n.speed += (want - n.speed) * Math.min(1, dt * 4);
+        const step = Math.min(n.speed * dt, Math.max(0, d - 1.3));
+        n.position.x += (dx / d) * step; n.position.z += (dz / d) * step; const gy = terrain.heightAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
       } else if (n.state === 'stunned') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 3; } }
       else if (n.state === 'down') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = 'flee'; n.stateTimer = 6; n.animator.play('idle', 0.4); } }
       else if (n.state === 'talk') { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 6, dt); n.speed = 0; }
@@ -270,10 +277,10 @@ export class NpcManager implements GameSystem {
     if (n.person.personality.patience < 0.25 && speed > 6) { n.state = 'flee'; n.stateTimer = 5; }
   }
   /** Called by vehicles when they strike a pedestrian. */
-  hit(n: Npc, impulse: number) {
+  hit(n: Npc, impulse: number, byPlayer = false) {
     if (n.state === 'down') return;
     n.state = 'down'; n.stateTimer = 12; n.animator.play('dead-faint', 0.1, true); n.speed = 0; this.bubble(n, impulse > 8 ? 'Aaah!' : 'Hey!!', 3);
-    const r = this.rel(n.person); r.affinity = -10; events.emit('crime:committed', { kind: 'hit-pedestrian', severity: impulse > 8 ? 3 : 2 });
+    if (byPlayer) { const r = this.rel(n.person); r.affinity = -10; events.emit('crime:committed', { kind: 'hit-pedestrian', severity: impulse > 8 ? 3 : 2 }); }
   }
 
   /* ───────────── conversation ───────────── */

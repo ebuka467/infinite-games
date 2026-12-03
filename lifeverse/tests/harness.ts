@@ -47,9 +47,16 @@ export function installDom() {
 
 export interface Headless { game: Game; session: Session; save: SaveData; tick(seconds?: number, frameDt?: number): void; press(action: Action, frames?: number): void; hold(actions: Partial<Record<Action, boolean>>): void; release(): void; codeFor(action: Action): string; keyDown(code: string): void; keyUp(code: string): void; dispose(): void }
 
-export async function createHeadlessGame(opts: { save?: SaveData; name?: string; x?: number; z?: number; hour?: number } = {}): Promise<Headless> {
+/** Replace Math.random with a seeded generator for the rest of the test run (deterministic traffic, spawns, NPC rolls). */
+export function seedRandom(seed: number) {
+  let a = (seed >>> 0) || 1;
+  Math.random = () => { a += 0x6d2b79f5; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+export async function createHeadlessGame(opts: { save?: SaveData; name?: string; x?: number; z?: number; hour?: number; seed?: number } = {}): Promise<Headless> {
   installDom();
   localStorage.clear();
+  if (opts.seed !== undefined) seedRandom(opts.seed);
   const canvas = document.getElementById('game') as HTMLCanvasElement; const ui = document.getElementById('ui-root') as HTMLElement;
   const game = new Game(canvas, ui, () => undefined);
   const save = opts.save ?? blankSave(defaultAppearance(2), opts.name ?? 'Tester', 42);

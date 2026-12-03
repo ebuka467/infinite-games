@@ -247,14 +247,14 @@ export class VehicleManager implements GameSystem {
     const npcs = this.game.getSystem<NpcManager>('npcs'); if (!npcs || v.speed < 1.5) return;
     const r = v.spec.length / 2 + 0.4, hw = v.spec.width / 2 + 0.3;
     for (const n of npcs.npcs) {
-      if (n.interior || n.state === 'down') continue;
+      if (n.interior || n.state === 'down' || (n.state === 'pursue' && v.spec.tags.includes('police'))) continue; // officers step around their own cruiser
       const dx = n.position.x - v.position.x, dz = n.position.z - v.position.z; if (dx * dx + dz * dz > r * r) continue;
       // local coords in body frame (forward +Z)
       const c = Math.cos(v.heading), s = Math.sin(v.heading); const lz = dx * s + dz * c, lx = dx * c - dz * s;
       if (Math.abs(lz) > r || Math.abs(lx) > hw) continue;
       const cd = this.npcHitCooldown.get(n.person.id) ?? 0; if (cd > 0) { this.npcHitCooldown.set(n.person.id, cd - dt); continue; }
       this.npcHitCooldown.set(n.person.id, 4);
-      npcs.hit(n, v.speed); this.stats.pedestriansHit++;
+      npcs.hit(n, v.speed, v === this.current || v.playerInside); this.stats.pedestriansHit++;
       // shove the pedestrian out of the way
       const push = clamp(v.speed * 0.4, 1.5, 5); n.position.x += (lx > 0 ? 1 : -1) * (c * push) + s * v.speed * 0.15; n.position.z += (lx > 0 ? -1 : 1) * (s * push) + c * v.speed * 0.15; n.syncBody();
       if (v === this.current) { this.game.camera.shake = 0.5; events.emit('ui:toast', { text: `You hit ${n.person.name}!`, kind: 'warn' }); }

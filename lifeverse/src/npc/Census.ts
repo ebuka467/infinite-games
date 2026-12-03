@@ -43,6 +43,17 @@ export class Census {
     for (const b of plan.buildings) this.byBuilding.set(b.id, b);
   }
   building(id: string) { return this.byBuilding.get(id); }
+  /** Patrol officers (not the HQ desk staff): stable identities for the police response units. */
+  officer(i: number): Person {
+    const id = `police#o${i}`; const have = this.byId.get(id); if (have) return have;
+    const hq = this.plan.buildings.find((b) => b.type.interior === 'police');
+    const rng = new Rng(0x9017 + i * 77); const feminine = rng.chance(0.4);
+    const app = randomAppearance(rng, 'adult', 'uniform' as never, feminine);
+    const p: Person = { id, first: rng.pick(feminine ? FEMININE : MASCULINE), last: rng.pick(SURNAMES), name: '', feminine, age: 'adult', years: rng.int(24, 52), homeId: '', role: 'officer',
+      job: hq ? { buildingId: hq.id, family: 'police', title: 'patrol officer', start: 6, end: 22, days: 'all' } : null,
+      appearance: app, personality: { warmth: 0.3, chatty: 0.2, patience: 0.5, humour: 0.2 }, district: hq?.district ?? 'capital', idx: 0 };
+    p.name = `Officer ${p.last}`; this.byId.set(id, p); return p;
+  }
   person(id: string): Person | undefined {
     if (this.byId.has(id)) return this.byId.get(id);
     const bid = id.split('#')[0]; const b = this.byBuilding.get(bid); if (!b) return undefined;

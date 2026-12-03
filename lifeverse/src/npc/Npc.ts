@@ -8,7 +8,7 @@ import type { Physics } from '../core/Physics';
 import { GROUP_NPC, GROUP_PLAYER, GROUP_VEHICLE, GROUP_WORLD, groups } from '../core/Physics';
 import type { RoadProfile } from '../world/Terrain';
 
-export type NpcState = 'wander' | 'stand' | 'anchored' | 'talk' | 'flee' | 'stunned' | 'down';
+export type NpcState = 'wander' | 'stand' | 'anchored' | 'talk' | 'flee' | 'stunned' | 'down' | 'pursue';
 export interface Route { profile: RoadProfile; s: number; dir: 1 | -1; side: 1 | -1; offset: number }
 
 export class Npc {
@@ -42,7 +42,7 @@ export class Npc {
   }
   updateVisual(dt: number, full: boolean) {
     const a = this.animator;
-    if (this.state === 'wander' || this.state === 'flee') { if (this.speed > 3.2) a.play('run', 0.2); else if (this.speed > 0.2) { a.play('walk', 0.25); a.params.speed = Math.max(0.6, this.speed / 1.35); } else a.play('idle', 0.3); }
+    if (this.state === 'wander' || this.state === 'flee' || this.state === 'pursue') { if (this.speed > 3.2) a.play('run', 0.2); else if (this.speed > 0.2) { a.play('walk', 0.25); a.params.speed = Math.max(0.6, this.speed / 1.35); } else a.play('idle', 0.3); }
     if (full) { a.update(dt); applyPose(this.model.bones, a.pose); }
     this.group.position.copy(this.position); this.group.rotation.y = this.heading;
   }

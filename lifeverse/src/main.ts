@@ -22,4 +22,9 @@ async function main() {
   await bootstrapSession(game, boot, setStatus);
 }
 
-main().catch((e) => { console.error(e); showError(e); });
+// Anything that explodes while the boot screen is still up is shown there instead of leaving a blank canvas.
+let bootErrorShown = false;
+const bootFailure = (e: unknown) => { if (bootErrorShown || !document.body.contains(boot)) return; bootErrorShown = true; console.error(e); showError(e); };
+window.addEventListener('error', (ev) => bootFailure(ev.error ?? ev.message));
+window.addEventListener('unhandledrejection', (ev) => bootFailure(ev.reason));
+main().catch(bootFailure);

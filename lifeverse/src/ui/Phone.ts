@@ -61,7 +61,7 @@ export class PhoneSystem implements GameSystem {
   dispose() { this.close(); for (const o of this.offs) o(); }
 
   go(app: App) {
-    this.app = app; const s = this.screen; if (!s) return; clear(s);
+    this.app = app; const s = this.screen; if (!s) return; clear(s); s.classList.toggle('home', app === 'home'); s.scrollTop = 0;
     const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats' };
     if (this.title) this.title.textContent = titles[app];
     switch (app) {
@@ -82,7 +82,7 @@ export class PhoneSystem implements GameSystem {
   /* ───────── apps ───────── */
   private renderHome(s: HTMLElement) {
     const g = this.game; const eco = g.getSystem<Economy>('economy');
-    s.append(el('div', { class: 'pgreet' }, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]));
+    s.append(el('div', { class: 'pgreet' }, [el('div', {}, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)])]));
     const apps: [App | 'map' | 'settings', string, string, string?][] = [
       ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
       ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']

@@ -154,7 +154,15 @@ export class JobsSystem implements GameSystem {
   }
 
   serialize() { return { employment: this.employment }; }
-  deserialize(d: unknown) { const s = d as { employment?: Employment | null } | undefined; if (s?.employment && jobById(s.employment.jobId)) this.employment = { ...s.employment }; }
+  deserialize(d: unknown) {
+    const s = d as { employment?: Employment | null } | undefined; const job = s?.employment ? jobById(s.employment.jobId) : undefined; if (!s?.employment || !job) return;
+    this.employment = { ...s.employment };
+    // the workplace may be gone after an island re-plan: keep the job at the nearest branch that offers it (or let the player go)
+    const plan = this.game.plan; if (!this.game.planChangedSinceSave && plan.buildings.some((b) => b.id === this.employment!.buildingId)) return;
+    const p = this.game.player.position; const branch = plan.buildings.filter((b) => this.jobsFor(b).some((j) => j.id === job.id)).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+    if (branch) { this.employment.buildingId = branch.id; this.employment.buildingName = branch.name; setTimeout(() => events.emit('ui:toast', { text: `Your workplace moved: you are now a ${job.title} at ${branch.name}.`, kind: 'info' }), 2500); }
+    else { this.employment = null; setTimeout(() => events.emit('ui:toast', { text: `Your old workplace closed down — check the Jobs app for a new position.`, kind: 'warn' }), 2500); }
+  }
   dispose() { for (const o of this.offs) o(); }
 }
 

@@ -306,6 +306,13 @@ export class HouseholdSystem implements GameSystem {
   serialize() { return { ...this.state }; }
   deserialize(d: Partial<HouseholdState> | undefined) {
     if (!d) return; this.state = { ...this.state, ...d, children: (d.children ?? []).map((c) => ({ ...c })) };
+    // saves from an older island plan: drop references to buildings / neighbours that no longer exist instead of carrying a half-valid household
+    // (a renumbered plan can make a stale id resolve to a *different* building or neighbour, so the plan signature decides, not just existence)
+    const s = this.state; const plan = this.game.plan; const stale = this.game.planChangedSinceSave; const exists = (id: string | null | undefined) => !!id && !stale && plan.buildings.some((b) => b.id === id);
+    if (s.homeId && !exists(s.homeId)) s.homeId = null;
+    if (s.plan && !exists(s.plan.buildingId)) s.plan = null;
+    if (s.partnerId && (stale || (this.npcs && !this.npcs.census.person(s.partnerId)))) { s.partnerId = null; s.stage = 'single'; s.plan = null; s.expecting = null; }
+    for (const c of s.children) if (c.homeId && !exists(c.homeId)) c.homeId = s.homeId ?? this.activities?.homeId ?? c.homeId;
     if (this.started) this.applyMoves();
   }
   dispose() { for (const o of this.offs) o(); }

@@ -5,6 +5,7 @@ import { Customizer } from '../ui/Customizer';
 import { defaultAppearance, type Appearance } from '../characters/Rig';
 import { el } from '../ui/dom';
 import { PLAYER_START } from '../world/WorldMap';
+import { planSignature } from '../world/CityPlan';
 import { homeSpawn } from './Home';
 import { registerSystems, startSystems } from './Systems';
 import { events } from '../core/Events';
@@ -21,9 +22,10 @@ export class Session {
     const g = this.game; const p = g.player; const s = this.save;
     s.player.x = p.position.x; s.player.y = p.position.y; s.player.z = p.position.z; s.player.heading = p.heading; s.player.appearance = p.model.appearance;
     s.player.health = p.health; s.player.stamina = p.stamina; s.player.energy = p.energy; s.player.hunger = p.hunger; s.player.wet = p.wet;
-    s.clock = { day: g.clock.day, minute: g.clock.minute }; s.weather = g.sky.weather;
+    s.clock = { day: g.clock.day, minute: g.clock.minute }; s.weather = g.sky.weather; s.world = { ...(s.world ?? {}), planSig: planSignature(g.plan) };
     s.playSeconds += (performance.now() - this.playStart) / 1000; this.playStart = performance.now();
-    for (const sys of g.systems) { const ser = (sys as unknown as { serialize?: () => unknown }).serialize; if (ser) s.systems[sys.name] = ser.call(sys); }
+    // one broken serializer must not stop the whole save (the previous blob of that system is kept)
+    for (const sys of g.systems) { const ser = (sys as unknown as { serialize?: () => unknown }).serialize; if (!ser) continue; try { s.systems[sys.name] = ser.call(sys); } catch (e) { g.reportFault(`save:${sys.name}`, e); } }
     return s;
   }
   persist(slot = 0, silent = false): boolean { const ok = this.store.write(this.snapshot(), slot); if (!silent) events.emit('ui:toast', { text: ok ? (slot === 0 ? 'Game saved' : `Saved to slot ${slot}`) : 'Save failed (storage unavailable)', kind: ok ? 'good' : 'warn' }); return ok; }
@@ -75,8 +77,11 @@ export function wireSession(game: Game, save: SaveData, restore: boolean): Sessi
     game.clock.day = save.clock.day; game.clock.minute = save.clock.minute; game.sky.weather = save.weather as typeof game.sky.weather;
     game.camera.yaw = save.player.heading + Math.PI;
   }
+  // ids inside the save only mean something on the island they were written for
+  game.planChangedSinceSave = restore && save.world?.planSig !== planSignature(game.plan);
+  if (game.planChangedSinceSave) console.warn(`[save] island plan changed since this save (${save.world?.planSig ?? 'unversioned'} → ${planSignature(game.plan)}); stale building ids are migrated`);
   registerSystems(game, session);
-  for (const sys of game.systems) { const de = (sys as unknown as { deserialize?: (d: unknown) => void }).deserialize; if (de && save.systems[sys.name] !== undefined) { try { de.call(sys, save.systems[sys.name]); } catch (e) { console.error(`[save] ${sys.name} failed to load`, e); } } }
+  for (const sys of game.systems) { const de = (sys as unknown as { deserialize?: (d: unknown) => void }).deserialize; if (de && save.systems[sys.name] !== undefined) { try { de.call(sys, save.systems[sys.name]); } catch (e) { console.error(`[save] ${sys.name} failed to load`, e); game.reportFault(`load:${sys.name}`, e); } } }
   startSystems(game);
   game.onFrame.push((dt) => session.tick(dt));
   game.focus.copy(game.player.position); game.terrainStreamer.update(game.focus.x, game.focus.z);

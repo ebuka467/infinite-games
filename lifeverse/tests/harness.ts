@@ -19,6 +19,7 @@ vi.mock('three', async (importOriginal) => {
 import { Game } from '../src/game/Game';
 import { wireSession, type Session } from '../src/game/Session';
 import { blankSave, type SaveData } from '../src/core/Save';
+import { planSignature } from '../src/world/CityPlan';
 import { defaultAppearance } from '../src/characters/Rig';
 import { PLAYER_START } from '../src/world/WorldMap';
 import type { Action } from '../src/core/Input';
@@ -64,6 +65,7 @@ export async function createHeadlessGame(opts: { save?: SaveData; name?: string;
   if (!opts.save) { save.player.x = opts.x ?? PLAYER_START.x; save.player.z = opts.z ?? PLAYER_START.z; save.player.heading = PLAYER_START.heading; if (opts.hour !== undefined) save.clock.minute = opts.hour * 60; }
   await game.init(save.player.appearance);
   if (opts.x !== undefined || opts.z !== undefined) { save.player.y = game.terrain.heightAt(save.player.x, save.player.z) + 0.3; }
+  if (!opts.save) save.world = { planSig: planSignature(game.plan) }; // harness-built saves belong to the current island; an explicit `save` is restored as-is (migration path included)
   const session = wireSession(game, save, !!opts.save || opts.x !== undefined || opts.z !== undefined);
   if (!opts.save && opts.hour !== undefined) { game.clock.minute = opts.hour * 60; }
   const held = new Set<string>();

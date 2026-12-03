@@ -18,6 +18,8 @@ export interface SaveData {
   weather: string;
   /** free-form per-system blobs: economy, household, vehicles, story, npcs… */
   systems: Record<string, unknown>;
+  /** signature of the island plan the building ids in `systems` refer to (missing = a save from before the plan was versioned) */
+  world?: { planSig?: string };
   /** legacy/unknown fields preserved verbatim */
   [extra: string]: unknown;
 }

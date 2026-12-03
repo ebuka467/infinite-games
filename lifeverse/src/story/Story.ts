@@ -18,7 +18,7 @@ import type { InteriorStreamer } from '../world/InteriorStreamer';
 import type { InteriorLayout, PlacedFurniture } from '../world/Interiors';
 import { InteriorStreamer as IS } from '../world/InteriorStreamer';
 import { Scene } from './Scene';
-import { Panel } from '../ui/Panel';
+import { Panel, anyPanelOpen } from '../ui/Panel';
 import { events, type GameEvents } from '../core/Events';
 import { Rng } from '../core/Random';
 import { FEMININE, MASCULINE } from '../npc/Names';
@@ -48,9 +48,9 @@ export class MissionCtx {
   get household() { return this.game.getSystem<HouseholdSystem>('household')!; }
   get activities() { return this.game.getSystem<Activities>('activities')!; }
   get interiors() { return this.game.getSystem<InteriorStreamer>('interiors')!; }
-  get spouse(): Person { return this.npcs.census.person(this.story.progress.cast!.spouseId)!; }
+  get spouse(): Person { const id = this.story.progress.cast?.spouseId; const p = id ? this.npcs.census.person(id) : null; if (!p) throw new Error(`story: spouse ${id ?? '(none)'} is not in the census`); return p; }
   get child(): Person | null { const id = this.story.progress.cast?.childId; return id ? this.npcs.census.person(id) ?? null : null; }
-  get home(): PlacedBuilding { return this.game.plan.buildings.find((b) => b.id === this.household.homeId)!; }
+  get home(): PlacedBuilding { const id = this.household.homeId; const b = id ? this.game.plan.buildings.find((x) => x.id === id) : undefined; if (!b) throw new Error(`story: home ${id ?? '(none)'} is not on the island`); return b; }
   get layout(): InteriorLayout { return this.interiors.layout(this.home); }
   /** World-space point of a local interior coordinate (floor height included). */
   world(lx: number, lz: number, floor = 0) { const b = this.home; const L = this.layout; const [x, z] = IS.world(b, lx, lz); return { x, y: b.y + L.floorY + floor * L.floorHeight, z }; }
@@ -153,7 +153,7 @@ export class MissionCtx {
 export class StorySystem implements GameSystem {
   readonly name = 'story';
   progress: StoryProgress = { cast: null, completed: [], decisions: {}, stats: { familyBond: 0, allyLoyalty: 0, reputation: 0 }, checkpoints: {}, log: [] };
-  current: MissionCtx | null = null; private casting = false; private frameHandlers = new Set<() => void>(); private offs: (() => void)[] = [];
+  current: MissionCtx | null = null; private casting = false; /** seconds until the family prompt may be shown again (after it was dismissed or could not be built) */ private castCooldown = 0; private frameHandlers = new Set<() => void>(); private offs: (() => void)[] = [];
   private failTimer = 0; private card: Panel | null = null;
   constructor(private game: Game) {}
   get enabled() { return !!this.game.settings.storyMode; }
@@ -175,7 +175,7 @@ export class StorySystem implements GameSystem {
     for (const f of [...this.frameHandlers]) f();
     const g = this.game; const hs = g.hudState;
     if (!this.enabled) { if (hs.markers.length) hs.markers = []; return; }
-    if (!this.progress.cast) { if (!this.casting && !g.input.blocked) this.castFamily(); return; }
+    if (!this.progress.cast) { if (this.castCooldown > 0) this.castCooldown -= dt; else if (!this.casting && !g.input.blocked && !anyPanelOpen()) this.castFamily(); return; }
     if (this.current) return;
     // markers + triggers
     const avail = this.available(); const markers: typeof hs.markers = [];
@@ -233,28 +233,37 @@ export class StorySystem implements GameSystem {
 
   /* ───────── casting ───────── */
   private castFamily() {
-    const g = this.game; const hh = g.getSystem<HouseholdSystem>('household'); const npcs = g.getSystem<NpcManager>('npcs'); if (!hh || !npcs || !hh.homeId) return;
+    const g = this.game; const hh = g.getSystem<HouseholdSystem>('household'); const npcs = g.getSystem<NpcManager>('npcs');
+    this.castCooldown = 5; // whatever happens below, do not retry every frame
+    if (!hh || !npcs || !hh.homeId) return;
+    const home = g.plan.buildings.find((b) => b.id === hh.homeId); if (!home) return; // stale save: Activities re-homes the player on its next start
     this.casting = true;
     const finish = (spouse: Person) => { const child = hh.state.children[0] ?? null; this.progress.cast = { spouseId: spouse.id, childId: child?.id ?? null }; this.casting = false; g.hud.banner('mission', 'Story mode', `${spouse.first}${child ? ` and ${child.first}` : ''} are your family`, 4000); };
     // already a family? use it as-is (a missing child is cast, the spouse is never replaced)
     if (hh.state.stage === 'married' && hh.partner) { const spouse = hh.partner; if (hh.state.children.length) finish(spouse); else this.pickChild(spouse, (spec) => { hh.castFamily(spouse, spec); finish(spouse); }); return; }
-    const home = g.plan.buildings.find((b) => b.id === hh.homeId)!;
     const cands: Person[] = [];
     for (const b of [...npcs.census.homes].sort((a, c) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(c.x - home.x, c.z - home.z))) { if (b.id === home.id) continue; for (const m of npcs.census.household(b).members) if (hh.eligible(m)) cands.push(m); if (cands.length >= 8) break; }
     const panel = new Panel(g.uiRoot, g.input, 'Story mode · your family', 'The story follows a working parent. Choose who you share Sunny House with — a real neighbour, who keeps their job and friends.');
-    panel.list(cands.map((p) => ({ id: p.id, label: p.name, sub: `${p.years} · ${p.job ? p.job.title : p.role} · ${p.feminine ? 'she/her' : 'he/him'}`, onPick: () => { panel.close(); this.pickChild(p, (spec) => { hh.castFamily(p, spec); finish(p); }); } })));
+    let picked = false;
+    panel.list(cands.map((p) => ({ id: p.id, label: p.name, sub: `${p.years} · ${p.job ? p.job.title : p.role} · ${p.feminine ? 'she/her' : 'he/him'}`, onPick: () => { picked = true; panel.close(); this.pickChild(p, (spec) => { hh.castFamily(p, spec); finish(p); }); } })));
     panel.actions([{ label: 'Turn story mode off', onClick: () => { panel.close(); g.settings.storyMode = false; g.applySettings(); g.saveSettings(); this.casting = false; } }]);
+    // closed with ✕ / Escape / backdrop: never leave the story stuck in "casting" — ask again in a minute
+    panel.onClose = () => { if (!picked && this.casting && !this.progress.cast) { this.casting = false; this.castCooldown = 60; } };
   }
   private pickChild(spouse: Person, done: (spec: { first: string; feminine: boolean; years: number }) => void) {
     const g = this.game; const rng = new Rng(0x7c1d ^ g.clock.day);
     const kids = Array.from({ length: 3 }, (_, i) => { const feminine = i === 1 ? true : i === 2 ? false : rng.chance(0.5); return { first: rng.pick(feminine ? FEMININE : MASCULINE), feminine, years: rng.int(5, 9) }; });
     const panel = new Panel(g.uiRoot, g.input, 'Your child', `You and ${spouse.first} have one child. Pick one — and a name if you like.`);
+    let picked = false;
+    panel.onClose = () => { if (!picked && this.casting && !this.progress.cast) { this.casting = false; this.castCooldown = 60; } };
     const input = el('input', { type: 'text', maxlength: '14', value: kids[0].first, 'aria-label': 'Child name' }) as HTMLInputElement;
     panel.body.append(el('div', { style: 'margin:6px 0 10px' }, [input]));
-    panel.list(kids.map((k, i) => ({ id: `k${i}`, label: `${k.feminine ? 'Daughter' : 'Son'} · ${k.years} years old`, sub: 'Goes to school on weekdays', onPick: () => { const first = (input.value.trim() || k.first).slice(0, 14); panel.close(); done({ ...k, first }); } })));
+    panel.list(kids.map((k, i) => ({ id: `k${i}`, label: `${k.feminine ? 'Daughter' : 'Son'} · ${k.years} years old`, sub: 'Goes to school on weekdays', onPick: () => { const first = (input.value.trim() || k.first).slice(0, 14); picked = true; panel.close(); done({ ...k, first }); } })));
   }
 
   serialize() { return { progress: this.progress }; }
-  deserialize(d: unknown) { const s = d as { progress?: Partial<StoryProgress> } | undefined; if (s?.progress) this.progress = { ...this.progress, ...s.progress, stats: { ...this.progress.stats, ...(s.progress.stats ?? {}) }, decisions: { ...(s.progress.decisions ?? {}) }, checkpoints: { ...(s.progress.checkpoints ?? {}) }, completed: [...(s.progress.completed ?? [])], log: [...(s.progress.log ?? [])] }; }
+  deserialize(d: unknown) { const s = d as { progress?: Partial<StoryProgress> } | undefined; if (s?.progress) this.progress = { ...this.progress, ...s.progress, stats: { ...this.progress.stats, ...(s.progress.stats ?? {}) }, decisions: { ...(s.progress.decisions ?? {}) }, checkpoints: { ...(s.progress.checkpoints ?? {}) }, completed: [...(s.progress.completed ?? [])], log: [...(s.progress.log ?? [])] };
+    if (this.game.planChangedSinceSave && this.progress.cast) this.progress.cast = null; // neighbours were renumbered with the island: the family is cast again
+  }
   dispose() { for (const o of this.offs) o(); this.current?.dispose(); this.card?.close(); }
 }

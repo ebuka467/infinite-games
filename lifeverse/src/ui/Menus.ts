@@ -125,5 +125,24 @@ export class PauseMenu implements GameSystem {
       el('p', { class: 'muted' }, ['Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md in the source archive for library licences.']),
       el('p', { class: 'muted', style: 'font-size:12px' }, [`Version 1.0.0 · build ${__BUILD_ID__}`]),
       el('button', { onclick: () => events.emit('ui:toast', { text: `Version 1.0.0 — build ${__BUILD_ID__}`, kind: 'info' }) }, ['Version info']));
+    // Diagnostics: what this browser is running, the live state flags and every fault the game isolated — copyable, so a bug report needs no guesswork.
+    const report = this.diagnostics();
+    const box = el('div', { class: 'log', style: 'margin-top:12px;max-height:180px;overflow:auto;white-space:pre-wrap;font-size:11px;user-select:text' }, [report]);
+    body.append(el('h3', { style: 'margin:14px 0 6px' }, ['Diagnostics']), box,
+      el('div', { class: 'opt-row' }, [el('button', { onclick: () => { const r = this.diagnostics(); box.textContent = r; navigator.clipboard?.writeText(r).then(() => events.emit('ui:toast', { text: 'Diagnostics copied — paste them into the chat.', kind: 'good' }), () => events.emit('ui:toast', { text: 'Could not copy — select the text above instead.', kind: 'warn' })); } }, ['Copy diagnostics'])]));
+  }
+  private diagnostics(): string {
+    const g = this.game; const s = this.session.save; const nav = typeof navigator !== 'undefined' ? navigator : null;
+    const lines = [
+      `build ${__BUILD_ID__} · ${new Date().toISOString()}`,
+      `browser ${nav?.userAgent ?? '?'}`,
+      `viewport ${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio} · touch ${g.input.isTouch} · controls ${g.settings.touchControls} · in frame ${window.self !== window.top}`,
+      `save day ${s.clock.day} · created ${s.createdAt} · updated ${s.updatedAt} · play ${Math.round(s.playSeconds / 60)} min · systems ${Object.keys(s.systems).join(',')}`,
+      `state paused ${g.paused} · input blocked ${g.input.blocked} · mode ${g.player.mode} · camera ${g.camera.mode} · ${g.fps} fps ${g.frameMs.toFixed(1)} ms · scale ${g.renderScale.toFixed(2)}`,
+      `pos ${g.player.position.x.toFixed(0)},${g.player.position.y.toFixed(1)},${g.player.position.z.toFixed(0)} · ground ${g.terrainStreamer.hasPhysicsAt(g.player.position.x, g.player.position.z)} · systems ${g.systems.map((x) => x.name).join(',')}`,
+      `faults ${g.faults.length ? '' : 'none'}`,
+      ...g.faults.map((f) => `  ${f.name} ×${f.count} @${(f.at / 1000).toFixed(0)}s: ${f.message}`)
+    ];
+    return lines.join('\n');
   }
 }

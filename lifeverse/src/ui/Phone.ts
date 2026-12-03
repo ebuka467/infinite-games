@@ -64,18 +64,25 @@ export class PhoneSystem implements GameSystem {
     this.app = app; const s = this.screen; if (!s) return; clear(s); s.classList.toggle('home', app === 'home'); s.scrollTop = 0;
     const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats' };
     if (this.title) this.title.textContent = titles[app];
-    switch (app) {
-      case 'home': return this.renderHome(s);
-      case 'taxi': return this.renderTaxi(s);
-      case 'contacts': return this.renderContacts(s);
-      case 'bank': return this.renderBank(s);
-      case 'inbox': return this.renderInbox(s);
-      case 'police': return this.renderPolice(s);
-      case 'jobs': return this.renderJobs(s);
-      case 'family': return this.renderFamily(s);
-      case 'transit': return this.renderTransit(s);
-      case 'save': return this.renderSave(s);
-      case 'stats': return this.renderStats(s);
+    try {
+      switch (app) {
+        case 'home': return this.renderHome(s);
+        case 'taxi': return this.renderTaxi(s);
+        case 'contacts': return this.renderContacts(s);
+        case 'bank': return this.renderBank(s);
+        case 'inbox': return this.renderInbox(s);
+        case 'police': return this.renderPolice(s);
+        case 'jobs': return this.renderJobs(s);
+        case 'family': return this.renderFamily(s);
+        case 'transit': return this.renderTransit(s);
+        case 'save': return this.renderSave(s);
+        case 'stats': return this.renderStats(s);
+      }
+    } catch (e) {
+      // an app that trips over odd save data shows a readable error instead of leaving a dead, blank phone
+      this.game.reportFault(`phone:${app}`, e); clear(s);
+      s.append(el('p', { class: 'muted' }, [`This app hit a bug and could not open.`]), el('p', { class: 'muted', style: 'font-size:11px;word-break:break-word' }, [e instanceof Error ? e.message : String(e)]));
+      s.append(el('button', { class: 'wide', onclick: () => this.go('home') }, ['◀ Back to home']));
     }
   }
 

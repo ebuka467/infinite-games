@@ -53,6 +53,14 @@ export class Game {
   renderScale = 1; private basePixelRatio = 1; private dynTimer = 0; private runSeconds = 0;
   paused = false;
   playerName = 'Alex';
+  /**
+   * Runtime faults, isolated per subsystem: one misbehaving system (or a stale save) must never stop the frame loop,
+   * the phone, the pause menu or input. Each entry is shown once as a toast and listed in Menu → About.
+   */
+  readonly faults: { name: string; message: string; count: number; at: number }[] = [];
+  /** set by wireSession when the save being restored was written against a different island plan (building ids renumbered) */
+  planChangedSinceSave = false;
+  private faultReporting = false;
   /** focus for streaming (player or vehicle) */
   readonly focus = new THREE.Vector3();
   /** HUD state provided by systems */
@@ -148,7 +156,24 @@ export class Game {
 
   resize() { const w = window.innerWidth, h = window.innerHeight; this.renderer.setSize(w, h, false); if (this.camera) { this.camera.camera.aspect = w / h; this.camera.camera.updateProjectionMatrix(); } }
 
-  start() { if (this.running) return; this.running = true; this.last = performance.now(); const loop = () => { this.frameHandle = requestAnimationFrame(loop); this.frame(); }; loop(); }
+  /** Records a fault (console + one toast per distinct fault) without interrupting the caller. */
+  reportFault(name: string, e: unknown) {
+    const message = e instanceof Error ? e.message : String(e);
+    let f = this.faults.find((x) => x.name === name && x.message === message);
+    if (f) { f.count++; if (f.count === 10 || f.count === 100 || f.count % 1000 === 0) console.error(`[${name}] still failing (×${f.count}):`, message); return; }
+    f = { name, message, count: 1, at: performance.now() }; this.faults.push(f); if (this.faults.length > 30) this.faults.shift();
+    console.error(`[${name}] error — isolated, the game keeps running (build ${__BUILD_ID__})`, e);
+    try { events.emit('ui:toast', { text: `A bug in "${name}" was isolated — the game keeps running. Details in Menu → About (build ${__BUILD_ID__}).`, kind: 'warn' }); } catch { /* HUD not ready */ }
+  }
+  private guarded(name: string, fn: () => void) { try { fn(); } catch (e) { this.reportFault(name, e); } }
+  /** Uncaught errors and promise rejections after boot are surfaced the same way (the boot screen has its own handler while it is up). */
+  private installFaultReporting() {
+    if (this.faultReporting || typeof window === 'undefined') return; this.faultReporting = true;
+    window.addEventListener('error', (ev) => { if (!this.running) return; this.reportFault('window', ev.error ?? ev.message); });
+    window.addEventListener('unhandledrejection', (ev) => { if (!this.running) return; this.reportFault('async', ev.reason); });
+  }
+
+  start() { if (this.running) return; this.running = true; this.installFaultReporting(); this.last = performance.now(); const loop = () => { this.frameHandle = requestAnimationFrame(loop); this.frame(); }; loop(); }
   stop() { this.running = false; cancelAnimationFrame(this.frameHandle); }
 
   private frame() {
@@ -163,35 +188,39 @@ export class Game {
       this.accumulator += dt; let steps = 0;
       while (this.accumulator >= FIXED_STEP && steps < 4) {
         const hasGround = this.terrainStreamer.hasPhysicsAt(this.player.position.x, this.player.position.z);
-        this.player.step(FIXED_STEP, frame, this.camera.forwardYaw, hasGround);
-        for (const s of this.systems) s.fixedUpdate?.(FIXED_STEP);
-        this.physics.step();
+        this.guarded('player', () => this.player.step(FIXED_STEP, frame, this.camera.forwardYaw, hasGround));
+        for (const s of this.systems) if (s.fixedUpdate) this.guarded(s.name, () => s.fixedUpdate!(FIXED_STEP));
+        this.guarded('physics', () => this.physics.step());
         this.accumulator -= FIXED_STEP; steps++;
       }
       if (steps === 4) this.accumulator = 0;
-      for (const s of this.systems) s.update?.(dt);
-      for (const f of this.onFrame) f(dt);
-      this.player.updateVisual(dt, this.camera.forwardYaw);
+      for (const s of this.systems) if (s.update) this.guarded(s.name, () => s.update!(dt));
+      for (const f of this.onFrame) this.guarded('frame', () => f(dt));
+      this.guarded('player', () => this.player.updateVisual(dt, this.camera.forwardYaw));
     }
     // streaming + environment follow the focus
     if (this.player.mode !== 'driving') this.focus.copy(this.player.position);
-    this.terrainStreamer.update(this.focus.x, this.focus.z);
-    this.buildings.update(this.focus.x, this.focus.z, dt);
-    const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
-    this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
-    this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
-    setNightFactor(this.sky.nightFactor);
-    this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize);
-    this.renderer.render(this.scene, this.camera.camera);
+    this.guarded('world', () => {
+      this.terrainStreamer.update(this.focus.x, this.focus.z);
+      this.buildings.update(this.focus.x, this.focus.z, dt);
+      const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
+      this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
+      this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
+      setNightFactor(this.sky.nightFactor);
+    });
+    this.guarded('camera', () => this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize));
+    this.guarded('render', () => this.renderer.render(this.scene, this.camera.camera));
     const ms = performance.now() - t0; this.frameMs = this.frameMs * 0.9 + ms * 0.1;
     this.fpsSamples.push(now); while (this.fpsSamples.length && this.fpsSamples[0] < now - 1000) this.fpsSamples.shift(); this.fps = this.fpsSamples.length;
     this.adaptResolution(dt);
     // HUD
-    const hs = this.hudState; hs.hour = this.clock.hour; hs.day = this.clock.day; hs.weekday = this.clock.weekday;
-    hs.district = districtAt(this.focus.x, this.focus.z).name; hs.x = this.focus.x; hs.z = this.focus.z; hs.heading = this.camera.mode === 'vehicle' ? this.vehicleHeading ?? this.player.heading : this.player.heading;
-    hs.health = this.player.health; hs.stamina = this.player.stamina; hs.energy = this.player.energy; hs.hunger = this.player.hunger;
-    const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`;
-    this.hud.update(dt, hs, this.terrain);
+    this.guarded('hud', () => {
+      const hs = this.hudState; hs.hour = this.clock.hour; hs.day = this.clock.day; hs.weekday = this.clock.weekday;
+      hs.district = districtAt(this.focus.x, this.focus.z).name; hs.x = this.focus.x; hs.z = this.focus.z; hs.heading = this.camera.mode === 'vehicle' ? this.vehicleHeading ?? this.player.heading : this.player.heading;
+      hs.health = this.player.health; hs.stamina = this.player.stamina; hs.energy = this.player.energy; hs.hunger = this.player.hunger;
+      const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`;
+      this.hud.update(dt, hs, this.terrain);
+    });
   }
   /** Keeps phones and weak GPUs smooth: after a warm-up, a sustained low frame rate lowers the render scale (down to 60 %), headroom raises it again. */
   private adaptResolution(dt: number) {

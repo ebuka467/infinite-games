@@ -63,6 +63,7 @@ export class Activities implements GameSystem {
   /** Called once after systems are registered and saves restored. */
   start() {
     if (!this.homeId) this.homeId = findStartHome(this.game.plan)?.id ?? null; // the rented flat you wake up in
+    if (this.rehomed) { const home = this.game.plan.buildings.find((b) => b.id === this.homeId); setTimeout(() => this.toast(`The island was rebuilt since your last visit — your old address is gone, so ${home?.name ?? 'the starter flat'} in Sunset Bay is home again.`, 'info'), 1500); }
     const eco = this.economy;
     if (eco && eco.owned.size === 0) { // starter wardrobe: what you wear plus a few basics
       const app = this.game.player.model.appearance as unknown as Record<string, unknown>;
@@ -313,10 +314,13 @@ export class Activities implements GameSystem {
   }
 
   /* ───────────── needs & loop ───────────── */
+  private wastedPending = false;
   private onWasted() {
+    if (this.wastedPending) return; this.wastedPending = true; // damage() keeps firing at 0 health (hunger, drowning) — one hospital trip
     const g = this.game; const p = g.player; const eco = this.economy;
     g.hud.setFade(true); if (this.occupation) this.standUp();
     setTimeout(() => {
+      this.wastedPending = false;
       // respawn at the nearest hospital, lose some cash, time passes
       const hosp = g.plan.buildings.filter((b) => b.type.interior === 'hospital' || b.type.interior === 'clinic').sort((a, b) => Math.hypot(a.x - p.position.x, a.z - p.position.z) - Math.hypot(b.x - p.position.x, b.z - p.position.z))[0];
       const fee = Math.min(eco.money, Math.round(60 + eco.money * 0.08));
@@ -366,7 +370,17 @@ export class Activities implements GameSystem {
     if (p.energy < 12 && this.warnTimers.energy <= 0) { this.warnTimers.energy = 90; this.toast('You are exhausted. Find a bed.', 'warn'); }
   }
   serialize() { return { homeId: this.homeId, hotelNight: this.hotelNight, fun: this.fun, hygiene: this.hygiene, stats: this.stats }; }
-  deserialize(d: Partial<ReturnType<Activities['serialize']>> | undefined) { if (!d) return; this.homeId = d.homeId ?? this.homeId; this.hotelNight = d.hotelNight ?? null; this.fun = d.fun ?? 70; this.hygiene = d.hygiene ?? 80; if (d.stats) this.stats = { ...this.stats, ...d.stats }; }
+  deserialize(d: Partial<ReturnType<Activities['serialize']>> | undefined) {
+    if (!d) return;
+    // Saves from before the island was re-planned can point at buildings that no longer exist: fall back to the starter flat instead of leaving the player homeless.
+    const exists = (id: string | null | undefined) => !!id && this.game.plan.buildings.some((b) => b.id === id);
+    const stale = this.game.planChangedSinceSave;
+    if (d.homeId && (stale || !exists(d.homeId))) { this.homeId = findStartHome(this.game.plan)?.id ?? null; this.rehomed = true; } else this.homeId = d.homeId ?? this.homeId;
+    this.hotelNight = d.hotelNight && !stale && exists(d.hotelNight.buildingId) ? d.hotelNight : null;
+    this.fun = d.fun ?? 70; this.hygiene = d.hygiene ?? 80; if (d.stats) this.stats = { ...this.stats, ...d.stats };
+  }
+  /** true when the saved home no longer exists and the starter flat was assigned again (announced once on start) */
+  private rehomed = false;
   dispose() { for (const o of this.offs) o(); }
 }
 

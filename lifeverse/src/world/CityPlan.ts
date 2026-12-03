@@ -72,6 +72,15 @@ function clearOfRoads(x0: number, z0: number, hw: number, hd: number, rotOf: (x:
   }
   return { x, z };
 }
+/**
+ * Building ids are positional (`district-type-index`), so any change to the generator renumbers them. Saves carry this
+ * signature; when it differs, saved building/person ids are treated as stale and migrated (home, job, household, story cast).
+ */
+export function planSignature(plan: CityPlanData): string {
+  let h = 2166136261 >>> 0; for (const b of plan.buildings) { h = Math.imul(h ^ hashString(b.id), 16777619) >>> 0; }
+  return `${plan.buildings.length}:${h.toString(16)}`;
+}
+
 export function buildCityPlan(): CityPlanData {
   const buildings: PlacedBuilding[] = [];
   const lots: Lot[] = [];

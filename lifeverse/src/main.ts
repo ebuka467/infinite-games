@@ -7,6 +7,7 @@ const uiRoot = document.getElementById('ui-root') as HTMLElement;
 const boot = document.getElementById('boot') as HTMLElement;
 const fill = document.getElementById('boot-fill') as HTMLElement;
 const status = document.getElementById('boot-status') as HTMLElement;
+const buildEl = document.getElementById('boot-build'); if (buildEl) buildEl.textContent = `build ${__BUILD_ID__}`;
 
 function setStatus(text: string, pct: number) { status.textContent = text; fill.style.width = `${Math.round(pct)}%`; }
 function showError(err: unknown) {

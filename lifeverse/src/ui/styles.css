@@ -51,6 +51,7 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .boot-bar { height: 8px; border-radius: 6px; background: rgba(255,255,255,0.1); overflow: hidden; }
 .boot-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
 .boot-status { margin-top: 10px; color: var(--muted); font-size: 13px; min-height: 1.4em; }
+.boot-build { margin-top: 4px; color: var(--muted); opacity: 0.6; font-size: 11px; letter-spacing: 0.5px; }
 .boot-actions { margin-top: 22px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .boot-actions button { font-size: 16px; padding: 12px 22px; }
 .boot-error { margin-top: 14px; color: var(--warn); font-size: 13px; white-space: pre-wrap; text-align: left; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 8px; max-height: 30vh; overflow: auto; }

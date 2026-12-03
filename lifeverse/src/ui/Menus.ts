@@ -123,6 +123,7 @@ export class PauseMenu implements GameSystem {
   private renderAbout(body: HTMLElement) {
     body.append(el('p', {}, ['Lifeverse is an original open-world life simulation with an optional crime-drama story. Everything you see — the island, buildings, characters, vehicles, animals and animations — is generated procedurally from original code; no third-party game assets are used.']),
       el('p', { class: 'muted' }, ['Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md in the source archive for library licences.']),
-      el('button', { onclick: () => events.emit('ui:toast', { text: 'Version 1.0.0 — build ' + (import.meta.env?.MODE ?? 'dev'), kind: 'info' }) }, ['Version info']));
+      el('p', { class: 'muted', style: 'font-size:12px' }, [`Version 1.0.0 · build ${__BUILD_ID__}`]),
+      el('button', { onclick: () => events.emit('ui:toast', { text: `Version 1.0.0 — build ${__BUILD_ID__}`, kind: 'info' }) }, ['Version info']));
   }
 }

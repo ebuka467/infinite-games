@@ -6,9 +6,9 @@
   "description": "Lifeverse — an original open-world life-simulation and crime-drama game (TypeScript, Three.js, Rapier, Vite).",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173 --strictPort",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "bot": "vitest run tests/bot-playthrough.test.ts",
@@ -21,6 +21,7 @@
     "three": "0.176.0"
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "@types/three": "0.176.0",
     "jsdom": "^26.1.0",
     "typescript": "5.8.3",

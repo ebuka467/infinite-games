@@ -5,6 +5,7 @@
  */
 import { Rng, hashString } from '../core/Random';
 import { BUILDING_TYPES, buildingTypeById, type BuildingType } from './BuildingTypes';
+import { relief } from './Relief';
 import { CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, RAILS, ROAD_WIDTH, allRoads, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
 
 export interface PlacedBuilding {
@@ -94,6 +95,14 @@ export function buildCityPlan(): CityPlanData {
     if (!loc.building) continue;
     const type = buildingTypeById(loc.building);
     const district = DISTRICTS.find((d) => d.id === loc.district)!;
+    if (type.id === 'pier' || type.id === 'pier-small' || type.id === 'dock') { // waterfront pieces snap to the real shoreline: land end on the beach, sea end over water
+      const shore = relief.shoreNear(loc.x, loc.z, 600);
+      if (shore) {
+        const rot = Math.atan2(-shore.dirX, -shore.dirZ); const hd = type.d / 2; const inland = type.id === 'dock' ? hd - 1.5 : -(hd - 7);
+        loc.x = Math.round((shore.x - shore.dirX * inland) * 10) / 10; loc.z = Math.round((shore.z - shore.dirZ * inland) * 10) / 10; loc.rot = rot;
+        place(type, district, loc.x, loc.z, rot, new Rng(loc.id), loc.name, loc.id); continue;
+      }
+    }
     const railside = loc.kind === 'transit' || loc.district === 'rail-yard'; // stations and yard sheds straddle the track on purpose
     const moved = clearOfRoads(loc.x, loc.z, type.w / 2, type.d / 2, (x, z) => loc.rot ?? nearestRoadFacing(x, z, allRoadsList).rot, allRoadsList, railside ? [] : RAILS);
     if (Math.hypot(moved.x - loc.x, moved.z - loc.z) > 0.05) { loc.x = Math.round(moved.x * 10) / 10; loc.z = Math.round(moved.z * 10) / 10; }

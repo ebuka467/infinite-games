@@ -102,7 +102,7 @@ export const FLEET: VehicleSpec[] = [
   proc('coast-patrol', 'Coast Patrol Launch', 'speedboat', 'hull', '#eef1f3', 0, { length: 8.5, width: 2.8, height: 2.4, wheelbase: 6, track: 2, wheelRadius: 0.1, mass: 2600 },
     { maxSpeed: 20, engineForce: 2600 * 7, seats: 4, cargo: 6, seat: [0.5, 1.05, -3.0], extraSeats: [[-0.5, 1.05, -3.0]], chassisY: 0.7, halfExtents: [1.4, 0.7, 4.2], fuelTank: 300, consumption: 45, tags: ['water', 'police'] }, 'White patrol launch with a cabin, spotlight and blue beacon.'),
   proc('harbour-ferry', 'Harbour Ferry', 'ferry', 'hull', '#f4f1e6', 0, { length: 22, width: 7, height: 6, wheelbase: 16, track: 5, wheelRadius: 0.1, mass: 60000 },
-    { maxSpeed: 9, engineForce: 60000 * 2, seats: 40, cargo: 0, seat: [0, 4.2, -9], extraSeats: [], chassisY: 1.6, halfExtents: [3.5, 1.6, 11], fuelTank: 2000, consumption: 300, tags: ['water', 'transit'] }, 'Double-ended passenger ferry linking the Port, Sunset Bay and the Canals.'),
+    { maxSpeed: 9, engineForce: 60000 * 2, seats: 40, cargo: 0, seat: [0, 4.2, -9], extraSeats: [[-2.2, 2.4, -4], [2.2, 2.4, -4], [-2.2, 2.4, -8], [2.2, 2.4, -8], [-2.2, 2.4, -12], [2.2, 2.4, -12]], chassisY: 1.6, halfExtents: [3.5, 1.6, 11], fuelTank: 2000, consumption: 300, tags: ['water', 'transit', 'kinematic'] }, 'Double-ended passenger ferry linking the Port, Sunset Bay and the Canals.'),
 
   // ── air ──
   proc('skye-twin', 'Skye Twin', 'plane', 'air', '#f5f0e6', 240000, { length: 9.5, width: 13, height: 3.4, wheelbase: 3.2, track: 3.2, wheelRadius: 0.3, mass: 2200 },

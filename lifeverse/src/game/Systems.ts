@@ -9,6 +9,8 @@ import { Activities } from './Activities';
 import { NpcManager } from '../npc/NpcManager';
 import { VehicleManager } from '../vehicles/VehicleManager';
 import { TrafficSystem } from '../transit/Traffic';
+import { RailSystem } from '../transit/Rail';
+import { FerrySystem } from '../transit/Ferry';
 
 export function registerSystems(game: Game, session: Session) {
   const registry = new Interactables();
@@ -20,6 +22,8 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new NpcManager(game, registry));
   game.addSystem(new VehicleManager(game, registry));
   game.addSystem(new TrafficSystem(game));
+  game.addSystem(new RailSystem(game));
+  game.addSystem(new FerrySystem(game));
   game.addSystem(new PauseMenu(game, session));
 }
 

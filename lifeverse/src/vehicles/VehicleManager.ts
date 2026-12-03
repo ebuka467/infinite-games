@@ -143,7 +143,7 @@ export class VehicleManager implements GameSystem {
     if (g.player.mode !== 'walk' && g.player.mode !== 'swim') return;
     if (v.locked && !v.owned) { events.emit('ui:toast', { text: `${v.spec.name} is locked.`, kind: 'warn' }); if (Math.random() < 0.5) { v.locked = false; events.emit('ui:toast', { text: 'You force the door. Someone might have seen that…', kind: 'warn' }); events.emit('crime:committed', { kind: 'break-in', severity: 1 }); } this.enterCooldown = 1.2; return; }
     if (v.driver && v.driver !== 'player' && seat === 0) { seat = Math.max(1, v.passengers.findIndex((p) => !p) + 1); if (seat === 0) { events.emit('ui:toast', { text: 'No free seat.', kind: 'warn' }); return; } }
-    if (v.spec.drivetrain === 'rail') return;
+    if (v.body.isKinematic() && (v.speed > 0.3 || seat === 0)) return; // trains and the ferry: passengers only, and only while the doors are open
     this.transition = { kind: 'enter', t: 0, v, seat }; v.doorOpen = 1;
     g.player.collider.setCollisionGroups(groups(GROUP_PLAYER, 0)); // stop the walk-to-door from shoving the car
     g.player.mode = 'scene'; g.player.heading = Math.atan2(v.position.x - g.player.position.x, v.position.z - g.player.position.z); g.player.animator.play('reach', 0.15, true);
@@ -166,7 +166,7 @@ export class VehicleManager implements GameSystem {
     if (seat === 0 && !v.driveable) events.emit('ui:toast', { text: v.damage >= 100 ? 'The engine is wrecked. It needs a garage.' : 'Out of fuel.', kind: 'warn' });
     if (seat === 0 && v.stolen && v.ambient) events.emit('ui:toast', { text: `You take the ${v.spec.name}. It's not yours — be careful who sees.`, kind: 'warn' });
   }
-  private driveAnim(v: Vehicle, seat: number) { if (seat > 0) return 'ride-passenger'; const k = v.spec.kind; return k === 'bicycle' ? 'cycle' : k === 'dirtbike' ? 'ride-passenger' : v.spec.drivetrain === 'hull' ? 'steer-boat' : v.spec.drivetrain === 'air' ? 'pilot' : 'drive'; }
+  private driveAnim(v: Vehicle, seat: number) { if (v.spec.drivetrain === 'rail') return 'ride-train'; if (seat > 0) return 'ride-passenger'; const k = v.spec.kind; return k === 'bicycle' ? 'cycle' : k === 'dirtbike' ? 'ride-passenger' : v.spec.drivetrain === 'hull' ? 'steer-boat' : v.spec.drivetrain === 'air' ? 'pilot' : 'drive'; }
   exit(instant = false) {
     const v = this.current; if (!v) return; const g = this.game; const p = g.player;
     if (!instant && v.speed > 4 && v.spec.drivetrain !== 'hull') { events.emit('ui:toast', { text: 'Slow down before getting out.', kind: 'warn' }); return; }

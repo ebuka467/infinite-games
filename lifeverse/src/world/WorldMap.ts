@@ -133,6 +133,7 @@ export const LOCATIONS: Location[] = [
   { id: 'jojo-mooring', name: 'Jojo’s mooring', district: 'venice-canals', x: -360, z: 2660, kind: 'story' },
   { id: 'houseboat', name: 'Hidden houseboat', district: 'venice-canals', x: -100, z: 2600, kind: 'story' },
   { id: 'canal-ferry', name: 'Canal ferry crossing', district: 'venice-canals', x: -520, z: 2420, kind: 'transit' },
+  { id: 'venice-pier', name: 'Venice Pier', district: 'venice-canals', x: -240, z: 2660, kind: 'transit', building: 'pier' },
   { id: 'venice-square', name: 'Piazza Sole', district: 'venice-canals', x: -400, z: 2450, kind: 'landmark' },
   { id: 'venice-cafe', name: 'Caffè del Ponte', district: 'venice-canals', x: -220, z: 2420, kind: 'shop', building: 'cafe' },
   { id: 'venice-hotel', name: 'Hotel Laguna', district: 'venice-canals', x: -480, z: 2290, kind: 'venue', building: 'hotel' },
@@ -149,7 +150,7 @@ export const LOCATIONS: Location[] = [
   { id: 'cheese-shop', name: 'Ridge Dairy', district: 'village-farm', x: -1940, z: -1440, kind: 'shop', building: 'shop-corner' },
   // Pine Wilderness
   { id: 'pine-lake', name: 'Pine Wilderness lake', district: 'pine-wilderness', x: 300, z: -2140, kind: 'nature' },
-  { id: 'lake-pier', name: 'Lake pier', district: 'pine-wilderness', x: 300, z: -1980, kind: 'landmark', building: 'pier-small' },
+  { id: 'lake-pier', name: 'Lake pier', district: 'pine-wilderness', x: 300, z: -1950, kind: 'landmark', building: 'pier-small' },
   { id: 'campsite', name: 'Pine campsite', district: 'pine-wilderness', x: 140, z: -1930, kind: 'nature' },
   { id: 'safe-house', name: 'Pine Wilderness safe house', district: 'pine-wilderness', x: 940, z: -2300, rot: Math.PI, kind: 'story', building: 'cabin-large' },
   { id: 'mountain-strip', name: 'Mountain dirt strip', district: 'pine-wilderness', x: 1600, z: -2860, kind: 'transit' },
@@ -222,7 +223,7 @@ export const ARTERIALS: Road[] = [
   { id: 'venice-ring', cls: 'lane', name: 'Fondamenta Nord', points: [[-780, 2500], [-600, 2320], [-300, 2180], [-40, 2300], [200, 2500]] },
   { id: 'village-road', cls: 'street', name: 'Village Road', points: [[-1300, -900], [-1500, -1100], [-1700, -1300], [-1900, -1500], [-2100, -1600], [-2240, -1740]] },
   { id: 'mountain-pass', cls: 'street', name: 'Mountain Pass Road', points: [[-900, -1200], [-800, -1600], [-700, -2000], [-700, -2500], [-900, -2800], [-1400, -2900]] },
-  { id: 'lake-road', cls: 'dirt', name: 'Lake Trail', points: [[200, -1400], [200, -1700], [140, -1930], [300, -1980], [600, -2100], [940, -2240], [1120, -2420], [1300, -2700], [1600, -2860]] },
+  { id: 'lake-road', cls: 'dirt', name: 'Lake Trail', points: [[200, -1400], [200, -1700], [140, -1880], [330, -1905], [600, -2050], [940, -2240], [1120, -2420], [1300, -2700], [1600, -2860]] },
   { id: 'strip-road', cls: 'dirt', name: 'Strip Track', points: [[1600, -2860], [1900, -2700], [2100, -2200], [2300, -1200]] },
   { id: 'farm-lane', cls: 'lane', name: 'Farm Lane', points: [[-1700, -1300], [-1620, -1240], [-1500, -1200], [-1450, -1050], [-1300, -900]] },
   { id: 'hacienda-drive', cls: 'lane', name: 'Hacienda drive', points: [[-2100, -1600], [-2240, -1740]] },
@@ -233,7 +234,7 @@ export const ARTERIALS: Road[] = [
   { id: 'rail-access', cls: 'street', name: 'Rail Yard access', points: [[900, 60], [900, 180], [850, 300], [700, 300]] },
   { id: 'substation-lane', cls: 'lane', name: 'Substation lane', points: [[-2200, 300], [-2240, 700], [-2260, 1000], [-2260, 1180]] },
   { id: 'villa-drive', cls: 'lane', name: 'Villa drive', points: [[3100, 820], [3150, 780]] },
-  { id: 'pier-road', cls: 'lane', name: 'Pier Road', points: [[-1600, 1950], [-1600, 2060]] },
+  { id: 'pier-road', cls: 'lane', name: 'Pier Road', points: [[-1600, 1950], [-1600, 2118]] },
   { id: 'beach-lane', cls: 'lane', name: 'Beach Lane', points: [[-1860, 1980], [-1900, 2030]] }
 ];
 

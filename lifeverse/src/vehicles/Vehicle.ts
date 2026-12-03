@@ -41,7 +41,7 @@ export class Vehicle {
     const he = spec.halfExtents ? { x: spec.halfExtents[0], y: spec.halfExtents[1], z: spec.halfExtents[2] } : { x: spec.width / 2, y: Math.max(0.35, (spec.height - spec.chassisY) * 0.55), z: spec.length / 2 };
     this.halfExtents = he;
     const w = physics.world;
-    const dyn = spec.drivetrain !== 'rail';
+    const dyn = spec.drivetrain !== 'rail' && !spec.tags.includes('kinematic'); // trains and the scheduled ferry are moved by their systems
     const desc = (dyn ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased()).setTranslation(x, y + spec.chassisY, z).setRotation(yQuat(heading)).setLinearDamping(spec.drivetrain === 'hull' ? 0.6 : 0.05).setAngularDamping(spec.drivetrain === 'air' ? 2.5 : spec.drivetrain === 'hull' ? 1.6 : 0.8).setCcdEnabled(true);
     this.body = w.createRigidBody(desc);
     // chassis box in body space (model centre z → +z after the π mount); centre of mass lowered for stability
@@ -97,7 +97,7 @@ export class Vehicle {
     const engineOk = this.engineOn && this.driveable;
     if (b.isSleeping() && (engineOk && (Math.abs(c.throttle) > 0.05 || Math.abs(c.collective) > 0.05 || Math.abs(c.lift) > 0.05) || this.playerInside)) b.wakeUp();
     if (s.drivetrain === 'wheels' || s.drivetrain === 'air') this.stepWheels(dt, engineOk);
-    if (s.drivetrain === 'hull') this.stepHull(dt, terrain, engineOk);
+    if (s.drivetrain === 'hull' && !b.isKinematic()) this.stepHull(dt, terrain, engineOk);
     if (s.drivetrain === 'air') this.stepAir(dt, terrain, engineOk);
     if (s.kind === 'forklift') this.liftHeight = clamp(this.liftHeight + c.lift * 0.6 * dt, this.visual.liftRange[0], this.visual.liftRange[1]);
     // fuel + odometer
@@ -277,8 +277,9 @@ export class Vehicle {
   teleport(x: number, y: number, z: number, heading: number, pitch = 0) {
     const b = this.body; const q = yQuat(heading);
     if (pitch !== 0) { const qp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -pitch); const qy = new THREE.Quaternion(q.x, q.y, q.z, q.w).multiply(qp); q.x = qy.x; q.y = qy.y; q.z = qy.z; q.w = qy.w; }
-    if (b.isKinematic()) { b.setNextKinematicTranslation({ x, y: y + this.spec.chassisY, z }); b.setNextKinematicRotation(q); }
-    else { b.setTranslation({ x, y: y + this.spec.chassisY, z }, true); b.setRotation(q, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+    const cur = b.translation(); const jump = Math.hypot(cur.x - x, cur.z - z) > 40;
+    if (b.isKinematic() && !jump) { b.setNextKinematicTranslation({ x, y: y + this.spec.chassisY, z }); b.setNextKinematicRotation(q); } // smooth kinematic motion (velocity is derived)
+    else { b.setTranslation({ x, y: y + this.spec.chassisY, z }, true); b.setRotation(q, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); }
     this.position.set(x, y + this.spec.chassisY, z); this.quaternion.set(q.x, q.y, q.z, q.w); this.heading = heading;
     this.visual.root.parent?.position.copy(this.position); this.visual.root.parent?.quaternion.copy(this.quaternion);
     this.syncFromBody(true);

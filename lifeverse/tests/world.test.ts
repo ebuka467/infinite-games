@@ -15,7 +15,7 @@ describe('world geography', () => {
     expect(m.landKm2).toBeGreaterThanOrEqual(45);
   });
   it('places every named location on land (except mooring/berth points)', () => {
-    const waterOk = new Set(['jojo-mooring', 'houseboat', 'cargo-ship', 'canal-ferry', 'pine-lake', 'sunset-pier', 'lake-pier', 'pier-9', 'underworld-pier', 'lighthouse']);
+    const waterOk = new Set(['jojo-mooring', 'houseboat', 'cargo-ship', 'canal-ferry', 'pine-lake', 'sunset-pier', 'venice-pier', 'lake-pier', 'pier-9', 'underworld-pier', 'lighthouse']);
     const bad: string[] = [];
     for (const loc of LOCATIONS) {
       const h = terrain.heightAt(loc.x, loc.z); const wl = terrain.waterLevelAt(loc.x, loc.z);

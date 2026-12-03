@@ -65,7 +65,22 @@ await page.keyboard.down('KeyW'); await new Promise((r) => setTimeout(r, 5000));
 const after = await page.evaluate(() => { const g = window.lifeverse; return g ? { x: +g.player.position.x.toFixed(1), z: +g.player.position.z.toFixed(1), mode: g.player.mode } : null; });
 const moved = info && after ? Math.hypot(after.x - info.player.x, after.z - info.player.z) : 0;
 console.log(ts(), 'walked', moved.toFixed(1), 'm', JSON.stringify(after));
+// overlays must take REAL pointer input (hit-testing applies — element.click() would not catch a pointer-events regression):
+// open the phone, press an app with the mouse/finger, close it with the ✕.
+const touch = !!deviceName;
+const centre = (sel, re) => page.evaluate((sel, src) => { const rx = src ? new RegExp(src, 'i') : null; const b = [...document.querySelectorAll(sel)].find((x) => !rx || rx.test(x.textContent.trim())); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, sel, re ?? '');
+const press = async (sel, re) => { const c = await centre(sel, re); if (!c) return false; if (touch) await page.touchscreen.tap(c.x, c.y); else await page.mouse.click(c.x, c.y); return true; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+if (touch) await press('#ui-root .tbtn', '^phone$'); else await page.keyboard.press('KeyP');
+await wait(800);
+const phoneOpened = !!(await page.$('.phone'));
+await press('.phone .app', 'bank'); await wait(500);
+const phoneTitle = await page.evaluate(() => document.querySelector('.phone .ptitle')?.textContent ?? null);
+await press('.phone .pbar button'); await wait(500);
+const phoneClosed = !(await page.$('.phone'));
+const uiOk = phoneOpened && phoneTitle === 'Bank' && phoneClosed;
+console.log(ts(), 'phone (real pointer):', JSON.stringify({ opened: phoneOpened, titleAfterBank: phoneTitle, closed: phoneClosed }));
 await browser.close();
-const ok = !st.error && st.hud && errors.length === 0 && moved > 0.25;
-console.log(ok ? 'SMOKE OK' : `SMOKE FAILED (${st.error ? 'boot error; ' : ''}${errors.length} console/network errors; moved ${moved.toFixed(1)} m)`);
+const ok = !st.error && st.hud && errors.length === 0 && moved > 0.25 && uiOk;
+console.log(ok ? 'SMOKE OK' : `SMOKE FAILED (${st.error ? 'boot error; ' : ''}${errors.length} console/network errors; moved ${moved.toFixed(1)} m${uiOk ? '' : '; phone buttons ignored the pointer'})`);
 process.exit(ok ? 0 : 1);

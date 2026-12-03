@@ -273,6 +273,16 @@ export class Vehicle {
     const ground = Math.max(terrain.heightAt(p.x, p.z), terrain.waterLevelAt(p.x, p.z) - 0.8); p.y = Math.max(ground, this.position.y - this.spec.chassisY) + 0.05;
     return p;
   }
+  /** hard-place the vehicle (ghost simulation far from the player, rail stock, scripted spawns) and sync its visual */
+  teleport(x: number, y: number, z: number, heading: number, pitch = 0) {
+    const b = this.body; const q = yQuat(heading);
+    if (pitch !== 0) { const qp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -pitch); const qy = new THREE.Quaternion(q.x, q.y, q.z, q.w).multiply(qp); q.x = qy.x; q.y = qy.y; q.z = qy.z; q.w = qy.w; }
+    if (b.isKinematic()) { b.setNextKinematicTranslation({ x, y: y + this.spec.chassisY, z }); b.setNextKinematicRotation(q); }
+    else { b.setTranslation({ x, y: y + this.spec.chassisY, z }, true); b.setRotation(q, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+    this.position.set(x, y + this.spec.chassisY, z); this.quaternion.set(q.x, q.y, q.z, q.w); this.heading = heading;
+    this.visual.root.parent?.position.copy(this.position); this.visual.root.parent?.quaternion.copy(this.quaternion);
+    this.syncFromBody(true);
+  }
   setPose(x: number, y: number, z: number, heading: number) { this.body.setTranslation({ x, y: y + this.spec.chassisY, z }, true); this.body.setRotation(yQuat(heading), true); this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); this.syncFromBody(true); }
   dispose() { if (this.controller) this.physics.world.removeVehicleController(this.controller); this.physics.removeCollider(this.collider); this.physics.world.removeRigidBody(this.body); this.visual.dispose(); }
 }

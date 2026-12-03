@@ -219,6 +219,7 @@ export const ARTERIALS: Road[] = [
   { id: 'port-coast', cls: 'street', name: 'Coast Road', points: [[3000, 1300], [3050, 1000], [3100, 820], [3150, 700], [3300, 400]] },
   { id: 'venice-port', cls: 'street', name: 'Lagoon Road', points: [[200, 2500], [600, 2450], [1000, 2300], [1400, 2150], [1700, 1750]] },
   { id: 'venice-bay', cls: 'street', name: 'South Shore Road', points: [[-780, 2500], [-1100, 2350], [-1400, 2150], [-1500, 2000], [-1600, 1950]] },
+  { id: 'venice-ring', cls: 'lane', name: 'Fondamenta Nord', points: [[-780, 2500], [-600, 2320], [-300, 2180], [-40, 2300], [200, 2500]] },
   { id: 'village-road', cls: 'street', name: 'Village Road', points: [[-1300, -900], [-1500, -1100], [-1700, -1300], [-1900, -1500], [-2100, -1600], [-2240, -1740]] },
   { id: 'mountain-pass', cls: 'street', name: 'Mountain Pass Road', points: [[-900, -1200], [-800, -1600], [-700, -2000], [-700, -2500], [-900, -2800], [-1400, -2900]] },
   { id: 'lake-road', cls: 'dirt', name: 'Lake Trail', points: [[200, -1400], [200, -1700], [140, -1930], [300, -1980], [600, -2100], [940, -2240], [1120, -2420], [1300, -2700], [1600, -2860]] },
@@ -304,10 +305,36 @@ export function districtStreets(d: District): Road[] {
   return roads;
 }
 
+let roadCache: Road[] | null = null;
+/** Every drivable road: arterials plus the district grids, with short stubs extended onto the road they stop just short of (so the network is continuous for planning, terrain, rendering and routing alike). */
 export function allRoads(): Road[] {
-  const out: Road[] = [...ARTERIALS];
+  if (roadCache) return roadCache;
+  const out: Road[] = ARTERIALS.map((r) => ({ ...r, points: r.points.map((p) => [p[0], p[1]] as [number, number]) }));
   for (const d of DISTRICTS) out.push(...districtStreets(d));
-  return out;
+  const airside = new Set<RoadClass>(['runway', 'taxiway', 'airstrip']);
+  const nearestOn = (x: number, z: number, self: Road) => {
+    let best: { x: number; z: number; d: number; r: Road } | null = null;
+    for (const r of out) {
+      if (r === self || airside.has(r.cls)) continue;
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1]; if (Math.min(ax, bx) - 80 > x || Math.max(ax, bx) + 80 < x || Math.min(az, bz) - 80 > z || Math.max(az, bz) + 80 < z) continue;
+        const dx = bx - ax, dz = bz - az; const l2 = dx * dx + dz * dz || 1e-6; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+        const px = ax + dx * t, pz = az + dz * t; const dd = Math.hypot(x - px, z - pz); if (!best || dd < best.d) best = { x: px, z: pz, d: dd, r };
+      }
+    }
+    return best;
+  };
+  const ext: { road: Road; end: 0 | 1; pt: [number, number] }[] = [];
+  for (const r of out) {
+    if (airside.has(r.cls)) continue;
+    for (const end of [0, 1] as const) {
+      const p = end === 0 ? r.points[0] : r.points[r.points.length - 1];
+      const hit = nearestOn(p[0], p[1], r); if (!hit || hit.d <= ROAD_WIDTH[hit.r.cls] * 0.3 || hit.d > 70) continue;
+      ext.push({ road: r, end, pt: [Math.round(hit.x * 10) / 10, Math.round(hit.z * 10) / 10] });
+    }
+  }
+  for (const e of ext) { if (e.end === 1) e.road.points.push(e.pt); else e.road.points.unshift(e.pt); }
+  return (roadCache = out);
 }
 
 /** Local block coordinates of a district: returns [lx, lz] in the district's rotated frame. */

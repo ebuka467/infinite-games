@@ -9,6 +9,7 @@ import type { Interactables, InteractSystem } from '../game/Interact';
 import type { Economy } from '../game/Economy';
 import type { NpcManager } from '../npc/NpcManager';
 import type { PlacedBuilding } from '../world/CityPlan';
+import type { RoadProfile } from '../world/Terrain';
 import { frontDoor } from '../world/CityPlan';
 import { events } from '../core/Events';
 import { clamp, hashString } from '../core/Random';
@@ -29,6 +30,8 @@ export class VehicleManager implements GameSystem {
   vehicles: Vehicle[] = [];
   /** vehicle the player is currently in (driver or passenger) */
   current: Vehicle | null = null; seatIndex = 0;
+  /** transit systems may intercept a passenger's exit request (e.g. 'stop at the next stop'); return true when handled */
+  passengerExitHook: ((v: Vehicle) => boolean) | null = null;
   ambient = new Set<string>(); private parkedKeys = new Map<string, string>(); private parkScan = 0;
   stats = { bought: 0, distanceDriven: 0, crashes: 0, pedestriansHit: 0, refuels: 0, repairs: 0 };
   private nextId = 1; private offs: (() => void)[] = [];
@@ -96,6 +99,12 @@ export class VehicleManager implements GameSystem {
   nearest(x: number, z: number, maxDist = 30, filter?: (v: Vehicle) => boolean): Vehicle | null { let best: Vehicle | null = null, bd = maxDist * maxDist; for (const v of this.vehicles) { if (filter && !filter(v)) continue; const d = (v.position.x - x) ** 2 + (v.position.z - z) ** 2; if (d < bd) { bd = d; best = v; } } return best; }
   private enterLabel(v: Vehicle) { const n = v.label ?? v.spec.name; const k = v.spec.kind; return k === 'bicycle' || k === 'dirtbike' ? `Ride ${n}` : k === 'boat' || k === 'speedboat' || k === 'ferry' ? `Board ${n}` : k === 'plane' || k === 'helicopter' ? `Board ${n}` : `Enter ${n}${v.owned ? '' : v.ambient ? ' (not yours)' : ''}`; }
 
+  /** true when another road passes within 13 m (crossings, T-junctions) — no kerb parking there */
+  private nearJunction(self: RoadProfile, x: number, z: number) {
+    for (const q of this.game.terrain.roadProfiles) { if (q === self) continue; const n = q.nodes; if (Math.abs(n[0].x - x) > q.length + 20 && Math.abs(n[0].z - z) > q.length + 20) continue; for (let i = 0; i < n.length; i++) if (Math.abs(n[i].x - x) < 13 && Math.abs(n[i].z - z) < 13) return true; }
+    return false;
+  }
+
   /* ───────────── parked ambient cars ───────────── */
   private scanParking() {
     const g = this.game; const f = g.focus;     const wanted = new Set<string>();
@@ -106,16 +115,18 @@ export class VehicleManager implements GameSystem {
       for (let s = PARK_SPACING / 2; s < p.length; s += PARK_SPACING) {
         const key = `${r.id}@${Math.round(s)}`; const h = hashString(key) >>> 0;
         const chance = r.cls === 'street' || r.cls === 'lane' ? 0.34 : 0.14; if ((h % 1000) / 1000 > chance) continue;
+        if (s < 16 || s > p.length - 16) continue; // keep junction mouths clear
         const pt = pointAlong(p, s); if (!pt) continue; if (Math.abs(pt.x - f.x) > 200 || Math.abs(pt.z - f.z) > 200) continue;
+        if (this.nearJunction(p, pt.x, pt.z)) continue;
         const d2 = (pt.x - f.x) ** 2 + (pt.z - f.z) ** 2; if (d2 > 200 * 200) continue;
         wanted.add(key); if (this.parkedKeys.has(key) || this.ambient.size >= this.maxAmbient) continue;
-        const side = (h >>> 4) & 1 ? 1 : -1; const off = p.halfWidth - 1.3;
+        const side = (h >>> 4) & 1 ? 1 : -1; const off = p.halfWidth <= 3.6 ? p.halfWidth + 0.6 : p.halfWidth - 1.0; // narrow lanes: park half on the kerb
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
         if (g.terrain.isWater(x, z) || Math.hypot(x - g.player.position.x, z - g.player.position.z) < 12) continue;
         if (this.vehicles.some((v) => (v.position.x - x) ** 2 + (v.position.z - z) ** 2 < 36)) continue;
         const specId = TRAFFIC_POOL[(h >>> 6) % TRAFFIC_POOL.length]; const paint = FLEET_BY_ID[specId].source === 'glb' ? TRAFFIC_PAINTS[(h >>> 10) % TRAFFIC_PAINTS.length] : FLEET_BY_ID[specId].color;
         const id = `park-${key}`; this.parkedKeys.set(key, id); this.ambient.add(id);
-        void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
+        void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.controls.handbrake = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
       }
     }
     for (const v of [...this.vehicles]) {
@@ -134,6 +145,7 @@ export class VehicleManager implements GameSystem {
     if (v.driver && v.driver !== 'player' && seat === 0) { seat = Math.max(1, v.passengers.findIndex((p) => !p) + 1); if (seat === 0) { events.emit('ui:toast', { text: 'No free seat.', kind: 'warn' }); return; } }
     if (v.spec.drivetrain === 'rail') return;
     this.transition = { kind: 'enter', t: 0, v, seat }; v.doorOpen = 1;
+    g.player.collider.setCollisionGroups(groups(GROUP_PLAYER, 0)); // stop the walk-to-door from shoving the car
     g.player.mode = 'scene'; g.player.heading = Math.atan2(v.position.x - g.player.position.x, v.position.z - g.player.position.z); g.player.animator.play('reach', 0.15, true);
     const interact = g.getSystem<InteractSystem>('interact'); if (interact) interact.suppressed = true;
   }
@@ -199,6 +211,11 @@ export class VehicleManager implements GameSystem {
     }
     const cur = this.current;
     if (cur && this.seatIndex === 0) this.applyPlayerControls(cur, dt);
+    else if (cur && g.input.consume('enterVehicle')) { if (!(this.passengerExitHook && this.passengerExitHook(cur))) this.exit(false); }
+    if (cur) { // never let the player's ride outrun the ground: force-load the chunk it is about to enter
+      const vel = cur.body.linvel(); const look = 0.9; const ts = g.terrainStreamer;
+      ts.ensurePhysicsAt(cur.position.x, cur.position.z); ts.ensurePhysicsAt(cur.position.x + vel.x * look, cur.position.z + vel.z * look);
+    }
     for (const v of this.vehicles) {
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
       if (v === cur || d2 < 320 * 320 || v.speed > 0.5) v.fixedUpdate(dt, g.terrain);

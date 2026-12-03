@@ -196,9 +196,10 @@ export class TerrainStreamer {
         const thick = 0.3;
         const desc = RAPIER.ColliderDesc.cuboid(p.halfWidth + 0.4, thick, len / 2 + 0.15).setTranslation(mx, (a.y + b.y) / 2 - thick, mz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL));
         const c = this.physics.world.createCollider(desc); this.physics.tag(c, { road: p.road.id, deck: true }); s.obstacleColliders.push(c);
-        if (lift > 1.5) { // bridge parapets so cars don't drop off the side
-          for (const side of [-1, 1]) {
-            const pd = RAPIER.ColliderDesc.cuboid(0.15, 0.55, len / 2 + 0.15).setTranslation(mx + Math.cos(yaw) * side * (p.halfWidth + 0.25), (a.y + b.y) / 2 + 0.4, mz - Math.sin(yaw) * side * (p.halfWidth + 0.25)).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(groups(GROUP_WORLD, ALL));
+        if (lift > 1.5) { // bridge kerbs so cars don't drift off the side (skipped at junctions so turning traffic is not blocked)
+          const junction = this.terrain.roadProfiles.some((o) => o !== p && o.nodes.some((n) => Math.abs(n.x - mx) < 12 && Math.abs(n.z - mz) < 12 && Math.abs(n.y - (a.y + b.y) / 2) < 2));
+          if (!junction) for (const side of [-1, 1]) {
+            const pd = RAPIER.ColliderDesc.cuboid(0.15, 0.2, len / 2 + 0.15).setTranslation(mx + Math.cos(yaw) * side * (p.halfWidth + 0.25), (a.y + b.y) / 2 + 0.1, mz - Math.sin(yaw) * side * (p.halfWidth + 0.25)).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(groups(GROUP_WORLD, ALL));
             s.obstacleColliders.push(this.physics.world.createCollider(pd));
           }
         }
@@ -225,6 +226,21 @@ export class TerrainStreamer {
   hasPhysicsAt(x: number, z: number): boolean {
     const cx = Math.floor((x + WORLD_HALF) / CHUNK), cz = Math.floor((z + WORLD_HALF) / CHUNK);
     const s = this.slots.get(this.key(cx, cz)); return !!(s && s.collider);
+  }
+  /**
+   * Safety net for fast movers: make sure the chunk under (x,z) has ground physics *now*, building it on the
+   * main thread if the worker has not delivered it yet. Only chunks inside the physics ring qualify; returns
+   * whether ground exists there afterwards. Costs a frame hitch (~30–80 ms) when it has to build.
+   */
+  ensurePhysicsAt(x: number, z: number): boolean {
+    if (this.hasPhysicsAt(x, z)) return true;
+    const cx = Math.floor((x + WORLD_HALF) / CHUNK), cz = Math.floor((z + WORLD_HALF) / CHUNK);
+    if (cx < 0 || cz < 0 || cx >= CHUNKS_PER_SIDE || cz >= CHUNKS_PER_SIDE) return false;
+    const r = Math.max(Math.abs(cx - this.focusCx), Math.abs(cz - this.focusCz)); if (r > this.lod.physicsRadius) return false;
+    const s = this.slot(cx, cz); s.wantRes = 64;
+    if (s.res !== 64 || !s.heights) { const data = buildChunk(this.terrain, cx, cz, 64, r <= this.lod.scatterRadius); this.applyChunk(s, data); this.queue = this.queue.filter((q) => q !== s); }
+    if (!s.collider) this.attachPhysics(s);
+    return !!s.collider;
   }
   obstaclesNear(x: number, z: number): { x: number; y: number; z: number; r: number; h: number }[] {
     const cx = Math.floor((x + WORLD_HALF) / CHUNK), cz = Math.floor((z + WORLD_HALF) / CHUNK);

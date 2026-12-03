@@ -32,15 +32,13 @@ export class Terrain {
     // street they front onto, so hillside houses sit at street level instead of leaving holes under roads.
     for (const road of allRoads()) this.roadProfiles.push(this.buildProfile(road, false));
     for (const rail of RAILS) this.railProfiles.push(this.buildProfile(rail, true));
-    this.relaxCrossings();
-    this.snapJunctions();
+    this.solveJunctions();
     for (const p of [...this.roadProfiles, ...this.railProfiles]) this.indexProfile(p);
     const byPos = new Map<string, Lot>();
     for (const lot of plan.lots) { lot.y = this.lotHeight(lot); this.addLot(lot); byPos.set(`${lot.x},${lot.z}`, lot); }
     for (const b of plan.buildings) { const lot = byPos.get(`${b.x},${b.z}`); b.y = lot ? lot.y : this.heightBeforeLots(b.x, b.z); }
   }
 
-  /** Temporary coarse spatial hash of road segments (64 m cells) used while solving network heights. */
   private segmentHash(profiles: RoadProfile[]) {
     const CELL = 64; const map = new Map<number, { p: RoadProfile; i: number }[]>();
     const key = (cx: number, cz: number) => (cx + 1024) * 4096 + (cz + 1024);
@@ -53,75 +51,84 @@ export class Terrain {
     return (x: number, z: number) => map.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? [];
   }
 
-  /** Where two roads cross at grade their surfaces must agree: pull both toward the mean height, then re-grade. */
-  private relaxCrossings() {
-    const roads = this.roadProfiles; const query = this.segmentHash(roads);
-    const regrade = (p: RoadProfile) => {
-      const n = p.nodes; const g = this.maxGrade(p.road, false); if (g === 0) return;
-      for (let pass = 0; pass < 2; pass++) {
-        for (let i = 1; i < n.length; i++) { const ds = n[i].s - n[i - 1].s; n[i].y = clamp(n[i].y, n[i - 1].y - g * ds, n[i - 1].y + g * ds); }
-        for (let i = n.length - 2; i >= 0; i--) { const ds = n[i + 1].s - n[i].s; n[i].y = clamp(n[i].y, n[i + 1].y - g * ds, n[i + 1].y + g * ds); }
+  /**
+   * Junction solve: every at-grade crossing gets a real node in both roads sharing one height, every road
+   * that ends on another road takes that road's height at its end; then each road is re-graded between
+   * those pinned nodes. Result: continuous surfaces at every junction (no steps between crossing decks).
+   */
+  private solveJunctions() {
+    const roads = this.roadProfiles.filter((p) => p.road.cls !== 'runway' && p.road.cls !== 'taxiway' && p.road.cls !== 'airstrip');
+    const rigid = (p: RoadProfile) => p.road.cls === 'highway';
+    // 1. find crossings (segment pairs that intersect in plan)
+    const query = this.segmentHash(roads);
+    const inserts = new Map<RoadProfile, { s: number; x: number; z: number; key: number }[]>();
+    const crossings: { a: RoadProfile; b: RoadProfile; key: number }[] = [];
+    let keyCounter = 0;
+    for (const p of roads) for (let i = 1; i < p.nodes.length; i++) {
+      const a = p.nodes[i - 1], b = p.nodes[i];
+      const seen = new Set<string>();
+      for (const { p: q, i: j } of query((a.x + b.x) / 2, (a.z + b.z) / 2)) {
+        if (q === p || q.road.id < p.road.id) continue; const sk = `${q.road.id}#${j}`; if (seen.has(sk)) continue; seen.add(sk);
+        const c = q.nodes[j - 1], d = q.nodes[j];
+        const r1x = b.x - a.x, r1z = b.z - a.z, r2x = d.x - c.x, r2z = d.z - c.z; const den = r1x * r2z - r1z * r2x; if (Math.abs(den) < 1e-6) continue;
+        const t = ((c.x - a.x) * r2z - (c.z - a.z) * r2x) / den, u = ((c.x - a.x) * r1z - (c.z - a.z) * r1x) / den;
+        if (t < -0.001 || t > 1.001 || u < -0.001 || u > 1.001) continue;
+        const x = a.x + r1x * t, z = a.z + r1z * t; const key = keyCounter++;
+        (inserts.get(p) ?? inserts.set(p, []).get(p)!).push({ s: a.s + (b.s - a.s) * t, x, z, key });
+        (inserts.get(q) ?? inserts.set(q, []).get(q)!).push({ s: c.s + (d.s - c.s) * u, x, z, key });
+        crossings.push({ a: p, b: q, key });
       }
-    };
-    for (let iter = 0; iter < 14; iter++) {
-      const touched = new Set<RoadProfile>();
-      for (const p of roads) for (const nd of p.nodes) {
-        for (const { p: q, i } of query(nd.x, nd.z)) {
-          if (q === p) continue;
-          const a = q.nodes[i - 1], b = q.nodes[i]; const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6;
-          const t = clamp(((nd.x - a.x) * dx + (nd.z - a.z) * dz) / l2, 0, 1);
-          const d = Math.hypot(nd.x - a.x - dx * t, nd.z - a.z - dz * t); if (d > q.halfWidth) continue;
-          const yq = lerp(a.y, b.y, t); const diff = yq - nd.y; if (Math.abs(diff) < 0.05) continue;
-          // runways/airstrips are rigid; a flexible road meets a rigid one at the rigid one's height
-          const rigidQ = this.maxGrade(q.road, false) === 0 || q.road.cls === 'airstrip' || q.road.cls === 'highway';
-          const rigidP = this.maxGrade(p.road, false) === 0 || p.road.cls === 'airstrip' || p.road.cls === 'highway';
-          const share = rigidQ && !rigidP ? 1 : rigidP && !rigidQ ? 0 : 0.5;
-          nd.y += diff * share; a.y -= diff * (1 - share) * (1 - t); b.y -= diff * (1 - share) * t;
-          touched.add(p); touched.add(q);
-        }
-      }
-      if (!touched.size) break;
-      for (const p of touched) regrade(p);
     }
-  }
-
-  /** A road that ends on another road (T-junction, terminal) takes that road's surface height at its end. */
-  private snapJunctions() {
+    // 2. insert crossing nodes (merging with an existing node closer than 1.5 m)
+    const nodeByKey = new Map<number, { p: RoadProfile; n: RoadProfile['nodes'][number] }[]>();
+    for (const [p, list] of inserts) {
+      list.sort((u, v) => u.s - v.s);
+      for (const ins of list) {
+        let node = p.nodes.find((n) => Math.abs(n.s - ins.s) < 1.5);
+        if (!node) { const y = this.heightOnProfile(p, ins.s); node = { x: ins.x, z: ins.z, y, s: ins.s }; const at = p.nodes.findIndex((n) => n.s > ins.s); if (at < 0) p.nodes.push(node); else p.nodes.splice(at, 0, node); }
+        (nodeByKey.get(ins.key) ?? nodeByKey.set(ins.key, []).get(ins.key)!).push({ p, n: node });
+      }
+    }
+    // 3. pins: crossings share a height; road ends resting on another road take its height
+    const pins = new Map<RoadProfile, Map<RoadProfile['nodes'][number], number>>();
+    const pin = (p: RoadProfile, n: RoadProfile['nodes'][number], y: number) => { (pins.get(p) ?? pins.set(p, new Map()).get(p)!).set(n, y); n.y = y; };
+    // cluster crossing nodes that sit together (multi-way junctions) so the whole junction shares one height
+    const members: { p: RoadProfile; n: RoadProfile['nodes'][number] }[] = []; for (const cr of crossings) { const pair = nodeByKey.get(cr.key); if (pair) members.push(...pair); }
+    const parent = members.map((_, i) => i); const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) { const a = members[i].n, b = members[j].n; if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 < 9) parent[find(i)] = find(j); }
+    const clusters = new Map<number, typeof members>(); members.forEach((m, i) => { const r = find(i); (clusters.get(r) ?? clusters.set(r, []).get(r)!).push(m); });
+    for (const list of clusters.values()) {
+      const rigidOnes = list.filter((m) => rigid(m.p)); const src = rigidOnes.length ? rigidOnes : list;
+      const y = src.reduce((acc, m) => acc + m.n.y, 0) / src.length;
+      for (const m of list) pin(m.p, m.n, y);
+    }
     const all = [...this.roadProfiles, ...this.railProfiles];
-    const heightOn = (x: number, z: number, self: RoadProfile): number | null => {
-      let best: { y: number; d: number } | null = null;
-      for (const p of all) {
-        if (p === self) continue;
-        const n = p.nodes;
-        // a road that merely shares an endpoint with us is not something we end "on" (rail terminals are: roads adapt to rails)
-        const isRail = this.railProfiles.includes(p);
-        if (!isRail && (Math.hypot(n[0].x - x, n[0].z - z) < 1 || Math.hypot(n[n.length - 1].x - x, n[n.length - 1].z - z) < 1)) continue;
-        for (let i = 1; i < n.length; i++) {
-          const a = n[i - 1], b = n[i]; if (Math.abs(a.x - x) > 40 || Math.abs(a.z - z) > 40) continue;
-          const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6; const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / l2, 0, 1);
-          const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t); if (d > p.halfWidth + 1 || (best && d >= best.d)) continue;
-          best = { y: lerp(a.y, b.y, t), d };
-        }
-      }
-      return best ? best.y : null;
-    };
-    const pins: { p: RoadProfile; i: number; y: number }[] = [];
     for (const p of this.roadProfiles) {
-      const first = p.nodes[0], last = p.nodes[p.nodes.length - 1];
-      const y0 = heightOn(first.x, first.z, p); if (y0 !== null) pins.push({ p, i: 0, y: y0 });
-      const y1 = heightOn(last.x, last.z, p); if (y1 !== null) pins.push({ p, i: p.nodes.length - 1, y: y1 });
+      for (const end of [0, p.nodes.length - 1]) {
+        const n = p.nodes[end]; if (pins.get(p)?.has(n)) continue;
+        let best: { y: number; d: number } | null = null;
+        for (const q of all) {
+          if (q === p) continue; const isRail = this.railProfiles.includes(q); const qn = q.nodes;
+          if (!isRail && (Math.hypot(qn[0].x - n.x, qn[0].z - n.z) < 1 || Math.hypot(qn[qn.length - 1].x - n.x, qn[qn.length - 1].z - n.z) < 1)) continue;
+          for (let i = 1; i < qn.length; i++) {
+            const a = qn[i - 1], b = qn[i]; if (Math.abs(a.x - n.x) > 40 || Math.abs(a.z - n.z) > 40) continue;
+            const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6; const t = clamp(((n.x - a.x) * dx + (n.z - a.z) * dz) / l2, 0, 1);
+            const d = Math.hypot(n.x - a.x - dx * t, n.z - a.z - dz * t); if (d > q.halfWidth + 1 || (best && d >= best.d)) continue; best = { y: lerp(a.y, b.y, t), d };
+          }
+        }
+        if (best) pin(p, n, best.y);
+      }
     }
-    const touched = new Set<RoadProfile>();
-    for (const pin of pins) { pin.p.nodes[pin.i].y = pin.y; touched.add(pin.p); }
-    for (const p of touched) {
-      const n = p.nodes; const maxGrade = this.maxGrade(p.road, false);
-      const pinned = new Map<number, number>(); for (const pin of pins) if (pin.p === p) pinned.set(pin.i, pin.y);
-      for (let pass = 0; pass < 3; pass++) {
-        for (let i = 1; i < n.length; i++) { const ds = n[i].s - n[i - 1].s; n[i].y = pinned.has(i) ? pinned.get(i)! : clamp(n[i].y, n[i - 1].y - maxGrade * ds, n[i - 1].y + maxGrade * ds); }
-        for (let i = n.length - 2; i >= 0; i--) { const ds = n[i + 1].s - n[i].s; n[i].y = pinned.has(i) ? pinned.get(i)! : clamp(n[i].y, n[i + 1].y - maxGrade * ds, n[i + 1].y + maxGrade * ds); }
+    // 4. re-grade every road between its pins (pins stay fixed; several passes so constraints propagate)
+    for (const p of this.roadProfiles) {
+      const fixed = pins.get(p); const n = p.nodes; const g = this.maxGrade(p.road, false); if (g === 0) continue;
+      for (let pass = 0; pass < 4; pass++) {
+        for (let i = 1; i < n.length; i++) { if (fixed?.has(n[i])) continue; const ds = Math.max(0.5, n[i].s - n[i - 1].s); n[i].y = clamp(n[i].y, n[i - 1].y - g * ds, n[i - 1].y + g * ds); }
+        for (let i = n.length - 2; i >= 0; i--) { if (fixed?.has(n[i])) continue; const ds = Math.max(0.5, n[i + 1].s - n[i].s); n[i].y = clamp(n[i].y, n[i + 1].y - g * ds, n[i + 1].y + g * ds); }
       }
     }
   }
+  private heightOnProfile(p: RoadProfile, s: number) { const n = p.nodes; let i = 1; while (i < n.length - 1 && n[i].s < s) i++; const a = n[i - 1], b = n[i]; const t = clamp((s - a.s) / Math.max(1e-6, b.s - a.s), 0, 1); return lerp(a.y, b.y, t); }
 
   private maxGrade(road: Road, isRail: boolean) {
     return road.cls === 'highway' ? 0.07 : road.cls === 'dirt' ? 0.17 : isRail ? 0.045 : road.cls === 'runway' || road.cls === 'taxiway' ? 0.0 : road.cls === 'airstrip' ? 0.03 : 0.11;

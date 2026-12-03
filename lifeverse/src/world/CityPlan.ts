@@ -5,7 +5,7 @@
  */
 import { Rng, hashString } from '../core/Random';
 import { BUILDING_TYPES, buildingTypeById, type BuildingType } from './BuildingTypes';
-import { ARTERIALS, CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, RAILS, ROAD_WIDTH, districtStreets, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
+import { CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, RAILS, ROAD_WIDTH, allRoads, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
 
 export interface PlacedBuilding {
   id: string; type: BuildingType; district: DistrictId; x: number; z: number; rot: number; floors: number; seed: number;
@@ -23,23 +23,59 @@ const SIDEWALK = 3.2;
 /** Structures that stand in water or on legs never terrace the ground. */
 const NO_LOT = new Set(['pier', 'pier-small', 'crane', 'mast', 'dock', 'lighthouse']);
 
-function nearestRoadFacing(x: number, z: number, roads: Road[]): { rot: number; dist: number } {
-  let best = { rot: 0, dist: Infinity };
+function nearestRoadFacing(x: number, z: number, roads: Road[]): { rot: number; dist: number; px: number; pz: number; half: number } {
+  let best = { rot: 0, dist: Infinity, px: x, pz: z, half: 0 };
   for (const r of roads) for (let i = 0; i + 1 < r.points.length; i++) {
     const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
     const vx = bx - ax, vz = bz - az, len2 = vx * vx + vz * vz || 1;
     const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / len2));
     const px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz);
-    if (d < best.dist) best = { dist: d, rot: Math.atan2(px - x, pz - z) };
+    if (d < best.dist) best = { dist: d, rot: Math.atan2(px - x, pz - z), px, pz, half: ROAD_WIDTH[r.cls] / 2 };
   }
   return best;
 }
-
+/** Worst kerb intrusion of a footprint at (x,z): 0 when every corner clears every road/rail, else the push length and direction that fixes the worst one. */
+function roadIntrusion(x: number, z: number, hw: number, hd: number, rot: number, roads: Road[], rails: Road[]) {
+  const radius = Math.hypot(hw, hd); const c = Math.cos(rot), sn = Math.sin(rot);
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => { const lx = sx * hw, lz = sz * hd; return [x + lx * c + lz * sn, z - lx * sn + lz * c]; });
+  let worst = 0, nx = 0, nz = 0;
+  for (const r of [...roads, ...rails]) {
+    const half = rails.includes(r) ? 5.5 : ROAD_WIDTH[r.cls] / 2;
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
+      if (Math.min(ax, bx) - radius - 20 > x || Math.max(ax, bx) + radius + 20 < x || Math.min(az, bz) - radius - 20 > z || Math.max(az, bz) + radius + 20 < z) continue;
+      const vx = bx - ax, vz = bz - az, len2 = vx * vx + vz * vz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / len2)); const px = ax + vx * t, pz = az + vz * t;
+      let dx = x - px, dz = z - pz; let l = Math.hypot(dx, dz);
+      if (l > radius + half + 2) continue;
+      if (l < 0.3) { dx = vz; dz = -vx; l = Math.hypot(dx, dz) || 1; } // centred on the road: pick a side
+      dx /= l; dz /= l;
+      let minOff = Infinity; for (const [qx, qz] of corners) minOff = Math.min(minOff, (qx - px) * dx + (qz - pz) * dz);
+      const push = half + 1.5 - minOff;
+      if (push > worst) { worst = push; nx = dx; nz = dz; }
+    }
+  }
+  return { worst, nx, nz };
+}
+/** Push a hand-placed building off any road it overlaps: slide it away from the road until every footprint corner clears the kerb; if two corridors pinch it, search outward for the nearest clear spot. */
+function clearOfRoads(x0: number, z0: number, hw: number, hd: number, rotOf: (x: number, z: number) => number, roads: Road[], rails: Road[] = []): { x: number; z: number } {
+  let x = x0, z = z0;
+  for (let k = 0; k < 10; k++) {
+    const { worst, nx, nz } = roadIntrusion(x, z, hw, hd, rotOf(x, z), roads, rails);
+    if (worst <= 0.01) return { x, z };
+    x += nx * (worst + 0.1); z += nz * (worst + 0.1);
+  }
+  for (let rad = 6; rad <= 90; rad += 6) for (let k = 0; k < 24; k++) { // pinched between corridors: ring search around the authored spot
+    const a = (k / 24) * Math.PI * 2; const cx = x0 + Math.sin(a) * rad, cz = z0 + Math.cos(a) * rad;
+    if (roadIntrusion(cx, cz, hw, hd, rotOf(cx, cz), roads, rails).worst <= 0.01) return { x: cx, z: cz };
+  }
+  return { x, z };
+}
 export function buildCityPlan(): CityPlanData {
   const buildings: PlacedBuilding[] = [];
   const lots: Lot[] = [];
   const plazas: CityPlanData['plazas'] = [{ x: 0, z: -60, r: 95, district: 'capital' }, { x: 1500, z: -760, r: 70, district: 'ny-quarter' }, { x: -1900, z: -1500, r: 40, district: 'village-farm' }, { x: -400, z: 2450, r: 40, district: 'venice-canals' }];
-  const allRoadsList: Road[] = [...ARTERIALS, ...DISTRICTS.flatMap(districtStreets)];
+  const allRoadsList: Road[] = allRoads();
   const used = new Set<string>();
 
   const place = (type: BuildingType, district: District, x: number, z: number, rot: number, rng: Rng, name?: string, locationId?: string) => {
@@ -58,12 +94,15 @@ export function buildCityPlan(): CityPlanData {
     if (!loc.building) continue;
     const type = buildingTypeById(loc.building);
     const district = DISTRICTS.find((d) => d.id === loc.district)!;
+    const railside = loc.kind === 'transit' || loc.district === 'rail-yard'; // stations and yard sheds straddle the track on purpose
+    const moved = clearOfRoads(loc.x, loc.z, type.w / 2, type.d / 2, (x, z) => loc.rot ?? nearestRoadFacing(x, z, allRoadsList).rot, allRoadsList, railside ? [] : RAILS);
+    if (Math.hypot(moved.x - loc.x, moved.z - loc.z) > 0.05) { loc.x = Math.round(moved.x * 10) / 10; loc.z = Math.round(moved.z * 10) / 10; }
     const facing = nearestRoadFacing(loc.x, loc.z, allRoadsList);
     const rot = loc.rot ?? facing.rot;
     place(type, district, loc.x, loc.z, rot, new Rng(loc.id), loc.name, loc.id);
   }
   // arterial roads and railways cut diagonally through the district grids: nothing may be built on them
-  const corridors: { pts: [number, number][]; half: number }[] = [...ARTERIALS.map((r) => ({ pts: r.points, half: ROAD_WIDTH[r.cls] / 2 + 2.5 })), ...RAILS.map((r) => ({ pts: r.points, half: 5.5 })), ...CANALS.map((pts) => ({ pts, half: CANAL_WIDTH / 2 + 1.5 }))];
+  const corridors: { pts: [number, number][]; half: number }[] = [...allRoadsList.filter((r) => !r.id.includes('-ns-') && !r.id.includes('-ew-')).map((r) => ({ pts: r.points, half: ROAD_WIDTH[r.cls] / 2 + 2.5 })), ...RAILS.map((r) => ({ pts: r.points, half: 5.5 })), ...CANALS.map((pts) => ({ pts, half: CANAL_WIDTH / 2 + 1.5 }))];
   const pointOnCorridor = (x: number, z: number) => {
     for (const c of corridors) for (let i = 0; i + 1 < c.pts.length; i++) {
       const [ax, az] = c.pts[i], [bx, bz] = c.pts[i + 1]; if (Math.min(ax, bx) - 40 > x || Math.max(ax, bx) + 40 < x || Math.min(az, bz) - 40 > z || Math.max(az, bz) + 40 < z) continue;
@@ -157,7 +196,7 @@ export function buildCityPlan(): CityPlanData {
       }
     }
   };
-  const roadPts = (id: string) => ARTERIALS.find((r) => r.id === id)!.points;
+  const roadPts = (id: string) => allRoadsList.find((r) => r.id === id)!.points;
   linear('village-farm', [roadPts('village-road'), roadPts('farm-lane'), roadPts('hacienda-drive')], ROAD_WIDTH.street / 2 + 5, 26, ['village-cottage', 'village-cottage', 'house-c', 'house-a', 'shop-corner', 'barn'], 0.75, 'village');
   linear('venice-canals', CANALS, CANAL_WIDTH / 2 + 4, 11, ['canal-house', 'canal-house', 'canal-house', 'townhouse', 'cafe', 'shop'], 0.9, 'venice');
   linear('pine-wilderness', [roadPts('lake-road')], 14, 90, ['cabin', 'cabin'], 0.4, 'pine');

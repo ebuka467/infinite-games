@@ -116,7 +116,7 @@ export const FLEET: VehicleSpec[] = [
 
   // ── rail (path-driven by the transit system) ──
   proc('metro-car', 'Metro Car', 'metro', 'rail', '#e9eef2', 0, { length: 18, width: 2.8, height: 3.6, wheelbase: 12, track: 1.4, wheelRadius: 0.4, mass: 30000 },
-    { maxSpeed: 25, seats: 40, cargo: 0, seat: [0, 1.2, -9], extraSeats: [], chassisY: 1.2, halfExtents: [1.4, 1.8, 9], tags: ['rail', 'transit'] }, 'Island Metro car: cream with a teal band and wide doors.'),
+    { maxSpeed: 25, seats: 40, cargo: 0, seat: [0, 1.2, -9], extraSeats: [[-0.9, 1.1, -5], [0.9, 1.1, -5], [-0.9, 1.1, -9], [0.9, 1.1, -9], [-0.9, 1.1, -13], [0.9, 1.1, -13]], chassisY: 1.2, halfExtents: [1.4, 1.8, 9], tags: ['rail', 'transit'] }, 'Island Metro car: cream with a teal band and wide doors.'),
   proc('freight-loco', 'Freight Locomotive', 'locomotive', 'rail', '#7a2e1c', 0, { length: 16, width: 2.9, height: 4.2, wheelbase: 10, track: 1.4, wheelRadius: 0.5, mass: 90000 },
     { maxSpeed: 20, seats: 2, cargo: 0, seat: [-0.6, 2.4, -13], extraSeats: [[0.6, 2.4, -13]], chassisY: 1.5, halfExtents: [1.45, 2.1, 8], tags: ['rail', 'cargo'] }, 'Rust-red diesel locomotive hauling the Rail Yard–Port freight line.'),
   proc('freight-boxcar', 'Boxcar', 'railcar', 'rail', '#5a4634', 0, { length: 14, width: 2.9, height: 3.9, wheelbase: 9, track: 1.4, wheelRadius: 0.45, mass: 40000 },

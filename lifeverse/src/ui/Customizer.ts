@@ -59,8 +59,10 @@ export class Customizer {
   }
   private tick() {
     const now = performance.now(); const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    const w = this.previewCanvas.clientWidth || 300, h = this.previewCanvas.clientHeight || 300;
-    if (this.previewCanvas.width !== w * devicePixelRatio) { this.renderer.setSize(w, h, false); this.renderer.setPixelRatio(Math.min(2, devicePixelRatio)); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+    // size from the container, never from the canvas itself: a canvas without CSS size reports its own pixel size,
+    // which on a high-DPR phone fed back into setSize and grew the preview until it covered the whole screen
+    const box = this.previewCanvas.parentElement!; const w = Math.max(1, box.clientWidth || 300), h = Math.max(1, box.clientHeight || 300); const pr = Math.min(2, window.devicePixelRatio || 1);
+    if (this.previewCanvas.width !== Math.floor(w * pr) || this.previewCanvas.height !== Math.floor(h * pr)) { this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
     if (!this.dragging) this.spin += dt * 0.35;
     if (this.model) { this.animator.play(this.previewAnim, 0.3); this.animator.update(dt); applyPose(this.model.bones, this.animator.pose); this.model.root.rotation.y = this.spin; }
     this.renderer.render(this.scene, this.cam);

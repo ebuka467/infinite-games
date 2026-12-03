@@ -16,8 +16,12 @@ export class GameCamera {
   shake = 0;
   /** scene camera overrides */
   scenePos = new THREE.Vector3(); sceneLook = new THREE.Vector3(); sceneFov = 50; sceneBlend = 0;
-  fovBase = 60;
-  constructor(readonly physics: Physics, aspect: number) { this.camera = new THREE.PerspectiveCamera(this.fovBase, aspect, 0.1, 9000); }
+  private _fovBase = 60;
+  /** portrait phones get a taller field of view and a longer boom so the character does not fill the frame */
+  get portrait() { const a = this.camera?.aspect ?? 1; return a < 1 ? clamp((1 - a) / 0.55, 0, 1) : 0; }
+  get fovBase() { return this._fovBase + 22 * this.portrait; }
+  set fovBase(v: number) { this._fovBase = v; }
+  constructor(readonly physics: Physics, aspect: number) { this.camera = new THREE.PerspectiveCamera(this._fovBase, aspect, 0.1, 9000); }
 
   applyLook(lookX: number, lookY: number) {
     if (this.mode === 'scene') return;
@@ -56,7 +60,7 @@ export class GameCamera {
       this.camera.fov = lerp(this.camera.fov, this.fovBase + 8, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
       return;
     }
-    const wantDist = this.mode === 'vehicle' ? Math.max(this.targetDistance, 6) * vehicleSize : this.targetDistance;
+    const wantDist = (this.mode === 'vehicle' ? Math.max(this.targetDistance, 6) * vehicleSize : this.targetDistance) * (1 + 0.35 * this.portrait);
     this.distance = damp(this.distance, wantDist, 8, dt);
     const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
     // collision: ray from pivot toward desired position

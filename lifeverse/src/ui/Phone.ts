@@ -1,0 +1,165 @@
+/**
+ * Phone (P / PHONE button): a pocket hub for the things you'd reach for in a life sim —
+ * call a cab, open the map, contacts you've met, bank & transactions, notifications, police record,
+ * job and transit directories (set a waypoint), quick save, settings and stats.
+ * The phone does not pause the world; it blocks movement input while open.
+ */
+import type { Game, GameSystem } from '../game/Game';
+import type { Session } from '../game/Session';
+import { el, clear, fmtMoney, fmtTime } from './dom';
+import { events } from '../core/Events';
+import { DISTRICTS, LOCATIONS, type Location } from '../world/WorldMap';
+import type { Economy } from '../game/Economy';
+import type { NpcManager } from '../npc/NpcManager';
+import type { TrafficSystem } from '../transit/Traffic';
+import type { PoliceSystem } from '../game/Police';
+import type { VehicleManager } from '../vehicles/VehicleManager';
+import type { PauseMenu } from './Menus';
+import { AtlasSystem, KIND_COLOUR, fmtDist } from './Atlas';
+import { METRO_FARE } from '../transit/Rail';
+import { FERRY_FARE } from '../transit/Ferry';
+
+type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'transit' | 'save' | 'stats';
+interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
+
+export class PhoneSystem implements GameSystem {
+  readonly name = 'phone';
+  private root: HTMLElement | null = null; private screen: HTMLElement | null = null; private title: HTMLElement | null = null; private clockEl: HTMLElement | null = null;
+  private app: App = 'home'; private wasBlocked = false; private offs: (() => void)[] = [];
+  /** notification inbox (last 40 toasts + system messages) */
+  readonly notes: Note[] = []; unread = 0;
+  constructor(readonly game: Game, readonly session: Session) {
+    this.offs.push(events.on('ui:toast', ({ text, kind }) => this.note(text, kind ?? 'info')));
+    this.offs.push(events.on('police:wantedChanged', ({ level }) => { if (level > 0) this.note(`Police alert: wanted level ${level}. Lay low until the heat dies down.`, 'warn'); }));
+  }
+  get open() { return !!this.root; }
+  private note(text: string, kind: Note['kind']) { const c = this.game.clock; this.notes.push({ day: c.day, minute: Math.floor(c.minute), text, kind }); if (this.notes.length > 40) this.notes.shift(); if (this.app !== 'inbox' || !this.root) this.unread++; }
+
+  update() {
+    if (this.game.input.consume('phone')) { if (this.root) this.close(); else this.show(); }
+    if (this.root && this.clockEl) { const c = this.game.clock; this.clockEl.textContent = `${fmtTime(c.hour)} · ${c.weekday}`; }
+  }
+
+  show(app: App = 'home') {
+    if (this.root) return; const g = this.game; g.getSystem<AtlasSystem>('atlas')?.close();
+    this.wasBlocked = g.input.blocked; g.input.blocked = true; g.input.clearPressed();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.clockEl = el('span', {}); this.title = el('b', {}, ['Phone']);
+    const bar = el('div', { class: 'pbar' }, [this.clockEl, el('span', { class: 'sig' }, ['▂▄▆ 🔋']), el('button', { class: 'small', onclick: () => this.close(), 'aria-label': 'Close phone' }, ['✕'])]);
+    this.screen = el('div', { class: 'screen' });
+    const nav = el('div', { class: 'pnav' }, [el('button', { onclick: () => this.go('home') }, ['● Home']), el('button', { onclick: () => this.app === 'home' ? this.close() : this.go('home') }, ['◀ Back'])]);
+    this.root = el('div', { class: 'phone ui', role: 'dialog', 'aria-label': 'Phone' }, [bar, el('div', { class: 'ptitle' }, [this.title]), this.screen, nav]);
+    g.uiRoot.append(this.root); this.go(app);
+  }
+  close() { if (!this.root) return; this.root.remove(); this.root = null; this.screen = null; this.game.input.blocked = this.wasBlocked; }
+  dispose() { this.close(); for (const o of this.offs) o(); }
+
+  go(app: App) {
+    this.app = app; const s = this.screen; if (!s) return; clear(s);
+    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', transit: 'Transit', save: 'Save', stats: 'Life stats' };
+    if (this.title) this.title.textContent = titles[app];
+    switch (app) {
+      case 'home': return this.renderHome(s);
+      case 'taxi': return this.renderTaxi(s);
+      case 'contacts': return this.renderContacts(s);
+      case 'bank': return this.renderBank(s);
+      case 'inbox': return this.renderInbox(s);
+      case 'police': return this.renderPolice(s);
+      case 'jobs': return this.renderDirectory(s, 'work', 'Walk in and ask for work — job boards are inside.');
+      case 'transit': return this.renderTransit(s);
+      case 'save': return this.renderSave(s);
+      case 'stats': return this.renderStats(s);
+    }
+  }
+
+  /* ───────── apps ───────── */
+  private renderHome(s: HTMLElement) {
+    const g = this.game; const eco = g.getSystem<Economy>('economy');
+    s.append(el('div', { class: 'pgreet' }, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]));
+    const apps: [App | 'map' | 'settings', string, string, string?][] = [
+      ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
+      ['jobs', '💼', 'Jobs'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
+    ];
+    s.append(el('div', { class: 'apps' }, apps.map(([id, icon, label, badge]) => el('button', { class: 'app', onclick: () => {
+      if (id === 'map') { this.close(); g.getSystem<AtlasSystem>('atlas')?.show(); return; }
+      if (id === 'settings') { this.close(); g.getSystem<PauseMenu>('menu')?.show('settings'); return; }
+      if (id === 'inbox') this.unread = 0; this.go(id);
+    } }, [el('i', {}, [icon]), label, badge ? el('span', { class: 'badge' }, [badge]) : null]))));
+  }
+  private renderTaxi(s: HTMLElement) {
+    const tr = this.game.getSystem<TrafficSystem>('traffic');
+    s.append(el('p', {}, ['Sunny Cabs · 24 h']), el('p', { class: 'muted' }, ['$3 flag fall + $1.40 per km. Tell the driver where to go once you are in.']));
+    const t = tr?.taxi; const phase = t && t.phase !== 'done' ? t.phase : null;
+    if (phase) s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, ['Dispatcher']), phase === 'coming' ? 'Your cab is on its way — wait by the road.' : phase === 'waiting' ? 'Your cab is here. Hop in!' : 'Enjoy the ride.']));
+    s.append(el('button', { class: 'primary wide', disabled: !!phase || !tr, onclick: () => { if (tr?.callTaxi()) this.close(); else this.note('No cab can reach you here — walk to a road first.', 'warn'); } }, [phase ? 'Cab already booked' : 'Call a cab']));
+  }
+  private renderContacts(s: HTMLElement) {
+    const npcs = this.game.getSystem<NpcManager>('npcs'); const list = npcs ? [...npcs.relationships.values()].filter((r) => r.met > 0).sort((a, b) => b.affinity - a.affinity) : [];
+    if (!list.length) { s.append(el('p', { class: 'muted' }, ['Nobody yet. Walk up to people and press TALK to say hi — they will remember you.'])); return; }
+    for (const r of list) {
+      const hearts = r.affinity >= 6 ? '❤️❤️❤️' : r.affinity >= 3 ? '❤️❤️' : r.affinity >= 1 ? '❤️' : r.affinity <= -4 ? '💢' : '·';
+      s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, [r.name]), `${hearts}  met ${r.met}×`, el('div', { class: 'muted', style: 'font-size:11px' }, [r.lastDay ? `Last seen day ${r.lastDay}` : ''])]));
+    }
+  }
+  private renderBank(s: HTMLElement) {
+    const eco = this.game.getSystem<Economy>('economy'); if (!eco) return;
+    const c = this.game.clock; const nextRent = ((8 - ((c.day - 1) % 7)) % 7) || 7;
+    s.append(el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['Cash']), el('b', {}, [fmtMoney(eco.money)]), el('span', { class: 'muted' }, ['Savings']), el('b', {}, [fmtMoney(eco.bank)]), el('span', { class: 'muted' }, ['Debt']), el('b', { style: eco.debt ? 'color:var(--warn)' : '' }, [fmtMoney(eco.debt)]), el('span', { class: 'muted' }, ['Credit score']), el('b', {}, [String(eco.creditScore)]), el('span', { class: 'muted' }, ['Rent']), el('b', {}, [`${fmtMoney(eco.rentPerWeek)} / wk · in ${nextRent} d`])]));
+    s.append(el('p', { class: 'muted', style: 'margin-top:8px' }, ['Deposits and withdrawals at any bank branch or ATM.']));
+    s.append(el('div', { class: 'muted', style: 'font-size:11px;margin-top:8px' }, ['Recent']));
+    const log = eco.log.slice(-12).reverse();
+    if (!log.length) s.append(el('p', { class: 'muted' }, ['No transactions yet.']));
+    for (const t of log) s.append(el('div', { class: 'txn' }, [el('span', {}, [t.reason]), el('span', { class: 'muted' }, [`d${t.day} ${fmtTime(t.minute / 60)}`]), el('b', { style: t.amount < 0 ? '' : 'color:#6fd3a0' }, [`${t.amount < 0 ? '−' : '+'}${fmtMoney(Math.abs(t.amount))}`])]));
+  }
+  private renderInbox(s: HTMLElement) {
+    this.unread = 0; const list = this.notes.slice().reverse();
+    if (!list.length) { s.append(el('p', { class: 'muted' }, ['Nothing yet.'])); return; }
+    for (const n of list) s.append(el('div', { class: `msg ${n.kind}` }, [el('div', { class: 'from' }, [`Day ${n.day} · ${fmtTime(n.minute / 60)}`]), n.text]));
+  }
+  private renderPolice(s: HTMLElement) {
+    const police = this.game.getSystem<PoliceSystem>('police');
+    const lvl = police?.level ?? 0;
+    s.append(el('div', { class: 'pwanted' }, '★★★★★'.split('').map((c, i) => el('span', { class: i < lvl ? 'on' : '' }, [c]))));
+    s.append(el('p', { class: 'muted' }, [lvl ? 'You are wanted. Break line of sight and stay out of sight of patrols to cool off, or stand still and accept the fine.' : 'No active warrants. Keep it that way.']));
+    const log = (police?.log ?? []).slice(-10).reverse();
+    s.append(el('div', { class: 'muted', style: 'font-size:11px;margin-top:8px' }, ['Record']));
+    if (!log.length) s.append(el('p', { class: 'muted' }, ['Clean.']));
+    for (const e of log) s.append(el('div', { class: 'txn' }, [el('span', {}, [e.kind.replace(/-/g, ' ')]), el('span', { class: 'muted' }, [`day ${e.day} ${fmtTime(e.hour)}`])]));
+    s.append(el('p', { class: 'muted', style: 'margin-top:10px;font-size:11px' }, ['Capital Police HQ · Capital district']));
+  }
+  private renderDirectory(s: HTMLElement, kind: Location['kind'], hint: string) {
+    s.append(el('p', { class: 'muted' }, [hint]));
+    const p = this.game.player.position;
+    const list = LOCATIONS.filter((l) => l.kind === kind).map((l) => ({ l, d: Math.hypot(l.x - p.x, l.z - p.z) })).sort((a, b) => a.d - b.d);
+    for (const { l, d } of list) s.append(this.placeRow(l, d));
+  }
+  private renderTransit(s: HTMLElement) {
+    s.append(el('p', { class: 'muted' }, [`Metro ${fmtMoney(METRO_FARE)} · Bus $3 · Ferry ${fmtMoney(FERRY_FARE)} · Taxi $3 + $1.40/km`]));
+    const p = this.game.player.position;
+    const list = LOCATIONS.filter((l) => l.kind === 'transit').map((l) => ({ l, d: Math.hypot(l.x - p.x, l.z - p.z) })).sort((a, b) => a.d - b.d);
+    for (const { l, d } of list) s.append(this.placeRow(l, d));
+  }
+  private placeRow(l: Location, d: number) {
+    const district = DISTRICTS.find((x) => x.id === l.district)?.name ?? '';
+    return el('button', { class: 'prow', onclick: () => { this.game.getSystem<AtlasSystem>('atlas')?.setWaypoint(l.x, l.z, l.name); this.close(); } }, [el('i', { style: `background:${KIND_COLOUR[l.kind]}` }), el('span', { class: 'nm' }, [l.name, el('small', { class: 'muted' }, [`${district} · ${fmtDist(d)}`])]), el('span', { class: 'muted' }, ['⚑'])]);
+  }
+  private renderSave(s: HTMLElement) {
+    s.append(el('p', { class: 'muted' }, ['Quick save writes the autosave slot. Use the menu for numbered slots, export and import.']));
+    s.append(el('button', { class: 'primary wide', onclick: () => { this.session.persist(0); this.close(); } }, ['Quick save']));
+    s.append(el('button', { class: 'wide', style: 'margin-top:8px', onclick: () => { this.close(); this.game.getSystem<PauseMenu>('menu')?.show('save'); } }, ['Save & Load menu']));
+  }
+  private renderStats(s: HTMLElement) {
+    const g = this.game; const eco = g.getSystem<Economy>('economy'); const vm = g.getSystem<VehicleManager>('vehicles'); const npcs = g.getSystem<NpcManager>('npcs'); const police = g.getSystem<PoliceSystem>('police');
+    const met = npcs ? [...npcs.relationships.values()].filter((r) => r.met > 0).length : 0;
+    s.append(el('div', { class: 'kv' }, [
+      el('span', { class: 'muted' }, ['Day']), el('b', {}, [`${g.clock.day} (${g.clock.weekday})`]),
+      el('span', { class: 'muted' }, ['Earned']), el('b', {}, [fmtMoney(eco?.totalEarned ?? 0)]), el('span', { class: 'muted' }, ['Spent']), el('b', {}, [fmtMoney(eco?.totalSpent ?? 0)]),
+      el('span', { class: 'muted' }, ['People met']), el('b', {}, [String(met)]),
+      el('span', { class: 'muted' }, ['Driven']), el('b', {}, [fmtDist(vm?.stats.distanceDriven ?? 0)]), el('span', { class: 'muted' }, ['Crashes']), el('b', {}, [String(vm?.stats.crashes ?? 0)]),
+      el('span', { class: 'muted' }, ['Vehicles bought']), el('b', {}, [String(vm?.stats.bought ?? 0)]), el('span', { class: 'muted' }, ['Police record']), el('b', {}, [String(police?.log.length ?? 0)])
+    ]));
+  }
+
+  serialize() { return { notes: this.notes.slice(-20) }; }
+  deserialize(d: unknown) { const s = d as { notes?: Note[] } | undefined; if (s?.notes) this.notes.push(...s.notes); }
+}

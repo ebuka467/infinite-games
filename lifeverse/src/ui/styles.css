@@ -71,6 +71,7 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 @keyframes wantedflash { from { color: var(--danger); } to { color: var(--accent-2); } }
 .hud-minimap { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: 190px; height: 190px; border-radius: 50%; overflow: hidden; border: 2px solid var(--border); background: #0b1020; box-shadow: 0 6px 24px rgba(0,0,0,0.4); }
 .hud-minimap canvas { width: 100%; height: 100%; display: block; }
+.hud-waypoint { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 198px); background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 3px 8px; font-size: 12px; color: #ffb3b8; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-minimap .compass { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 800; color: var(--accent); }
 .hud-speed { position: absolute; left: 210px; bottom: max(12px, env(safe-area-inset-bottom)); }
 .hud-speed .kmh { font-size: 1.8em; font-weight: 900; } .hud-speed .unit { color: var(--muted); font-size: 0.8em; }
@@ -141,19 +142,46 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .wheel .opt { position: absolute; width: 140px; left: 50%; top: 50%; margin: -22px 0 0 -70px; text-align: center; }
 
 /* phone */
-.phone { position: absolute; right: 24px; bottom: 24px; width: 300px; height: 560px; background: #0d1222; border: 8px solid #222b40; border-radius: 34px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column; }
+.phone { position: absolute; right: 24px; bottom: 24px; width: 320px; height: min(600px, calc(100% - 48px)); background: #0d1222; border: 8px solid #222b40; border-radius: 34px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
+.phone .pbar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px 4px; font-size: 12px; color: var(--muted); }
+.phone .pbar .sig { font-size: 11px; letter-spacing: 1px; }
+.phone .ptitle { padding: 2px 16px 8px; font-size: 17px; border-bottom: 1px solid var(--border); }
 .phone .screen { flex: 1; overflow: auto; padding: 14px; }
-.phone .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.phone .app { aspect-ratio: 1; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; gap: 4px; background: rgba(255,255,255,0.08); border: 1px solid var(--border); }
-.phone .app i { font-style: normal; font-size: 22px; }
+.phone .pnav { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.phone .pnav button { flex: 1; font-size: 12px; padding: 8px; }
+.phone .pgreet { margin-bottom: 14px; }
+.phone .pmoney { font-size: 26px; font-weight: 900; color: var(--accent); }
+.phone .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.phone .app { position: relative; aspect-ratio: 1; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; gap: 4px; background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--text); padding: 0; }
+.phone .app i { font-style: normal; font-size: 24px; }
+.phone .app .badge { position: absolute; top: 6px; right: 6px; min-width: 18px; height: 18px; border-radius: 9px; background: #e63946; color: #fff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 5px; }
 .phone .msg { background: rgba(255,255,255,0.08); border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
+.phone .msg.warn { border-left: 3px solid var(--warn); } .phone .msg.good { border-left: 3px solid #6fd3a0; }
 .phone .msg .from { color: var(--accent); font-weight: 700; font-size: 11px; }
+.phone .txn { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.phone .prow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 13px; }
+.phone .prow i, .atlas .place i, .atlas .kinds i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.phone .prow .nm { flex: 1; display: flex; flex-direction: column; } .phone .prow small { font-size: 11px; }
+.phone .pwanted { font-size: 26px; letter-spacing: 3px; text-align: center; margin: 6px 0; } .phone .pwanted span { opacity: 0.2; } .phone .pwanted span.on { opacity: 1; color: #ffd166; }
+.phone button.wide { width: 100%; padding: 12px; font-size: 14px; }
+.phone .kv { font-size: 13px; }
 
 /* atlas map */
-.atlas { position: absolute; inset: 0; background: rgba(5,8,16,0.92); display: flex; }
-.atlas canvas { flex: 1; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
-.atlas .legend { position: absolute; left: 16px; top: 16px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; max-width: 280px; }
-.atlas .close { position: absolute; right: 16px; top: 16px; }
+.atlas { position: absolute; inset: 0; background: #0a1324; display: flex; }
+.atlas canvas { flex: 1; width: 100%; height: 100%; cursor: crosshair; touch-action: none; display: block; }
+.atlas .legend { position: absolute; left: 16px; top: max(16px, env(safe-area-inset-top)); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; max-width: 280px; font-size: 13px; }
+.atlas .kinds { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.atlas .kinds span { display: inline-flex; align-items: center; gap: 4px; }
+.atlas .close { position: absolute; right: 16px; top: max(16px, env(safe-area-inset-top)); }
+.atlas .zoom { position: absolute; right: 16px; bottom: 56px; display: flex; flex-direction: column; gap: 6px; }
+.atlas .zoom button { width: 48px; height: 44px; font-size: 20px; padding: 0; } .atlas .zoom button.txt { font-size: 12px; font-weight: 700; }
+.atlas .places { position: absolute; right: 16px; top: 70px; bottom: 120px; width: min(340px, 90vw); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.atlas .places input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); font: inherit; }
+.atlas .place-list { overflow: auto; flex: 1; }
+.atlas .place { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.atlas .place:hover, .atlas .place:focus { background: rgba(255,255,255,0.08); outline: none; }
+.atlas .place .nm { font-weight: 600; } .atlas .place .muted { grid-column: 2; font-size: 11px; }
+button.small { padding: 4px 9px; font-size: 12px; }
 
 /* customizer */
 .customizer { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr minmax(320px, 420px); }
@@ -169,6 +197,7 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 
 @media (max-width: 760px) {
   .hud-minimap { width: 130px; height: 130px; }
+  .hud-waypoint { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 138px); font-size: 11px; max-width: 150px; }
   .hud-speed { left: 150px; }
   .hud-objective { top: 70px; max-width: 220px; font-size: 0.85em; }
   .hud-card { min-width: 120px; padding: 6px 10px; }
@@ -180,7 +209,10 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
   .touch-buttons .tbtn { width: 62px; height: 62px; font-size: 12px; }
   .hud-prompt { bottom: 300px; }
   .customizer .controls { border-left: 0; border-top: 1px solid var(--border); }
-  .phone { right: 8px; bottom: 8px; width: 260px; height: 480px; }
+  .phone { right: 50%; transform: translateX(50%); bottom: 8px; width: min(320px, 94vw); height: min(600px, 78vh); border-width: 6px; }
+  .atlas .legend { max-width: 190px; padding: 8px 10px; font-size: 12px; } .atlas .legend .hint, .atlas .kinds { display: none; }
+  .atlas .places { top: auto; bottom: 0; right: 0; left: 0; width: auto; height: 55%; border-radius: 14px 14px 0 0; }
+  .atlas .zoom { bottom: 60px; }
   .panel { padding: 12px; }
 }
 

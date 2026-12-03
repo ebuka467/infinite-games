@@ -30,6 +30,7 @@ export class Hud {
   private crosshair = el('div', { class: 'hud-crosshair hidden' });
   private speed = el('div', { class: 'hud-card hud-speed hidden' });
   private skip = el('div', { class: 'hud-skip hidden' });
+  private waypointEl = el('div', { class: 'hud-waypoint hidden' });
   private lbTop = el('div', { class: 'letterbox top' }); private lbBottom = el('div', { class: 'letterbox bottom' });
   readonly fade = el('div', { class: 'fade' });
   private minimap: HTMLCanvasElement; private mctx: CanvasRenderingContext2D;
@@ -44,7 +45,7 @@ export class Hud {
     this.topLeft = el('div', { class: 'hud-top-left' }, [el('div', { class: 'hud-card' }, [this.time, this.date, this.district, bars])]);
     this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted])]);
     this.minimapWrap = el('div', { class: 'hud-minimap' }, [this.minimap, el('div', { class: 'compass' }, ['N'])]);
-    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade]);
+    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.waypointEl, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade]);
     parent.append(this.root);
     events.on('ui:toast', (t) => this.toast(t.text, t.kind));
     events.on('ui:subtitle', (s) => this.say(s.speaker, s.text, s.durationSec));
@@ -87,9 +88,13 @@ export class Hud {
       this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}`;
     } else this.speed.classList.add('hidden');
     if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
+    if (s.waypoint) { const d = Math.hypot(s.waypoint.x - s.x, s.waypoint.z - s.z); this.waypointEl.textContent = `⚑ ${s.waypoint.label} · ${d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`}`; this.waypointEl.classList.remove('hidden'); }
+    else this.waypointEl.classList.add('hidden');
     this.drawMinimap(s, terrain);
   }
 
+  /** Shared 512² world image (land, water, roads, building dots) used by the minimap and the atlas. */
+  worldImage(terrain: Terrain) { return this.ensureMapCache(terrain); }
   private ensureMapCache(terrain: Terrain) {
     if (this.mapCache) return this.mapCache;
     const size = 512; const c = document.createElement('canvas'); c.width = size; c.height = size; const g = c.getContext('2d')!;

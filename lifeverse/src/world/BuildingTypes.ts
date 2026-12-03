@@ -90,6 +90,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   t('substation', 'Substation', 20, 20, [1, 1], null, 'industrial', 'flat'),
   t('crane', 'Gantry crane', 30, 14, [1, 1], null, 'special'),
   t('mast', 'Broadcast mast', 10, 10, [1, 1], null, 'special'),
+  t('monument', 'Monument', 16, 16, [1, 1], null, 'special'),
   t('pier', 'Pier', 8, 60, [1, 1], null, 'special'),
   t('pier-small', 'Small pier', 4, 30, [1, 1], null, 'special'),
   t('dock', 'Dock house', 30, 10, [1, 1], 'dock', 'industrial', 'shed')

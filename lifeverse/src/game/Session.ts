@@ -68,9 +68,9 @@ export async function bootstrapSession(game: Game, boot: HTMLElement, setStatus:
 /** Restores player state from a save, registers all systems and starts them. Shared by the boot flow and the headless harness. */
 export function wireSession(game: Game, save: SaveData, restore: boolean): Session {
   const session = new Session(game, save); game.playerName = save.player.name;
-  if (!restore) { const hs = homeSpawn(game.plan); game.player.teleport(hs.x, Math.max(hs.y, game.terrain.heightAt(hs.x, hs.z) + 0.3), hs.z, hs.heading); game.camera.yaw = hs.heading + Math.PI; }
+  if (!restore) { const hs = homeSpawn(game.plan); game.player.teleport(hs.x, Math.max(hs.y, game.terrain.groundAt(hs.x, hs.z) + 0.3), hs.z, hs.heading); game.camera.yaw = hs.heading + Math.PI; }
   if (restore) {
-    game.player.teleport(save.player.x, Math.max(save.player.y, game.terrain.heightAt(save.player.x, save.player.z)), save.player.z, save.player.heading);
+    game.player.teleport(save.player.x, Math.max(save.player.y, game.terrain.groundAt(save.player.x, save.player.z)), save.player.z, save.player.heading);
     game.player.health = save.player.health; game.player.stamina = save.player.stamina; game.player.energy = save.player.energy; game.player.hunger = save.player.hunger;
     game.clock.day = save.clock.day; game.clock.minute = save.clock.minute; game.sky.weather = save.weather as typeof game.sky.weather;
     game.camera.yaw = save.player.heading + Math.PI;

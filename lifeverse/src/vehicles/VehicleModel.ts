@@ -34,13 +34,15 @@ interface Proto {
   wheels: { def: WheelDef; geo: THREE.BufferGeometry }[];
   rotors: { geo: THREE.BufferGeometry; x: number; y: number; z: number; axis: 'x' | 'y' | 'z'; speed: number }[];
   lift: THREE.BufferGeometry | null; liftRange: [number, number];
-  doors: { x: number; y: number; z: number; side: -1 | 1; geo: THREE.BufferGeometry }[];
+  doors: { x: number; y: number; z: number; side: -1 | 1; geo: THREE.BufferGeometry; glass?: THREE.BufferGeometry | null; trim?: THREE.BufferGeometry | null }[];
   far: THREE.BufferGeometry | null; farPaint: THREE.BufferGeometry | null;
   triangles: number;
 }
 
-const protos = new Map<string, Proto>();
+const protos = new Map<string, Proto>();    // final prototypes (GLB artwork where the spec has it)
+const standIns = new Map<string, Proto>();  // procedural stand-ins handed out until the GLB has arrived
 const pending = new Map<string, Promise<Proto>>();
+const inBrowser = () => typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
 let loader: GLTFLoader | null = null;
 export let assetBase = '';
 export function setAssetBase(b: string) { assetBase = b; }
@@ -119,7 +121,7 @@ function protoFromParts(parts: Parts, spec: VehicleSpec): Proto {
   return {
     body, paint, glass: mergeList(parts.glass), lamp: mergeList(parts.lamp), tail: mergeList(parts.tail), beaconA: mergeList(parts.beaconA), beaconB: mergeList(parts.beaconB), sign: mergeList(parts.sign),
     wheels, rotors: parts.rotors.map((r) => ({ ...r, geo: norm(r.geo) })), lift: mergeList(parts.lift), liftRange: parts.liftRange,
-    doors: parts.doors.map((d) => ({ x: d.x, y: d.y, z: d.z, side: d.side, geo: mergeList(d.geo)! })),
+    doors: parts.doors.map((d) => ({ x: d.x, y: d.y, z: d.z, side: d.side, geo: mergeList(d.geo)!, glass: d.glass ? mergeList(d.glass) : null, trim: d.trim ? mergeList(d.trim) : null })),
     far: mergeList(farParts), farPaint: paint ? paint.clone() : null, triangles
   };
 }
@@ -129,8 +131,7 @@ export function loadProto(s: VehicleSpec): Promise<Proto> {
   const have = protos.get(s.id); if (have) return Promise.resolve(have);
   const inflight = pending.get(s.id); if (inflight) return inflight;
   let p: Promise<Proto>;
-  const browser = typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
-  if (s.source === 'procedural' || !s.path || !browser) p = Promise.resolve(protoFromParts(buildParts(s), s));
+  if (s.source === 'procedural' || !s.path || !inBrowser()) p = Promise.resolve(standIns.get(s.id) ?? protoFromParts(buildParts(s), s));
   else {
     loader ??= new GLTFLoader();
     p = new Promise<Proto>((resolve) => {
@@ -140,7 +141,15 @@ export function loadProto(s: VehicleSpec): Promise<Proto> {
   p = p.then((proto) => { protos.set(s.id, proto); pending.delete(s.id); return proto; });
   pending.set(s.id, p); return p;
 }
-export function protoSync(s: VehicleSpec): Proto { const have = protos.get(s.id); if (have) return have; const p = protoFromParts(buildParts(s), s); protos.set(s.id, p); return p; }
+/** Synchronous prototype: the real artwork when it is already loaded, otherwise a procedural stand-in (and the GLB starts loading in the background so later spawns get the real thing). */
+export function protoSync(s: VehicleSpec): Proto {
+  const have = protos.get(s.id); if (have) return have;
+  if (s.source === 'glb' && s.path && inBrowser()) void loadProto(s);
+  let p = standIns.get(s.id); if (!p) { p = protoFromParts(buildParts(s), s); standIns.set(s.id, p); }
+  return p;
+}
+/** true once the final prototype (GLB where available) for `s` is cached */
+export function protoReady(s: VehicleSpec): boolean { return protos.has(s.id); }
 
 /* ───────── instance ───────── */
 export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): VehicleVisual {
@@ -161,7 +170,7 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   });
   const rotors = proto.rotors.map((r) => { const node = new THREE.Group(); node.position.set(r.x, r.y, r.z); mk(r.geo, MAT.flat, node); near.add(node); return { node, axis: r.axis, speed: r.speed }; });
   let lift: THREE.Object3D | null = null; if (proto.lift) { lift = new THREE.Group(); mk(proto.lift, MAT.flat, lift); near.add(lift); }
-  const doors: DoorVisual[] = proto.doors.map((d) => { const pivot = new THREE.Group(); pivot.position.set(d.x, d.y, d.z); mk(d.geo, paint, pivot); near.add(pivot); return { pivot, side: d.side, open: 0 }; });
+  const doors: DoorVisual[] = proto.doors.map((d) => { const pivot = new THREE.Group(); pivot.position.set(d.x, d.y, d.z); mk(d.geo, paint, pivot); mk(d.glass ?? null, MAT.glass, pivot, false); mk(d.trim ?? null, MAT.flat, pivot); near.add(pivot); return { pivot, side: d.side, open: 0 }; });
   mk(proto.far, MAT.flat, far); mk(proto.farPaint, paint, far);
   const v: VehicleVisual = {
     root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, lamp: lampM, tail: tailM, beaconA, beaconB, sign,

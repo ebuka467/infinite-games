@@ -87,7 +87,7 @@ export class Player {
     const wasGrounded = this.grounded;
     this.grounded = this.controller.computedGrounded() && !swimming;
     if (!hasGround && !swimming) { // no physics yet: ride the analytic terrain height
-      const h = this.terrain.heightAt(this.position.x + dispX, this.position.z + dispZ); this.position.x += dispX; this.position.z += dispZ; this.position.y = Math.max(h, water < h ? h : water - 1.0); this.grounded = true;
+      const h = this.terrain.groundAt(this.position.x + dispX, this.position.z + dispZ); this.position.x += dispX; this.position.z += dispZ; this.position.y = Math.max(h, water < h ? h : water - 1.0); this.grounded = true;
     } else { this.position.x += mv.x; this.position.y += mv.y; this.position.z += mv.z; }
     // actual horizontal speed (so pushing against a wall doesn't animate a full stride)
     { const actual = Math.hypot(this.position.x - prevX, this.position.z - prevZ) / Math.max(1e-6, dt); this.speed = Math.min(this.speed, actual * 1.05 + 0.05); }

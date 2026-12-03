@@ -3,7 +3,7 @@
  * for every human (player, NPCs, children at smaller scale) so all animations retarget freely.
  */
 import * as THREE from 'three';
-import { box, taperedBox, sphere, cylinder, cone, merge, withColor, facet, place } from '../render/Geo';
+import { box, taperedBox, softBox, sphere, cylinder, cone, merge, withColor, facet, place } from '../render/Geo';
 import { MAT } from '../render/Materials';
 import { WARDROBE, itemById, type ClothingItem } from './Wardrobe';
 
@@ -77,9 +77,9 @@ export function buildCharacter(app: Appearance): CharacterModel {
   const at = (bone: BoneName, g: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const w = world[bone]; place(g, w.x + x, w.y + y, w.z + z, ry, 1, 1, 1, rx, rz); add(g, bone); };
 
   // torso
-  at('hips', taperedBox(bw(0.34), 0.2, bw(0.22), 0.92, 0.95, legLen === 'dress' ? topCol : legCol), 0, -0.02, 0);
-  at('spine', taperedBox(bw(0.31), 0.19, bw(0.21), 1.06, 1.02, topCol), 0, 0.085, 0);
-  at('chest', taperedBox(bw(0.36), 0.27, bw(0.23), 1.18, 1.05, topCol), 0, 0.12, 0);
+  at('hips', softBox(bw(0.34), 0.22, bw(0.23), 0.94, 0.96, legLen === 'dress' ? topCol : legCol, 0.55), 0, -0.02, 0);
+  at('spine', softBox(bw(0.32), 0.21, bw(0.22), 1.06, 1.02, topCol, 0.5), 0, 0.085, 0);
+  at('chest', softBox(bw(0.37), 0.29, bw(0.24), 1.16, 1.04, topCol, 0.55, 3), 0, 0.12, 0);
   if (top?.collar) at('chest', box(bw(0.2), 0.05, bw(0.17), topSec), 0, 0.255, 0.02);
   if (top?.tie) at('chest', taperedBox(0.045, 0.22, 0.02, 1.6, 1, top.secondary), 0, 0.12, bw(0.125));
   if (top?.hood) at('chest', taperedBox(bw(0.26), 0.12, 0.1, 0.9, 1, topSec), 0, 0.22, -bw(0.1));
@@ -88,18 +88,17 @@ export function buildCharacter(app: Appearance): CharacterModel {
   if (bottom?.belt || top?.belt) at('hips', box(bw(0.35), 0.04, bw(0.23), '#3b2a1e'), 0, 0.04, 0);
   if (legLen === 'skirt' || legLen === 'dress') at('hips', withColor(facet(new THREE.CylinderGeometry(bw(0.17), bw(0.27), legLen === 'dress' ? 0.62 : 0.34, 8)), legLen === 'dress' ? topCol : legCol).translate(world.hips.x, world.hips.y - (legLen === 'dress' ? 0.38 : 0.24), world.hips.z));
   // neck + head
-  at('neck', cylinder(0.055, 0.065, 0.1, 6, skin), 0, 0.045, 0);
+  at('neck', cylinder(0.055, 0.068, 0.11, 8, skin), 0, 0.045, 0);
   const hs = headSize(app.head);
-  const headGeo = taperedBox(hs[0], hs[1], hs[2], hs[3], 0.96, skin); headGeo.translate(0, 0.02, 0);
-  // jaw/chin wedge
-  const jaw = taperedBox(hs[0] * 0.9, 0.07, hs[2] * 0.9, 1.12, 1.0, skin); jaw.translate(0, -hs[1] / 2 + 0.03, 0.005);
-  at('head', headGeo, 0, hs[1] / 2, 0); at('head', jaw, 0, hs[1] / 2, 0);
-  at('head', taperedBox(0.035, 0.05, 0.04, 0.7, 0.6, skin), 0, hs[1] * 0.45, hs[2] / 2 + 0.012); // nose
-  at('head', box(0.025, 0.05, 0.03, skin), hs[0] / 2 + 0.01, hs[1] * 0.5, 0); at('head', box(0.025, 0.05, 0.03, skin), -hs[0] / 2 - 0.01, hs[1] * 0.5, 0); // ears
+  // soft rounded head (the chin taper comes from the head-shape table), smooth-shaded like the rest of the skin
+  const headGeo = softBox(hs[0], hs[1], hs[2], hs[3], 0.97, skin, 0.62, 3); headGeo.translate(0, 0.02, 0);
+  at('head', headGeo, 0, hs[1] / 2, 0);
+  at('head', softBox(0.034, 0.05, 0.036, 0.75, 0.6, skin, 0.6, 1), 0, hs[1] * 0.45, hs[2] / 2 + 0.008); // nose
+  at('head', softBox(0.024, 0.05, 0.034, 1, 1, skin, 0.7, 1), hs[0] / 2 + 0.006, hs[1] * 0.5, 0); at('head', softBox(0.024, 0.05, 0.034, 1, 1, skin, 0.7, 1), -hs[0] / 2 - 0.006, hs[1] * 0.5, 0); // ears
   // eyes
-  const eyeY = hs[1] * 0.56, eyeZ = hs[2] / 2 + 0.004, eyeX = hs[0] * 0.2; const eyeW = app.eyeShape === 'narrow' ? 0.03 : 0.036, eyeH = app.eyeShape === 'wide' ? 0.026 : 0.02;
-  for (const s of [-1, 1]) { at('head', box(eyeW, eyeH, 0.01, EYE_WHITE), s * eyeX, eyeY, eyeZ); at('head', box(0.015, 0.016, 0.012, app.eyeColor), s * eyeX, eyeY, eyeZ + 0.004); at('head', box(0.042, 0.008 + app.browWeight * 0.01, 0.01, app.hairColor), s * eyeX, eyeY + 0.03, eyeZ, 0, 0, s * -0.1); }
-  at('head', box(0.05, 0.012, 0.01, app.lips), 0, hs[1] * 0.26, eyeZ);
+  const eyeY = hs[1] * 0.56, eyeZ = hs[2] / 2 + 0.002, eyeX = hs[0] * 0.21; const eyeW = app.eyeShape === 'narrow' ? 0.034 : 0.04, eyeH = app.eyeShape === 'wide' ? 0.03 : 0.024;
+  for (const s of [-1, 1]) { at('head', softBox(eyeW, eyeH, 0.012, 1, 1, EYE_WHITE, 0.9, 1), s * eyeX, eyeY, eyeZ); at('head', box(0.017, 0.019, 0.012, app.eyeColor), s * eyeX, eyeY, eyeZ + 0.005); at('head', box(0.044, 0.009 + app.browWeight * 0.01, 0.012, app.hairColor), s * eyeX, eyeY + 0.032, eyeZ, 0, 0, s * -0.1); }
+  at('head', box(0.052, 0.013, 0.012, app.lips), 0, hs[1] * 0.26, eyeZ);
   if (app.facialHair !== 'none' && (app.age === 'adult' || app.age === 'elder')) {
     const fh = app.facialHair; const c = app.hairColor;
     if (fh === 'moustache' || fh === 'full-beard') at('head', box(0.07, 0.015, 0.02, c), 0, hs[1] * 0.32, eyeZ);
@@ -113,24 +112,24 @@ export function buildCharacter(app: Appearance): CharacterModel {
   const armCol = sleeves === 'long' ? topCol : sleeves === 'short' ? topCol : skin;
   for (const side of ['L', 'R'] as const) {
     const ua = `upperArm${side}` as BoneName, fa = `forearm${side}` as BoneName, h = `hand${side}` as BoneName;
-    at(ua, sphere(bw(0.065), 0, sleeves === 'none' ? skin : topCol), 0, 0.0, 0);
-    at(ua, taperedBox(bw(0.11), 0.26, bw(0.1), 0.85, 0.85, armCol), 0, -0.14, 0);
-    at(fa, sphere(0.045, 0, sleeves === 'long' ? topCol : skin), 0, 0, 0);
-    at(fa, taperedBox(0.085, 0.25, 0.08, 0.8, 0.8, sleeves === 'long' ? topCol : skin), 0, -0.13, 0);
-    at(h, taperedBox(0.07, 0.11, 0.035, 0.85, 1, skin), 0, -0.06, 0);
-    at(h, box(0.025, 0.05, 0.03, skin), side === 'L' ? -0.045 : 0.045, -0.03, 0.01);
+    at(ua, sphere(bw(0.07), 1, sleeves === 'none' ? skin : topCol), 0, 0.0, 0);
+    at(ua, softBox(bw(0.115), 0.28, bw(0.105), 0.84, 0.84, armCol, 0.8), 0, -0.14, 0);
+    at(fa, sphere(0.048, 1, sleeves === 'long' ? topCol : skin), 0, 0, 0);
+    at(fa, softBox(0.09, 0.26, 0.085, 0.8, 0.8, sleeves === 'long' ? topCol : skin, 0.8), 0, -0.13, 0);
+    at(h, softBox(0.078, 0.12, 0.045, 0.85, 1, skin, 0.6), 0, -0.065, 0);
+    at(h, softBox(0.028, 0.055, 0.034, 1, 1, skin, 0.8, 1), side === 'L' ? -0.05 : 0.05, -0.035, 0.01);
   }
   // legs
   const upperCol = legLen === 'skirt' || legLen === 'dress' ? skin : legCol;
   const lowerCol = legLen === 'long' ? legCol : skin;
   for (const side of ['L', 'R'] as const) {
     const ul = `upperLeg${side}` as BoneName, ll = `lowerLeg${side}` as BoneName, f = `foot${side}` as BoneName;
-    at(ul, taperedBox(bw(0.15), 0.44, bw(0.15), 0.8, 0.85, legLen === 'shorts' ? legCol : upperCol), 0, -0.22, 0);
-    at(ll, sphere(0.06, 0, legLen === 'long' ? legCol : skin), 0, 0, 0);
-    at(ll, taperedBox(0.12, 0.42, 0.12, 0.75, 0.8, lowerCol), 0, -0.22, 0);
-    if (shoes?.boots) at(ll, box(0.13, 0.16, 0.13, shoeCol), 0, -0.37, 0);
-    at(f, taperedBox(0.1, 0.08, 0.26, 1.05, 1, shoeCol), 0, 0.04 + (shoes?.heels ? 0.03 : 0), 0.06);
-    at(f, box(0.105, 0.025, 0.27, shoeSec), 0, 0.01, 0.06);
+    at(ul, softBox(bw(0.155), 0.46, bw(0.155), 0.8, 0.85, legLen === 'shorts' ? legCol : upperCol, 0.7), 0, -0.22, 0);
+    at(ll, sphere(0.062, 1, legLen === 'long' ? legCol : skin), 0, 0, 0);
+    at(ll, softBox(0.125, 0.44, 0.125, 0.75, 0.8, lowerCol, 0.75), 0, -0.22, 0);
+    if (shoes?.boots) at(ll, softBox(0.135, 0.17, 0.135, 1, 1, shoeCol, 0.4), 0, -0.37, 0);
+    at(f, softBox(0.105, 0.085, 0.27, 1.05, 1, shoeCol, 0.6), 0, 0.045 + (shoes?.heels ? 0.03 : 0), 0.06);
+    at(f, softBox(0.11, 0.03, 0.28, 1, 1, shoeSec, 0.5, 1), 0, 0.012, 0.06);
   }
   // merge into skinned geometry
   const geos: THREE.BufferGeometry[] = []; const boneIdx: number[] = [];
@@ -142,7 +141,7 @@ export function buildCharacter(app: Appearance): CharacterModel {
   let cursor = 0;
   for (let i = 0; i < counts.length; i++) { for (let v = 0; v < counts[i]; v++) { si[(cursor + v) * 4] = boneIdx[i]; sw[(cursor + v) * 4] = 1; } cursor += counts[i]; }
   merged.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); merged.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
-  const mesh = new THREE.SkinnedMesh(merged, MAT.character);
+  const mesh = new THREE.SkinnedMesh(merged, MAT.characterSmooth);
   mesh.castShadow = true; mesh.receiveShadow = false; mesh.frustumCulled = false;
   const skeleton = new THREE.Skeleton(BONES.map((n) => bones[n]));
   mesh.add(bones.hips); mesh.updateMatrixWorld(true); mesh.bind(skeleton);
@@ -158,19 +157,20 @@ export function buildCharacter(app: Appearance): CharacterModel {
 }
 
 function headSize(shape: HeadShape): [number, number, number, number] { // w, h, d, topTaper
+  const k = 1.08; // slightly oversized heads: the soft, stylised proportions of the art references
   switch (shape) {
-    case 'square': return [0.2, 0.24, 0.21, 1.0];
-    case 'round': return [0.21, 0.23, 0.21, 0.9];
-    case 'long': return [0.18, 0.27, 0.2, 0.95];
-    case 'heart': return [0.2, 0.24, 0.2, 1.15];
-    case 'diamond': return [0.19, 0.25, 0.2, 0.85];
-    default: return [0.19, 0.245, 0.205, 0.95];
+    case 'square': return [0.2 * k, 0.24 * k, 0.21 * k, 1.0];
+    case 'round': return [0.21 * k, 0.23 * k, 0.21 * k, 0.92];
+    case 'long': return [0.18 * k, 0.27 * k, 0.2 * k, 0.95];
+    case 'heart': return [0.2 * k, 0.24 * k, 0.2 * k, 1.15];
+    case 'diamond': return [0.19 * k, 0.25 * k, 0.2 * k, 0.86];
+    default: return [0.19 * k, 0.245 * k, 0.205 * k, 0.95];
   }
 }
 
 function hairGeometry(style: HairStyle, color: string, hs: [number, number, number, number]): THREE.BufferGeometry[] {
   const w = hs[0], h = hs[1], d = hs[2]; const out: THREE.BufferGeometry[] = [];
-  const cap = (extra: number, back: number, top: number) => { const g = taperedBox(w + extra, top, d + extra, 0.9, 0.9, color); g.translate(0, h / 2 - top / 2 + 0.012, -back / 2); out.push(g); };
+  const cap = (extra: number, back: number, top: number) => { const g = softBox(w + extra, top + 0.02, d + extra, 0.88, 0.88, color, 0.55, 2); g.translate(0, h / 2 - top / 2 + 0.014, -back / 2); out.push(g); };
   switch (style) {
     case 'none': break;
     case 'buzz': cap(0.006, 0, 0.09); break;
@@ -195,8 +195,8 @@ function hairGeometry(style: HairStyle, color: string, hs: [number, number, numb
 function hatMesh(hat: ClothingItem, hs: [number, number, number, number]): THREE.Object3D {
   const w = hs[0], h = hs[1], d = hs[2]; const c = hat.primary, s = hat.secondary; let g: THREE.BufferGeometry | null = null;
   switch (hat.hatShape) {
-    case 'cap': g = merge([taperedBox(w + 0.03, 0.08, d + 0.03, 0.85, 0.85, c).translate(0, h + 0.02, 0), box(w * 0.9, 0.012, 0.09, s).translate(0, h - 0.01, d / 2 + 0.05)]); break;
-    case 'beanie': g = merge([taperedBox(w + 0.035, 0.12, d + 0.035, 0.75, 0.75, c).translate(0, h + 0.03, 0), sphere(0.03, 0, s, 0, h + 0.1, 0)]); break;
+    case 'cap': g = merge([softBox(w + 0.03, 0.09, d + 0.03, 0.85, 0.85, c, 0.7, 2).translate(0, h - 0.005, 0), box(w * 0.9, 0.012, 0.09, s).translate(0, h - 0.01, d / 2 + 0.05)]); break;
+    case 'beanie': g = merge([softBox(w + 0.035, 0.13, d + 0.035, 0.78, 0.78, c, 0.7, 2).translate(0, h - 0.005, 0), sphere(0.03, 0, s, 0, h + 0.075, 0)]); break;
     case 'fedora': g = merge([cylinder(w * 0.5, w * 0.55, 0.1, 8, c, 0, h + 0.04, 0), cylinder(w * 0.95, w * 0.95, 0.012, 10, c, 0, h - 0.005, 0), cylinder(w * 0.57, w * 0.57, 0.025, 8, s, 0, h + 0.01, 0)]); break;
     case 'helmet': g = merge([sphere(w * 0.62, 1, c, 0, h - 0.03, 0, 1, 1.05, 1.05), box(w + 0.04, 0.02, 0.06, s).translate(0, h - 0.07, d / 2 + 0.03)]); break;
     case 'police': g = merge([cylinder(w * 0.52, w * 0.55, 0.08, 8, c, 0, h + 0.03, 0), box(w * 0.9, 0.012, 0.08, '#1a1a1d').translate(0, h - 0.01, d / 2 + 0.04), box(0.03, 0.03, 0.01, s).translate(0, h + 0.03, d / 2 + 0.005)]); break;
@@ -204,9 +204,13 @@ function hatMesh(hat: ClothingItem, hs: [number, number, number, number]): THREE
     case 'straw': g = merge([cylinder(w * 0.5, w * 0.55, 0.08, 8, c, 0, h + 0.03, 0), cylinder(w * 1.2, w * 1.2, 0.012, 10, c, 0, h - 0.005, 0), cylinder(w * 0.56, w * 0.56, 0.02, 8, s, 0, h, 0)]); break;
     case 'crown': g = merge([cylinder(w * 0.5, w * 0.5, 0.06, 6, c, 0, h + 0.02, 0), ...[0, 1, 2, 3, 4, 5].map((i) => cone(0.02, 0.05, 4, c, Math.sin(i) * w * 0.48, h + 0.07, Math.cos(i) * w * 0.48))]); break;
     case 'hardhat': g = merge([sphere(w * 0.6, 1, c, 0, h - 0.02, 0, 1, 0.9, 1.05), cylinder(w * 0.7, w * 0.7, 0.012, 10, c, 0, h - 0.04, 0)]); break;
-    case 'headscarf': g = merge([taperedBox(w + 0.035, 0.1, d + 0.035, 0.8, 0.8, c).translate(0, h + 0.02, 0), taperedBox(w + 0.03, 0.14, 0.04, 0.9, 1, c).translate(0, h / 2 - 0.1, -d / 2 - 0.015), box(0.05, 0.03, 0.02, s).translate(0, h / 2 - 0.1, -d / 2 - 0.035)]); break;
+    case 'headscarf': g = merge([
+      softBox(w + 0.035, 0.07, d + 0.035, 0.8, 0.8, c, 0.7, 2).translate(0, h + 0.005, 0), // crown
+      box(0.03, 0.16, d * 0.85, c).translate(-(w / 2 + 0.012), h - 0.1, -0.02), box(0.03, 0.16, d * 0.85, c).translate(w / 2 + 0.012, h - 0.1, -0.02), // wraps over the ears
+      taperedBox(w + 0.03, 0.22, 0.04, 0.9, 1, c).translate(0, h - 0.14, -d / 2 - 0.015), box(0.05, 0.03, 0.025, s).translate(0, h - 0.17, -d / 2 - 0.03) // drape and knot
+    ]); break;
     case 'beret': g = merge([cylinder(w * 0.5, w * 0.58, 0.06, 8, c, 0, h + 0.015, -0.01).rotateZ(0.15), sphere(0.012, 0, s, 0, h + 0.05, 0)]); break;
-    case 'cowboy': g = merge([taperedBox(w * 0.9, 0.09, d * 0.9, 0.85, 0.75, c).translate(0, h + 0.035, 0), box(w * 1.5, 0.012, d * 1.3, c).translate(0, h - 0.005, 0), box(w * 0.95, 0.02, d * 0.95, s).translate(0, h + 0.005, 0)]); break;
+    case 'cowboy': g = merge([softBox(w * 0.9, 0.1, d * 0.9, 0.85, 0.75, c, 0.5, 2).translate(0, h + 0.035, 0), box(w * 1.5, 0.012, d * 1.3, c).translate(0, h - 0.005, 0), box(w * 0.95, 0.02, d * 0.95, s).translate(0, h + 0.005, 0)]); break;
   }
   const m = new THREE.Mesh(g ?? new THREE.BufferGeometry(), MAT.character); m.castShadow = true; m.position.y = -0.0; return m;
 }
@@ -227,7 +231,7 @@ function glassesMesh(gl: ClothingItem, hs: [number, number, number, number]): TH
 function accessoryMesh(acc: ClothingItem, bw: (v: number) => number): [THREE.Object3D, BoneName] | null {
   const c = acc.primary, s = acc.secondary; let g: THREE.BufferGeometry | null = null; let bone: BoneName = 'chest';
   switch (acc.accessoryShape) {
-    case 'backpack': g = merge([taperedBox(bw(0.26), 0.32, 0.12, 0.9, 0.8, c).translate(0, 0.1, -bw(0.19)), box(bw(0.2), 0.1, 0.06, s).translate(0, 0.02, -bw(0.26)), box(0.03, 0.3, 0.02, s).translate(bw(0.1), 0.12, -bw(0.1)), box(0.03, 0.3, 0.02, s).translate(-bw(0.1), 0.12, -bw(0.1))]); break;
+    case 'backpack': g = merge([softBox(bw(0.26), 0.32, 0.12, 0.9, 0.8, c, 0.35, 2).translate(0, 0.1, -bw(0.19)), box(bw(0.2), 0.1, 0.06, s).translate(0, 0.02, -bw(0.26)), box(0.03, 0.3, 0.02, s).translate(bw(0.1), 0.12, -bw(0.1)), box(0.03, 0.3, 0.02, s).translate(-bw(0.1), 0.12, -bw(0.1))]); break;
     case 'bag': g = merge([box(0.16, 0.14, 0.06, c).translate(bw(0.22), -0.2, 0), box(0.012, 0.42, 0.012, s).translate(bw(0.2), 0.08, 0.05).rotateZ(0.3)]); bone = 'chest'; break;
     case 'scarf': g = merge([withColor(facet(new THREE.TorusGeometry(bw(0.11), 0.035, 5, 8)), c).rotateX(Math.PI / 2).translate(0, 0.25, 0), box(0.06, 0.22, 0.03, s).translate(0.05, 0.1, bw(0.13))]); break;
     case 'watch': g = merge([box(0.075, 0.025, 0.07, s).translate(0, -0.23, 0), box(0.03, 0.028, 0.03, c).translate(0, -0.23, 0.042)]); bone = 'forearmL'; break;

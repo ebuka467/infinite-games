@@ -113,6 +113,8 @@ export const LOCATIONS: Location[] = [
   { id: 'ny-metro', name: 'Skyline Station', district: 'ny-quarter', x: 1300, z: -620, kind: 'transit', building: 'station' },
   { id: 'ny-subway', name: 'Southside subway entrance', district: 'ny-quarter', x: 1560, z: -440, kind: 'transit' },
   { id: 'broadcast-tower', name: 'Downtown broadcast tower', district: 'ny-quarter', x: 1900, z: -900, kind: 'landmark', building: 'mast' },
+  { id: 'founders-fountain', name: 'Founders’ Fountain', district: 'capital', x: 0, z: -60, kind: 'landmark', building: 'monument' },
+  { id: 'skyline-obelisk', name: 'Skyline Obelisk', district: 'ny-quarter', x: 1500, z: -760, kind: 'landmark', building: 'monument' },
   { id: 'ny-apartments', name: 'Southside apartments', district: 'ny-quarter', x: 1240, z: -1080, kind: 'home', building: 'apartments' },
   { id: 'ny-safehouse', name: 'Blown safehouse', district: 'ny-quarter', x: 1840, z: -1180, kind: 'story', building: 'apartments' },
   { id: 'ny-chopshop', name: 'Hudson alley chop shop', district: 'ny-quarter', x: 1960, z: -620, kind: 'work', building: 'garage' },

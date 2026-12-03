@@ -117,7 +117,7 @@ export class Game {
     this.water = new Water(); this.scene.add(this.water.group);
     this.input.attach(this.canvas);
     this.camera = new GameCamera(this.physics, window.innerWidth / window.innerHeight);
-    const startY = this.terrain.heightAt(PLAYER_START.x, PLAYER_START.z) + 0.2;
+    const startY = this.terrain.groundAt(PLAYER_START.x, PLAYER_START.z) + 0.2;
     this.player = new Player(this.physics, this.terrain, appearance ?? defaultAppearance(), PLAYER_START.x, startY, PLAYER_START.z);
     this.player.heading = PLAYER_START.heading ?? 0; this.camera.yaw = this.player.heading + Math.PI;
     this.scene.add(this.player.group);

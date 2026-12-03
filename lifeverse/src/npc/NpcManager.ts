@@ -183,7 +183,7 @@ export class NpcManager implements GameSystem {
       if (this.npcs.some((n) => n.position.distanceToSquared(this.tmp.set(node.x, 0, node.z).setY(n.position.y)) < 6 * 6)) continue;
       const person = pool[Math.floor(Math.random() * pool.length)]; if (this.byPerson.has(person.id)) continue;
       const route: Route = { profile: pick.p, s: node.s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: pick.p.halfWidth + 1.4 + Math.random() * 1.4 };
-      const pos = this.routePoint(route); const y = g.terrain.heightAt(pos.x, pos.z);
+      const pos = this.routePoint(route); const y = g.terrain.groundAt(pos.x, pos.z);
       if (y < 0.5) continue; // not in the sea
       const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
       return;
@@ -229,7 +229,7 @@ export class NpcManager implements GameSystem {
         const mx = tx - n.position.x, mz = tz - n.position.z; const md = Math.hypot(mx, mz);
         if (md > 0.02) n.heading = dampAngle(n.heading, Math.atan2(mx, mz), 8, dt);
         n.position.x = tx; n.position.z = tz;
-        const gy = terrain.heightAt(tx, tz); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        const gy = terrain.groundAt(tx, tz); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
         if (n.stateTimer <= 0) {
           n.stateTimer = 5 + Math.random() * 6;
           const roll = Math.random();
@@ -241,7 +241,7 @@ export class NpcManager implements GameSystem {
       } else if (n.state === 'flee') {
         const dx = n.position.x - p.position.x, dz = n.position.z - p.position.z; const d = Math.hypot(dx, dz) || 1;
         n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 6, dt); n.speed += (4.2 - n.speed) * Math.min(1, dt * 3);
-        n.position.x += Math.sin(n.heading) * n.speed * dt; n.position.z += Math.cos(n.heading) * n.speed * dt; const gy = terrain.heightAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        n.position.x += Math.sin(n.heading) * n.speed * dt; n.position.z += Math.cos(n.heading) * n.speed * dt; const gy = terrain.groundAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
         n.stateTimer -= dt; if (n.stateTimer <= 0 && n.route) { n.state = 'wander'; this.resnap(n); }
       } else if (n.state === 'pursue') {
         // officers on foot: close on the player and stop an arm's length away
@@ -249,7 +249,7 @@ export class NpcManager implements GameSystem {
         n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 7, dt);
         const want = d > 1.6 ? (d > 6 ? 5.2 : 2.4) : 0; n.speed += (want - n.speed) * Math.min(1, dt * 4);
         const step = Math.min(n.speed * dt, Math.max(0, d - 1.3));
-        n.position.x += (dx / d) * step; n.position.z += (dz / d) * step; const gy = terrain.heightAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        n.position.x += (dx / d) * step; n.position.z += (dz / d) * step; const gy = terrain.groundAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
       } else if (n.state === 'stunned') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 3; } }
       else if (n.state === 'down') { n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = 'flee'; n.stateTimer = 6; n.animator.play('idle', 0.4); } }
       else if (n.state === 'talk') { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 6, dt); n.speed = 0; }

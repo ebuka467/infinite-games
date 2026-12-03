@@ -15,6 +15,10 @@ export interface RoadProfile { road: Road; nodes: { x: number; z: number; y: num
 interface Segment { profile: RoadProfile; i: number; ax: number; az: number; bx: number; bz: number; ay: number; by: number; len: number; nx: number; nz: number; /** effective earthwork shoulder (grows with cut/fill depth) */ sh: number }
 
 const GRID = 256;
+/** Pavement-height verge either side of a road: wider than the 4 m render lattice, so no terrain triangle can poke through a road on a cross-slope. */
+const FLAT_VERGE = 4.5;
+/** Render/physics lattice spacing of the near terrain LOD (CHUNK 256 / res 64). */
+const LATTICE = 4;
 
 export class Terrain {
   readonly roadProfiles: RoadProfile[] = [];
@@ -163,7 +167,7 @@ export class Terrain {
       // cut/fill: the steeper the terrain under the road, the wider the embankment / cutting slope (≤ ~35°)
       const lift = Math.max(Math.abs(a.y - this.withPlateaus(a.x, a.z)), Math.abs(b.y - this.withPlateaus(b.x, b.z)));
       const sh = Math.max(p.shoulder, Math.min(30, lift * 1.5));
-      const infl = p.halfWidth + sh + 2;
+      const infl = p.halfWidth + FLAT_VERGE + sh + 2;
       const seg: Segment = { profile: p, i, ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, len, nx: (b.x - a.x) / len, nz: (b.z - a.z) / len, sh };
       const minX = Math.min(a.x, b.x) - infl, maxX = Math.max(a.x, b.x) + infl, minZ = Math.min(a.z, b.z) - infl, maxZ = Math.max(a.z, b.z) + infl;
       for (let cx = Math.floor(minX / GRID); cx <= Math.floor(maxX / GRID); cx++) for (let cz = Math.floor(minZ / GRID); cz <= Math.floor(maxZ / GRID); cz++) {
@@ -252,7 +256,7 @@ export class Terrain {
         const t = clamp(((x - sg.ax) * sg.nx + (z - sg.az) * sg.nz) / sg.len, 0, 1);
         const px = sg.ax + sg.nx * sg.len * t, pz = sg.az + sg.nz * sg.len * t;
         const dist = Math.hypot(x - px, z - pz);
-        const hw = sg.profile.halfWidth, sh = sg.sh;
+        const hw = sg.profile.halfWidth + FLAT_VERGE, sh = sg.sh;
         if (dist > hw + sh) continue;
         const w = 1 - smoothstep(hw, hw + sh, dist);
         const y = lerp(sg.ay, sg.by, t);
@@ -293,6 +297,29 @@ export class Terrain {
       if (Math.abs(lx) <= lot.hw + margin && Math.abs(lz) <= lot.hd + margin) return lot;
     }
     return null;
+  }
+
+  /**
+   * Height of the rendered (and collidable) ground surface: bilinear-free replica of the near-LOD chunk mesh,
+   * i.e. the 4 m lattice triangulated with the same diagonal rule as ChunkBuilder. Characters stand on this,
+   * never on the analytic `heightAt`, so feet neither float above nor sink into the visible ground.
+   */
+  groundAt(x: number, z: number): number {
+    const x0 = Math.floor(x / LATTICE) * LATTICE, z0 = Math.floor(z / LATTICE) * LATTICE;
+    const u = (x - x0) / LATTICE, v = (z - z0) / LATTICE;
+    const a = this.latticeHeight(x0, z0), b = this.latticeHeight(x0 + LATTICE, z0), c = this.latticeHeight(x0, z0 + LATTICE), d = this.latticeHeight(x0 + LATTICE, z0 + LATTICE);
+    if (Math.abs(a - d) <= Math.abs(b - c)) { // diagonal a–d
+      return u >= v ? a + (b - a) * u + (d - b) * v : a + (c - a) * v + (d - c) * u;
+    }
+    // diagonal b–c
+    return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+  }
+  private latticeCache = new Map<number, number>();
+  private latticeHeight(x: number, z: number): number {
+    const k = (x / LATTICE + 4096) * 8192 + (z / LATTICE + 4096);
+    let v = this.latticeCache.get(k);
+    if (v === undefined) { v = this.heightAt(x, z); if (this.latticeCache.size > 200000) this.latticeCache.clear(); this.latticeCache.set(k, v); }
+    return v;
   }
 
   /** Cached height on a 1 m lattice for frequent gameplay queries. */

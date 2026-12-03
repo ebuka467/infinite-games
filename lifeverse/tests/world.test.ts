@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { Terrain } from '../src/world/Terrain';
 import { buildCityPlan } from '../src/world/CityPlan';
-import { LOCATIONS, LAKES, SEA_LEVEL, DISTRICTS, allRoads } from '../src/world/WorldMap';
+import { LOCATIONS, LAKES, SEA_LEVEL, DISTRICTS, allRoads, ROAD_WIDTH, RAILS } from '../src/world/WorldMap';
+import { frontDoor } from '../src/world/CityPlan';
+import { buildChunk } from '../src/world/ChunkBuilder';
+import { Rng } from '../src/core/Random';
 
 const plan = buildCityPlan();
 const terrain = new Terrain(plan);
@@ -44,5 +47,51 @@ describe('world geography', () => {
   });
   it('district centres are above sea level', () => {
     for (const d of DISTRICTS) if (d.id !== 'highway') expect(terrain.heightAt(d.x, d.z), d.id).toBeGreaterThan(SEA_LEVEL);
+  });
+  it('no building stands on a road or railway (stations and yard sheds straddle the track on purpose)', () => {
+    const segs: { ax: number; az: number; bx: number; bz: number; half: number; id: string }[] = [];
+    for (const r of allRoads()) for (let i = 0; i + 1 < r.points.length; i++) segs.push({ ax: r.points[i][0], az: r.points[i][1], bx: r.points[i + 1][0], bz: r.points[i + 1][1], half: ROAD_WIDTH[r.cls] / 2, id: r.id });
+    for (const r of RAILS) for (let i = 0; i + 1 < r.points.length; i++) segs.push({ ax: r.points[i][0], az: r.points[i][1], bx: r.points[i + 1][0], bz: r.points[i + 1][1], half: 3, id: 'rail:' + r.id });
+    const offenders: string[] = [];
+    for (const b of plan.buildings) {
+      if (b.type.id === 'station' || b.district === 'rail-yard') continue;
+      const c = Math.cos(b.rot), s = Math.sin(b.rot); let worst = 0, road = '';
+      for (let i = 0; i <= 8; i++) {
+        const t = -1 + i / 4;
+        for (const [lx, lz] of [[t * b.hw, -b.hd], [t * b.hw, b.hd], [-b.hw, t * b.hd], [b.hw, t * b.hd]]) {
+          const x = b.x + lx * c + lz * s, z = b.z - lx * s + lz * c;
+          for (const sg of segs) {
+            if (Math.min(sg.ax, sg.bx) - 30 > x || Math.max(sg.ax, sg.bx) + 30 < x || Math.min(sg.az, sg.bz) - 30 > z || Math.max(sg.az, sg.bz) + 30 < z) continue;
+            const vx = sg.bx - sg.ax, vz = sg.bz - sg.az, l2 = vx * vx + vz * vz || 1; const u = Math.max(0, Math.min(1, ((x - sg.ax) * vx + (z - sg.az) * vz) / l2));
+            const over = sg.half - Math.hypot(x - sg.ax - vx * u, z - sg.az - vz * u); if (over > worst) { worst = over; road = sg.id; }
+          }
+        }
+      }
+      if (worst > 0.1) offenders.push(`${b.id} ${worst.toFixed(1)} m into ${road}`);
+    }
+    expect(offenders, offenders.slice(0, 10).join('; ')).toEqual([]);
+  });
+  it('grid-district buildings face their street and keep a pavement between door and kerb', () => {
+    let checked = 0;
+    for (const b of plan.buildings) {
+      const d = DISTRICTS.find((x) => x.id === b.district)!; if (!d.grid || b.locationId) continue;
+      const fd = frontDoor(b); const r = terrain.roadAt(fd.outsideX, fd.outsideZ);
+      expect(r, `${b.id} has no street in front of its door`).not.toBeNull();
+      expect(r!.dist, `${b.id} door sits on the carriageway`).toBeGreaterThan(r!.profile.halfWidth - 0.01);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(3000);
+  });
+  it('the gameplay ground replicates the rendered near-LOD mesh exactly', () => {
+    for (const [cx, cz] of [[10, 23], [18, 18], [23, 14], [12, 12]]) {
+      const d = buildChunk(terrain, cx, cz, 64, false); const n = 65;
+      const P = d.positions, I = d.indices; const rng = new Rng(`ground:${cx},${cz}`);
+      for (let k = 0; k < 60; k++) {
+        const tri = rng.int(0, 64 * 64 * 2 - 1); const i0 = I[tri * 3], i1 = I[tri * 3 + 1], i2 = I[tri * 3 + 2]; if (Math.max(i0, i1, i2) >= n * n) continue;
+        let u = rng.next(), v = rng.next(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+        const x = P[i0 * 3] * w + P[i1 * 3] * u + P[i2 * 3] * v, y = P[i0 * 3 + 1] * w + P[i1 * 3 + 1] * u + P[i2 * 3 + 1] * v, z = P[i0 * 3 + 2] * w + P[i1 * 3 + 2] * u + P[i2 * 3 + 2] * v;
+        expect(Math.abs(terrain.groundAt(x, z) - y), `chunk ${cx},${cz} at ${x.toFixed(1)},${z.toFixed(1)}`).toBeLessThan(1e-3);
+      }
+    }
   });
 });

@@ -65,7 +65,7 @@ export class MissionCtx {
   frontOf(p: { x: number; y: number; z: number; rot: number }, dist = 0.7) { return { x: p.x + Math.sin(p.rot) * dist, y: p.y, z: p.z + Math.cos(p.rot) * dist }; }
   roomCentre(kind: string, floor?: number) { const r = this.layout.rooms.find((q) => q.kind === kind && (floor === undefined || q.floor === floor)); return r ? this.world((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, r.floor) : null; }
   /** Front-door spots: just inside and just outside, and the heading that looks into the house. */
-  door() { const b = this.home; const inside = this.world(0, this.layout.hd - 1.2); const outside = this.world(0, this.layout.hd + 2.0); const ground = this.game.terrain.heightAt(outside.x, outside.z); return { inside, outside: { ...outside, y: Math.max(outside.y, ground + 0.3) }, headingIn: b.rot + Math.PI, headingOut: b.rot }; }
+  door() { const b = this.home; const inside = this.world(0, this.layout.hd - 1.2); const outside = this.world(0, this.layout.hd + 2.0); const ground = this.game.terrain.groundAt(outside.x, outside.z); return { inside, outside: { ...outside, y: Math.max(outside.y, ground + 0.3) }, headingIn: b.rot + Math.PI, headingOut: b.rot }; }
 
   /* ───── flow ───── */
   check() { if (this.aborted) throw new MissionAbort(this.aborted); }
@@ -223,7 +223,7 @@ export class StorySystem implements GameSystem {
     const panel = new Panel(g.uiRoot, g.input, `${m.code} · ${m.title}`, 'Mission failed');
     panel.text(reason === 'quit' ? 'You can start again from the marker any time.' : 'Retry from the last checkpoint, or go back to free roam and come back later.');
     panel.actions([
-      { label: 'Retry from checkpoint', primary: true, onClick: () => { panel.close(); const t = m.trigger({ game: g, story: this }); if (t) { const y = g.terrain.heightAt(t.x, t.z) + 0.3; g.player.teleport(t.x, y, t.z, g.player.heading); } void this.begin(m); } },
+      { label: 'Retry from checkpoint', primary: true, onClick: () => { panel.close(); const t = m.trigger({ game: g, story: this }); if (t) { const y = g.terrain.groundAt(t.x, t.z) + 0.3; g.player.teleport(t.x, y, t.z, g.player.heading); } void this.begin(m); } },
       { label: 'Free roam', onClick: () => { panel.close(); delete this.progress.checkpoints[m.id]; } }
     ]);
     this.card = panel;

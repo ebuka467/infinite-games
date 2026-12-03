@@ -22,7 +22,7 @@ export interface CityPlanData { buildings: PlacedBuilding[]; lots: Lot[]; plazas
 
 const SIDEWALK = 3.2;
 /** Structures that stand in water or on legs never terrace the ground. */
-const NO_LOT = new Set(['pier', 'pier-small', 'crane', 'mast', 'dock', 'lighthouse']);
+const NO_LOT = new Set(['pier', 'pier-small', 'crane', 'mast', 'dock', 'lighthouse', 'monument']);
 
 function nearestRoadFacing(x: number, z: number, roads: Road[]): { rot: number; dist: number; px: number; pz: number; half: number } {
   let best = { rot: 0, dist: Infinity, px: x, pz: z, half: 0 };
@@ -110,43 +110,74 @@ export function buildCityPlan(): CityPlanData {
     const rot = loc.rot ?? facing.rot;
     place(type, district, loc.x, loc.z, rot, new Rng(loc.id), loc.name, loc.id);
   }
-  // arterial roads and railways cut diagonally through the district grids: nothing may be built on them
-  const corridors: { pts: [number, number][]; half: number }[] = [...allRoadsList.filter((r) => !r.id.includes('-ns-') && !r.id.includes('-ew-')).map((r) => ({ pts: r.points, half: ROAD_WIDTH[r.cls] / 2 + 2.5 })), ...RAILS.map((r) => ({ pts: r.points, half: 5.5 })), ...CANALS.map((pts) => ({ pts, half: CANAL_WIDTH / 2 + 1.5 }))];
+  // every road and railway is a corridor nothing may be built on (grid streets of a neighbouring district included);
+  // segments are bucketed in 100 m cells so the thousands of lot candidates stay cheap to test
+  const CELL = 100; const corridorCells = new Map<string, { ax: number; az: number; bx: number; bz: number; half: number }[]>();
+  const addCorridor = (pts: [number, number][], half: number) => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const seg = { ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], half };
+      const x0 = Math.floor((Math.min(seg.ax, seg.bx) - half - 40) / CELL), x1 = Math.floor((Math.max(seg.ax, seg.bx) + half + 40) / CELL);
+      const z0 = Math.floor((Math.min(seg.az, seg.bz) - half - 40) / CELL), z1 = Math.floor((Math.max(seg.az, seg.bz) + half + 40) / CELL);
+      for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const k = `${cx},${cz}`; const arr = corridorCells.get(k); if (arr) arr.push(seg); else corridorCells.set(k, [seg]); }
+    }
+  };
+  for (const r of allRoadsList) addCorridor(r.points, ROAD_WIDTH[r.cls] / 2 + (r.cls === 'runway' || r.cls === 'taxiway' || r.cls === 'airstrip' ? 6 : 2.5));
+  for (const r of RAILS) addCorridor(r.points, 5.5);
   const pointOnCorridor = (x: number, z: number) => {
-    for (const c of corridors) for (let i = 0; i + 1 < c.pts.length; i++) {
-      const [ax, az] = c.pts[i], [bx, bz] = c.pts[i + 1]; if (Math.min(ax, bx) - 40 > x || Math.max(ax, bx) + 40 < x || Math.min(az, bz) - 40 > z || Math.max(az, bz) + 40 < z) continue;
-      const dx = bx - ax, dz = bz - az; const l2 = dx * dx + dz * dz || 1; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
-      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < c.half) return true;
+    const segs = corridorCells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`); if (!segs) return false;
+    for (const c of segs) {
+      const dx = c.bx - c.ax, dz = c.bz - c.az; const l2 = dx * dx + dz * dz || 1; const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / l2));
+      if (Math.hypot(x - c.ax - dx * t, z - c.az - dz * t) < c.half) return true;
     }
     return false;
   };
-  /** footprint (rotated rectangle) sampled at centre, corners and edge midpoints */
+  /** footprint (rotated rectangle) sampled at the centre and every ~3 m around the perimeter */
   const onCorridor = (x: number, z: number, hw: number, hd: number, rot: number) => {
     const c = Math.cos(rot), s = Math.sin(rot);
-    for (const [lx, lz] of [[0, 0], [hw, hd], [-hw, hd], [hw, -hd], [-hw, -hd], [0, hd], [0, -hd], [hw, 0], [-hw, 0]]) {
-      if (pointOnCorridor(x + lx * c + lz * s, z - lx * s + lz * c)) return true;
-    }
+    if (pointOnCorridor(x, z)) return true;
+    const nw = Math.max(2, Math.ceil(hw * 2 / 3)), nd = Math.max(2, Math.ceil(hd * 2 / 3));
+    for (let i = 0; i <= nw; i++) { const lx = -hw + (2 * hw * i) / nw; for (const lz of [-hd, hd]) if (pointOnCorridor(x + lx * c + lz * s, z - lx * s + lz * c)) return true; }
+    for (let j = 1; j < nd; j++) { const lz = -hd + (2 * hd * j) / nd; for (const lx of [-hw, hw]) if (pointOnCorridor(x + lx * c + lz * s, z - lx * s + lz * c)) return true; }
     return false;
   };
+  /** Separating-axis test for two rotated footprints grown by `margin` (true = they overlap). */
+  const rectsOverlap = (ax: number, az: number, ahw: number, ahd: number, arot: number, bx: number, bz: number, bhw: number, bhd: number, brot: number, margin: number) => {
+    const axes: [number, number][] = [[Math.cos(arot), -Math.sin(arot)], [Math.sin(arot), Math.cos(arot)], [Math.cos(brot), -Math.sin(brot)], [Math.sin(brot), Math.cos(brot)]];
+    const cornersOf = (x: number, z: number, hw: number, hd: number, rot: number) => { const c = Math.cos(rot), sn = Math.sin(rot); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => [x + sx * hw * c + sz * hd * sn, z - sx * hw * sn + sz * hd * c]); };
+    const A = cornersOf(ax, az, ahw + margin, ahd + margin, arot), B = cornersOf(bx, bz, bhw, bhd, brot);
+    for (const [ux, uz] of axes) {
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (const [px, pz] of A) { const d = px * ux + pz * uz; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+      for (const [px, pz] of B) { const d = px * ux + pz * uz; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+      if (a1 < b0 || b1 < a0) return false;
+    }
+    return true;
+  };
+  const specialCount = () => buildings.filter((b) => b.locationId).length;
+  let nSpecial = 0;
   const overlapsSpecial = (x: number, z: number, hw: number, hd: number, rot = 0) => {
-    for (const b of buildings) {
-      const r = Math.max(b.hw, b.hd) + Math.max(hw, hd) + 4;
-      if (Math.abs(b.x - x) < r && Math.abs(b.z - z) < r) return true;
+    const rad = Math.hypot(hw, hd);
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i]; const margin = i < nSpecial ? 4 : 0.6; // story/landmark buildings keep a generous apron; ordinary neighbours just don't touch
+      const br = Math.hypot(b.hw, b.hd); if (Math.abs(b.x - x) > rad + br + margin || Math.abs(b.z - z) > rad + br + margin) continue;
+      if (rectsOverlap(x, z, hw, hd, rot, b.x, b.z, b.hw, b.hd, b.rot, margin)) return true;
     }
     for (const p of plazas) if (Math.hypot(p.x - x, p.z - z) < p.r + Math.max(hw, hd)) return true;
     if (onCorridor(x, z, hw, hd, rot)) return true;
     return false;
   };
 
+  nSpecial = specialCount();
   // 2. Grid districts: lots around each block.
   for (const d of DISTRICTS) {
     if (!d.grid) continue;
     const rng = new Rng(`plan:${d.id}`);
     const nx = Math.floor((d.hx * 2) / d.grid), nz = Math.floor((d.hz * 2) / d.grid);
-    const streetHalf = ROAD_WIDTH[d.style === 'suburb' || d.style === 'neon' ? 'lane' : 'street'] / 2 + SIDEWALK;
+    const laneCls = d.style === 'suburb' || d.style === 'neon' ? 'lane' : 'street';
+    const halfOf = (k: number) => ROAD_WIDTH[k % 3 === 0 ? 'street' : laneCls] / 2 + SIDEWALK; // every third grid road is a wider street (see districtStreets)
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-      const lx0 = -d.hx + i * d.grid + streetHalf, lx1 = -d.hx + (i + 1) * d.grid - streetHalf;
-      const lz0 = -d.hz + j * d.grid + streetHalf, lz1 = -d.hz + (j + 1) * d.grid - streetHalf;
+      const lx0 = -d.hx + i * d.grid + halfOf(i), lx1 = -d.hx + (i + 1) * d.grid - halfOf(i + 1);
+      const lz0 = -d.hz + j * d.grid + halfOf(j), lz1 = -d.hz + (j + 1) * d.grid - halfOf(j + 1);
       const bw = lx1 - lx0, bd = lz1 - lz0; if (bw < 14 || bd < 14) continue;
       const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
       const blockRng = rng.fork(`${i},${j}`);
@@ -171,8 +202,8 @@ export function buildCityPlan(): CityPlanData {
           if (edge.axis === 'z') { lx = cx + along; lz = cz + edge.sign * ((edge.axis === 'z' ? bd : bw) / 2 - dpt / 2); rotLocal = edge.sign > 0 ? 0 : Math.PI; }
           else { lz = cz + along; lx = cx + edge.sign * (bw / 2 - dpt / 2); rotLocal = edge.sign > 0 ? Math.PI / 2 : -Math.PI / 2; }
           const [wx, wz] = fromDistrictLocal(d, lx, lz);
-          if (!overlapsSpecial(wx, wz, w / 2, dpt / 2, -d.rot + rotLocal) && blockRng.chance(palette.density)) {
-            const b = place({ ...type, d: dpt }, d, wx, wz, -d.rot + rotLocal, blockRng);
+          if (!overlapsSpecial(wx, wz, w / 2, dpt / 2, d.rot + rotLocal) && blockRng.chance(palette.density)) {
+            const b = place({ ...type, d: dpt }, d, wx, wz, d.rot + rotLocal, blockRng);
             if (b) { b.hd = dpt / 2; }
           }
           cursor += w + palette.gap;

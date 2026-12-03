@@ -39,7 +39,7 @@ export class Physics {
   }
   trimesh(vertices: Float32Array, indices: Uint32Array, x = 0, y = 0, z = 0): RAPIER.Collider {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z));
-    return this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL)), body);
+    return this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL)), body);
   }
   removeCollider(c: RAPIER.Collider) { this.tags.delete(c.handle); const body = c.parent(); this.world.removeCollider(c, false); if (body && body.numColliders() === 0 && body.isFixed()) this.world.removeRigidBody(body); }
   removeBody(b: RAPIER.RigidBody) { this.world.removeRigidBody(b); }

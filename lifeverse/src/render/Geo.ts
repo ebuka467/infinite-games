@@ -4,6 +4,7 @@
  * building block or a whole character is a single draw call.
  */
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const _c = new THREE.Color();
@@ -40,6 +41,25 @@ export function taperedBox(w: number, h: number, d: number, taperX: number, tape
   const pos = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) { if (pos.getY(i) > 0) { pos.setX(i, pos.getX(i) * taperX); pos.setZ(i, pos.getZ(i) * taperZ); } }
   pos.needsUpdate = true; g.computeVertexNormals();
+  return withColor(g, color);
+}
+
+/**
+ * Soft rounded box for characters: bevelled corners (RoundedBoxGeometry) with a continuous top taper and smooth
+ * normals, so limbs and torsos read as rounded forms instead of crates. `round` = corner radius as a fraction of
+ * the smallest half-extent (0 = sharp box, 1 = fully capsule-like).
+ */
+export function softBox(w: number, h: number, d: number, taperX: number, taperZ: number, color: string | number, round = 0.5, segments = 2): THREE.BufferGeometry {
+  const r = Math.max(0.001, Math.min(w, h, d) / 2 * Math.min(1, round));
+  const g = new RoundedBoxGeometry(w, h, d, segments, r);
+  const pos = g.attributes.position as THREE.BufferAttribute; const nor = g.attributes.normal as THREE.BufferAttribute;
+  if (taperX !== 1 || taperZ !== 1) {
+    for (let i = 0; i < pos.count; i++) {
+      const t = pos.getY(i) / h + 0.5; // 0 at the bottom, 1 at the top
+      pos.setX(i, pos.getX(i) * (1 + (taperX - 1) * t)); pos.setZ(i, pos.getZ(i) * (1 + (taperZ - 1) * t));
+    }
+    pos.needsUpdate = true; g.computeVertexNormals(); void nor;
+  }
   return withColor(g, color);
 }
 

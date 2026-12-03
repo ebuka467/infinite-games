@@ -14,7 +14,7 @@ type Bucket = { solid: THREE.BufferGeometry[]; marks: THREE.BufferGeometry[] };
 
 const COLORS = {
   highway: '#44474d', avenue: '#3d4046', street: '#3f4247', lane: '#464a50', dirt: '#8a7250', runway: '#5a5d63', taxiway: '#5f6268', airstrip: '#8c7a5a',
-  sidewalk: '#b9b4a8', curb: '#9d998f', deck: '#6d6a66', rail: '#5a5f66', ballast: '#7c7568', sleeper: '#5b4a37', canalWall: '#b6a98c', pier: '#7a776f'
+  sidewalk: '#aaa69b', sidewalkWarm: '#b8ab95', curb: '#8e8a82', deck: '#6d6a66', rail: '#5a5f66', ballast: '#7c7568', sleeper: '#5b4a37', canalWall: '#b6a98c', pier: '#7a776f'
 };
 
 export interface BridgeInfo { x: number; z: number; y: number; length: number }
@@ -62,11 +62,15 @@ export class RoadNetwork {
       const centre = this.pts(p, s, e, lift);
       b.solid.push(ribbon(centre, width, color, 0));
       const d = districtAt(mid.x, mid.z);
-      const urban = d.plateau !== null && (cls === 'street' || cls === 'avenue' || cls === 'lane') && d.style !== 'airport';
+      const urban = (d.plateau !== null || d.style === 'suburb') && (cls === 'street' || cls === 'avenue' || cls === 'lane') && d.style !== 'airport';
       if (urban) {
+        const sidewalk = d.style === 'suburb' ? 2.0 : 2.6; const kerbW = 0.3;
         for (const side of [-1, 1]) {
-          const sw = centre.map((c, k) => { const o = this.offset(p, s + k, side * (p.halfWidth + 1.3)); return [o[0], c[1] + 0.12, o[1]] as [number, number, number]; });
-          b.solid.push(ribbon(sw, 2.6, COLORS.sidewalk, 0));
+          // kerb stone along the asphalt edge, then the pavement slab (both lifted so they read as a step up from the road)
+          const kerb = centre.map((c, k) => { const o = this.offset(p, s + k, side * (p.halfWidth + kerbW / 2 - 0.05)); return [o[0], c[1] + 0.13, o[1]] as [number, number, number]; });
+          b.solid.push(ribbon(kerb, kerbW, COLORS.curb, 0));
+          const sw = centre.map((c, k) => { const o = this.offset(p, s + k, side * (p.halfWidth + kerbW + sidewalk / 2 - 0.1)); return [o[0], c[1] + 0.12, o[1]] as [number, number, number]; });
+          b.solid.push(ribbon(sw, sidewalk, d.style === 'suburb' ? COLORS.sidewalkWarm : COLORS.sidewalk, 0));
         }
       }
       // markings

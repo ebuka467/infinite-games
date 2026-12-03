@@ -148,7 +148,7 @@ export class PoliceSystem implements GameSystem {
     for (let i = 0; i < 2; i++) {
       const person = census.officer(idx + i); if (npcs.npcOf(person.id)) continue;
       const door = u.v.exitPoint(g.terrain, i === 0 ? -1 : 1);
-      const o = npcs.spawn(person, door.x, g.terrain.heightAt(door.x, door.z), door.z, u.v.heading);
+      const o = npcs.spawn(person, door.x, g.terrain.groundAt(door.x, door.z), door.z, u.v.heading);
       o.state = 'pursue'; o.stateTimer = 1e9; u.officers.push(o);
     }
   }
@@ -181,7 +181,7 @@ export class PoliceSystem implements GameSystem {
     const fine = eco ? Math.min(eco.money, Math.max(40, Math.round(eco.money * 0.12))) : 0;
     if (eco && fine > 0) eco.pay(fine, 'Fine', { silent: true });
     const hq = g.plan.buildings.find((b) => b.locationId === 'police-hq') ?? g.plan.buildings.find((b) => b.type.interior === 'police');
-    if (hq) { const dx = Math.sin(hq.rot), dz = Math.cos(hq.rot); const x = hq.x + dx * (hq.hd + 4), z = hq.z + dz * (hq.hd + 4); p.teleport(x, g.terrain.heightAt(x, z) + 0.2, z, hq.rot + Math.PI); }
+    if (hq) { const dx = Math.sin(hq.rot), dz = Math.cos(hq.rot); const x = hq.x + dx * (hq.hd + 4), z = hq.z + dz * (hq.hd + 4); p.teleport(x, g.terrain.groundAt(x, z) + 0.2, z, hq.rot + Math.PI); }
     g.clock.advanceMinutes(this.level >= 3 ? 480 : 300);
     p.health = Math.max(p.health, 60); p.mode = 'walk'; p.animator.play('idle', 0.3);
     this.clear();

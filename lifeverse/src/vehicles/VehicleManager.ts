@@ -16,7 +16,7 @@ import { clamp, hashString } from '../core/Random';
 import { groups, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC } from '../core/Physics';
 import { Panel } from '../ui/Panel';
 import { fmtMoney } from '../ui/dom';
-import { FLEET_BY_ID, SHOWROOM, TRAFFIC_POOL, TRAFFIC_PAINTS, PAINT_SHOP, spec as specOf, type VehicleSpec } from './Fleet';
+import { FLEET, FLEET_BY_ID, SHOWROOM, TRAFFIC_POOL, TRAFFIC_PAINTS, PAINT_SHOP, spec as specOf, type VehicleSpec } from './Fleet';
 import { Vehicle, noControls } from './Vehicle';
 import { loadProto, protoSync, instantiate } from './VehicleModel';
 
@@ -47,6 +47,8 @@ export class VehicleManager implements GameSystem {
     this.offs.push(events.on('player:wasted', () => { if (this.current) this.exit(true); }));
     // pre-build the procedural prototypes used most (cheap) so first spawns don't hitch
     for (const id of ['harbor-pickup', 'sunny-cab', 'delivery-van', 'city-bicycle']) protoSync(specOf(id));
+    // and start fetching the GLB artwork of the traffic pool so moving cars are the real models, not stand-ins
+    for (const s of FLEET) if (s.source === 'glb') void loadProto(s);
   }
 
   /* ───────────── spawning ───────────── */

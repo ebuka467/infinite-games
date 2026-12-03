@@ -14,7 +14,7 @@ export interface RotorDef { geo: G; x: number; y: number; z: number; axis: 'y' |
 export interface Parts {
   flat: G[]; paint: G[]; glass: G[]; lamp: G[]; tail: G[]; beaconA: G[]; beaconB: G[]; sign: G[];
   wheels: WheelDef[]; rotors: RotorDef[]; lift: G[]; liftRange: [number, number];
-  /** door swing pivots: [x, y, z, side] for contextual door animation */ doors: { x: number; y: number; z: number; side: -1 | 1; geo: G[] }[];
+  /** door swing pivots: [x, y, z, side] for contextual door animation; `geo` takes the paint, `glass` the window, `trim` the handle */ doors: { x: number; y: number; z: number; side: -1 | 1; geo: G[]; glass?: G[]; trim?: G[] }[];
 }
 const P = (): Parts => ({ flat: [], paint: [], glass: [], lamp: [], tail: [], beaconA: [], beaconB: [], sign: [], wheels: [], rotors: [], lift: [], liftRange: [0, 0], doors: [] });
 
@@ -51,8 +51,10 @@ function lamps(p: Parts, w: number, y: number, zFront: number, zRear: number, la
 function mirrors(p: Parts, w: number, y: number, z: number) { for (const s of [-1, 1]) p.flat.push(box(0.1, 0.12, 0.22, BLACK, s * (w / 2 + 0.1), y, z)); }
 function door(p: Parts, x: number, y: number, z: number, h: number, d: number, side: -1 | 1, color: string, glassH = 0.4) {
   // door panel hinged at its front edge (z − d/2): geometry is authored relative to the hinge
-  const geo: G[] = [box(0.06, h, d, color, 0, h / 2, d / 2), box(0.04, glassH, d - 0.3, GLASS, 0, h + glassH / 2 - 0.02, d / 2), box(0.04, 0.05, 0.22, CHROME, side * 0.05, h * 0.62, d * 0.7)];
-  p.doors.push({ x, y, z, side, geo });
+  const geo: G[] = [box(0.06, h, d, color, 0, h / 2, d / 2)];
+  const glass: G[] = [box(0.04, glassH, d - 0.3, GLASS, 0, h + glassH / 2 - 0.02, d / 2)];
+  const trim: G[] = [box(0.04, 0.05, 0.22, CHROME, side * 0.05, h * 0.62, d * 0.7)];
+  p.doors.push({ x, y, z, side, geo, glass, trim });
 }
 
 /* ───────────────────────── road vehicles ───────────────────────── */
@@ -108,13 +110,13 @@ function sedanBody(p: Parts, s: VehicleSpec, roofColor = '#000') {
 function taxi(s: VehicleSpec): Parts {
   const p = P(); sedanBody(p, s); const zc = -s.wheelbase / 2;
   p.sign.push(box(0.6, 0.18, 0.22, '#fff2a8', 0, 1.55, zc));
-  p.flat.push(box(s.width + 0.02, 0.1, s.length * 0.9, BLACK, 0, 0.78, zc)); // chequer band (dark)
+  p.flat.push(box(s.width + 0.05, 0.1, s.length * 0.9, BLACK, 0, 0.78, zc)); // chequer band (dark) — proud of the door skins so it never z-fights them
   return p;
 }
 function police(s: VehicleSpec): Parts {
   const p = P(); sedanBody(p, s); const zc = -s.wheelbase / 2;
   lightBar(p, 1.5, zc + 0.05, 1.2);
-  p.flat.push(box(s.width + 0.02, 0.18, s.length * 0.88, '#1d2a5a', 0, 0.74, zc)); // navy stripe
+  p.flat.push(box(s.width + 0.05, 0.18, s.length * 0.88, '#1d2a5a', 0, 0.74, zc)); // navy stripe
   p.flat.push(box(0.3, 0.3, 0.6, BLACK, 0.6, 0.7, zc - s.length / 2 - 0.1)); // push bar
   return p;
 }

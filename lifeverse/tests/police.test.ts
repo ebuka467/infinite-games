@@ -27,7 +27,8 @@ describe('police', () => {
     let deployedAt = -1;
     for (let t = 0; t < 90 && !unit.deployed; t++) { h.tick(1); if (unit.deployed) deployedAt = t; }
     const d1 = Math.hypot(unit.v.position.x - g.player.position.x, unit.v.position.z - g.player.position.z);
-    expect(d1, `cruiser did not approach (${d0.toFixed(0)} m → ${d1.toFixed(0)} m)`).toBeLessThan(Math.min(d0, 40));
+    // the unit either pulls up next to you (< 16 m) or, boxed in by traffic within 45 m, continues on foot — both are the rule in Police.ts
+    expect(d1, `cruiser did not approach (${d0.toFixed(0)} m → ${d1.toFixed(0)} m)`).toBeLessThan(Math.min(d0, 46));
     expect(unit.deployed, 'officers never got out').toBe(true); expect(deployedAt).toBeGreaterThanOrEqual(0);
     expect(unit.officers.length).toBe(2); expect(unit.officers[0].state).toBe('pursue'); expect(unit.officers[0].person.role).toBe('officer');
     // stand still: the officers reach you and make the arrest

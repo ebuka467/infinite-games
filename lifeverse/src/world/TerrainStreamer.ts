@@ -29,6 +29,8 @@ interface ChunkSlot {
   scatter: THREE.Group | null; scatterRes: number;
   obstacles: { x: number; y: number; z: number; r: number; h: number }[];
   heights: Float32Array | null; // res-64 heights kept for physics
+  /** res-64 render triangles (grid only, no skirt) — the physics ground is this exact surface */
+  tri: { positions: Float32Array; indices: Uint32Array } | null;
   collider: RAPIER.Collider | null;
   obstacleColliders: RAPIER.Collider[];
   pending: number; // request id or 0
@@ -77,7 +79,7 @@ export class TerrainStreamer {
   private key(cx: number, cz: number) { return cx * 1000 + cz; }
   private slot(cx: number, cz: number): ChunkSlot {
     const k = this.key(cx, cz); let s = this.slots.get(k);
-    if (!s) { s = { cx, cz, res: 0, wantRes: 0, mesh: null, scatter: null, scatterRes: 0, obstacles: [], heights: null, collider: null, obstacleColliders: [], pending: 0, pendingRes: 0 }; this.slots.set(k, s); }
+    if (!s) { s = { cx, cz, res: 0, wantRes: 0, mesh: null, scatter: null, scatterRes: 0, obstacles: [], heights: null, tri: null, collider: null, obstacleColliders: [], pending: 0, pendingRes: 0 }; this.slots.set(k, s); }
     return s;
   }
 
@@ -161,6 +163,7 @@ export class TerrainStreamer {
     s.mesh = mesh; s.res = d.res; this.group.add(mesh);
     if (d.res === 64) {
       s.heights = d.heights;
+      { const n = d.res + 1; s.tri = { positions: d.positions.slice(0, n * n * 3), indices: d.indices.slice(0, d.res * d.res * 6) }; }
       const r = Math.max(Math.abs(s.cx - this.focusCx), Math.abs(s.cz - this.focusCz));
       if (r <= this.lod.physicsRadius) this.attachPhysics(s);
       if (!this.firstNearFired && r === 0) { this.firstNearFired = true; this.onFirstNearReady?.(); }
@@ -177,7 +180,9 @@ export class TerrainStreamer {
   private attachPhysics(s: ChunkSlot) {
     if (s.collider || !s.heights) return;
     const [ox, oz] = chunkOrigin(s.cx, s.cz);
-    s.collider = this.physics.heightfield(ox, oz, CHUNK, s.heights, 64);
+    // The collider is the rendered triangle mesh itself (same lattice, same diagonals), so feet, wheels and
+    // props rest exactly on the visible ground; the heightfield is only a fallback for a slot without mesh data.
+    s.collider = s.tri ? this.physics.trimesh(s.tri.positions, s.tri.indices) : this.physics.heightfield(ox, oz, CHUNK, s.heights, 64);
     this.attachObstacles(s);
   }
   /** Road decks that float above the heightfield (dips, bridges, viaducts) get box colliders per segment. */

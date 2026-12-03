@@ -232,9 +232,8 @@ export class InteriorStreamer implements GameSystem {
     });
     // ceiling light fixtures
     for (const l of layout.lights) { const y = floorY + l.floor * fh; emissive.push(quad(0.5, 0.5, '#fff1c8', l.x, y + fh - 0.06, l.z).rotateX(Math.PI / 2).translate(l.x, y + fh - 0.06, l.z)); }
-    // door leaf
-    const door = new THREE.Group(); const dg = 0.75 * 2 - 0.08; const leaf = new THREE.Mesh(merge([box(dg, 2.1, 0.06, pal.wood, dg / 2, 1.08, 0), box(0.1, 0.1, 0.1, '#d4af37', dg - 0.15, 1.05, 0.06)])!, MAT.flat);
-    door.add(leaf); const hingeX = -0.75 + 0.04; const [hx, hz] = InteriorStreamer.world(b, hingeX, hd - 0.1); door.position.set(hx, b.y + floorY, hz); door.rotation.y = b.rot; this.group.add(door);
+    // the swinging door leaf is owned by BuildingStreamer (every building has one, loaded interior or not)
+    const door: THREE.Group | null = null;
     // meshes
     const sg = merge(solid); let solidMesh: THREE.Mesh | null = null; if (sg) { sg.applyMatrix4(M); solidMesh = new THREE.Mesh(sg, MAT.flat); solidMesh.castShadow = false; solidMesh.receiveShadow = true; solidMesh.matrixAutoUpdate = false; this.group.add(solidMesh); }
     const eg = merge(emissive); let emissiveMesh: THREE.Mesh | null = null; if (eg) { eg.applyMatrix4(M); emissiveMesh = new THREE.Mesh(eg, MAT.emissive); emissiveMesh.matrixAutoUpdate = false; this.group.add(emissiveMesh); }

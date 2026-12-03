@@ -12,7 +12,15 @@ import { MAT } from '../render/Materials';
 import type { Physics } from '../core/Physics';
 import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
 
-interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
+interface DoorInfo { b: PlacedBuilding; first: number; leaves: number; w: number; h: number; sill: number; z: number; roll: boolean; open: number }
+interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; doors: THREE.InstancedMesh | null; doorInfo: DoorInfo[]; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
+
+/** unit door leaf: hinge edge on the local Y axis, leaf spanning x 0..1, y 0..1 */
+const LEAF_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0);
+const LEAF_MAT = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8, metalness: 0.05 });
+const LEAF_THICK = 0.08;
+const SWING = 1.75; // radians a leaf swings inward when someone stands at the door
+const _m = new THREE.Matrix4(), _t = new THREE.Matrix4(), _r = new THREE.Matrix4(), _s = new THREE.Matrix4();
 
 export class BuildingStreamer {
   readonly group = new THREE.Group();
@@ -34,7 +42,7 @@ export class BuildingStreamer {
     // far massing: shrunken boxes for all buildings (one draw call)
     const far: THREE.BufferGeometry[] = [];
     for (const b of plan.buildings) {
-      if (!b.type.interior && b.type.look === 'special' && (b.type.id === 'pier' || b.type.id === 'pier-small' || b.type.id === 'mast')) continue;
+      if (!b.type.interior && b.type.look === 'special' && (b.type.id === 'pier' || b.type.id === 'pier-small' || b.type.id === 'mast' || b.type.id === 'crane' || b.type.id === 'monument')) continue; // open structures: a massing box would show through them
       const h = estimateHeight(b); const shade = 0.75 + ((b.seed % 100) / 100) * 0.25;
       const c = new THREE.Color(farColor(b)).multiplyScalar(shade);
       far.push(box(Math.max(1, b.hw * 2 - 0.8), h, Math.max(1, b.hd * 2 - 0.8), c.getHex(), b.x, b.y + h / 2, b.z, b.rot));
@@ -57,7 +65,7 @@ export class BuildingStreamer {
       const wanted = new Set<number>();
       for (let dz = -this.detailRadius; dz <= this.detailRadius; dz++) for (let dx = -this.detailRadius; dx <= this.detailRadius; dx++) {
         const k = this.key(cx + dx, cz + dz); if (!this.byChunk.has(k)) continue; wanted.add(k);
-        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
+        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, doors: null, doorInfo: [], colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
         const r = Math.max(Math.abs(dx), Math.abs(dz));
         if (r <= this.physicsRadius && !c.physics) this.attachPhysics(c); else if (r > this.physicsRadius && c.physics) this.detachPhysics(c);
       }
@@ -66,6 +74,20 @@ export class BuildingStreamer {
     }
     const start = performance.now();
     while (this.queue.length && performance.now() - start < this.budgetMs) { const c = this.queue.shift()!; if (!c.built && this.chunks.has(this.key(c.cx, c.cz))) this.build(c); }
+    // doors swing (or roll up) for whoever stands at them: only the focus chunk and its neighbours are checked
+    for (const c of this.chunks.values()) {
+      if (!c.doors || Math.abs(c.cx - cx) > 1 || Math.abs(c.cz - cz) > 1) continue;
+      let dirty = false;
+      for (const d of c.doorInfo) {
+        const cs = Math.cos(d.b.rot), sn = Math.sin(d.b.rot);
+        const dx = d.b.x + d.z * sn - fx, dz = d.b.z + d.z * cs - fz; // doorway centre (local (0, ·, z))
+        const target = dx * dx + dz * dz < 2.9 * 2.9 ? 1 : 0;
+        if (Math.abs(target - d.open) < 0.002 && (d.open === 0 || d.open === 1)) continue;
+        d.open += (target - d.open) * Math.min(1, dt * 6); if (Math.abs(target - d.open) < 0.002) d.open = target;
+        this.writeDoor(c.doors, d); dirty = true;
+      }
+      if (dirty) c.doors.instanceMatrix.needsUpdate = true;
+    }
     // animate
     const t = performance.now() / 1000;
     for (const a of this.animatedAll) {
@@ -91,9 +113,35 @@ export class BuildingStreamer {
         c.animated.push(holder); this.animatedAll.push({ obj, kind: a.kind, phase: (b.seed % 628) / 100 });
       }
     }
+    // door leaves: one instanced mesh per chunk (double leaves for wide doors, roll-up panels for sheds)
+    const infos: DoorInfo[] = []; let count = 0;
+    for (const b of list) {
+      const p = this.parts(b); if (!p.door.leaf || p.door.halfWidth <= 0) continue;
+      const roll = p.door.halfWidth > 2.0; const leaves = roll || p.door.halfWidth <= 1.0 ? 1 : 2;
+      infos.push({ b, first: count, leaves, w: roll ? p.door.halfWidth * 2 - 0.1 : (p.door.halfWidth * 2 - 0.1) / leaves, h: p.door.height - 0.05, sill: p.door.sill, z: p.door.z, roll, open: 0 }); count += leaves;
+    }
+    if (count > 0) {
+      const im = new THREE.InstancedMesh(LEAF_GEO, LEAF_MAT, count); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+      const col = new THREE.Color();
+      for (const d of infos) { this.writeDoor(im, d); col.set(this.parts(d.b).door.color); for (let i = 0; i < d.leaves; i++) im.setColorAt(d.first + i, col); }
+      im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      c.doors = im; c.doorInfo = infos; this.group.add(im);
+    }
     const sg = merge(solid); if (sg) { c.solid = new THREE.Mesh(sg, MAT.flat); c.solid.castShadow = true; c.solid.receiveShadow = true; c.solid.matrixAutoUpdate = false; this.group.add(c.solid); }
     const eg = merge(emissive); if (eg) { c.emissive = new THREE.Mesh(eg, MAT.emissive); c.emissive.matrixAutoUpdate = false; this.group.add(c.emissive); }
     c.built = true;
+  }
+
+  /** Instance matrices for one door: hinge frame = building frame, leaf scaled to the opening, swung by `open`. */
+  private writeDoor(im: THREE.InstancedMesh, d: DoorInfo) {
+    const b = d.b; const hw = d.roll ? d.w / 2 : d.w * d.leaves / 2 + 0.05;
+    for (let i = 0; i < d.leaves; i++) {
+      const right = i === 1;
+      const hingeX = right ? hw : -hw; const lift = d.roll ? d.open * (d.h - 0.3) : 0;
+      const localRot = d.roll ? 0 : right ? Math.PI - d.open * SWING : d.open * SWING;
+      _m.makeTranslation(b.x, b.y, b.z).multiply(_r.makeRotationY(b.rot)).multiply(_t.makeTranslation(hingeX, d.sill + lift, d.z)).multiply(_r.makeRotationY(localRot)).multiply(_s.makeScale(d.w, d.h, LEAF_THICK));
+      im.setMatrixAt(d.first + i, _m);
+    }
   }
 
   private attachPhysics(c: BChunk) {
@@ -114,6 +162,7 @@ export class BuildingStreamer {
     this.detachPhysics(c);
     if (c.solid) { this.group.remove(c.solid); c.solid.geometry.dispose(); }
     if (c.emissive) { this.group.remove(c.emissive); c.emissive.geometry.dispose(); }
+    if (c.doors) { this.group.remove(c.doors); c.doors.dispose(); c.doors = null; c.doorInfo = []; }
     for (const a of c.animated) { this.group.remove(a); const idx = this.animatedAll.findIndex((x) => a.children.includes(x.obj)); if (idx >= 0) this.animatedAll.splice(idx, 1); }
     c.solid = null; c.emissive = null; c.animated = []; c.built = false;
   }

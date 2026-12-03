@@ -15,7 +15,7 @@ function flatGround(y: number) {
   const c = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(500, 1, 500).setTranslation(0, y - 1, 0).setFriction(1).setCollisionGroups(groups(GROUP_WORLD, ALL)));
   return c;
 }
-const flat = { heightAt: () => 0, waterLevelAt: () => -50 } as unknown as Terrain;
+const flat = { heightAt: () => 0, groundAt: () => 0, waterLevelAt: () => -50 } as unknown as Terrain;
 function make(id: string, x = 0, z = 0, heading = 0, t: Terrain = flat) {
   const s = spec(id); const vis = instantiate(s, protoSync(s), s.color); const g = new THREE.Group(); g.add(vis.root);
   const v = new Vehicle(`t-${id}`, s, vis, physics, x, t.heightAt(x, z) + 0.05, z, heading, s.color); v.engineOn = true; return v;

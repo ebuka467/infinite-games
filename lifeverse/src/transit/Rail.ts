@@ -69,7 +69,7 @@ export class RailSystem implements GameSystem {
     // station doors are the boarding points
     const interact = g.getSystem<InteractSystem>('interact');
     if (interact && metro) for (const st of metro.stations) {
-      interact.registry.add({ id: `metro:${st.id}`, x: st.doorX, y: g.terrain.heightAt(st.doorX, st.doorZ) + 1, z: st.doorZ, radius: 5, label: `Island Metro · ${st.name}`, priority: 1, tags: ['transit'], enabled: () => !this.riding, onUse: () => this.useStation(st) });
+      interact.registry.add({ id: `metro:${st.id}`, x: st.doorX, y: g.terrain.groundAt(st.doorX, st.doorZ) + 1, z: st.doorZ, radius: 5, label: `Island Metro · ${st.name}`, priority: 1, tags: ['transit'], enabled: () => !this.riding, onUse: () => this.useStation(st) });
     }
     // passengers press the exit key to get off at the next station
     const prev = vm.passengerExitHook;
@@ -182,7 +182,7 @@ export class RailSystem implements GameSystem {
     const g = this.game; const vm = this.vm; const r = this.riding; if (!vm || !r) return;
     r.train.dwell = Math.max(r.train.dwell, 2); this.riding = null;
     vm.exit(true);
-    const y = g.terrain.heightAt(st.doorX, st.doorZ) + 0.2;
+    const y = g.terrain.groundAt(st.doorX, st.doorZ) + 0.2;
     g.player.teleport(st.doorX, y, st.doorZ, st.doorRot + Math.PI); g.hudState.objective = null;
     events.emit('ui:toast', { text: `${st.name}.`, kind: 'good' });
   }

@@ -110,7 +110,7 @@ export class Vehicle {
     this.crashed = Math.max(0, this.crashed - dt);
     this.prevVel.set(vel.x, vel.y, vel.z);
     // never let a vehicle sink through the world
-    if (this.position.y < -30) { const t = b.translation(); b.setTranslation({ x: t.x, y: terrain.heightAt(t.x, t.z) + 3, z: t.z }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+    if (this.position.y < -30) { const t = b.translation(); b.setTranslation({ x: t.x, y: terrain.groundAt(t.x, t.z) + 3, z: t.z }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); }
     this.syncFromBody(false);
   }
 
@@ -194,7 +194,7 @@ export class Vehicle {
     const s = this.spec, b = this.body, c = this.controls; const vel = b.linvel(); const air = this.wheelsOnGround === 0;
     const heli = s.kind === 'helicopter';
     if (heli) {
-      const t = b.translation(); const ground = Math.max(terrain.heightAt(t.x, t.z), terrain.waterLevelAt(t.x, t.z));
+      const t = b.translation(); const ground = Math.max(terrain.groundAt(t.x, t.z), terrain.waterLevelAt(t.x, t.z));
       const hover = s.mass * 9.81; const lift = engineOk ? hover * (1 + c.collective * 0.5 + (c.collective === 0 && t.y - ground < 1.4 ? -0.3 : 0.0)) : 0;
       b.applyImpulse({ x: _u.x * lift * dt, y: _u.y * lift * dt, z: _u.z * lift * dt }, true);
       // cyclic: pitch forward to accelerate; roll; yaw pedals
@@ -270,7 +270,7 @@ export class Vehicle {
   exitPoint(terrain: Terrain, side: -1 | 1 = -1): THREE.Vector3 {
     const lateral = this.spec.width / 2 + 0.9;
     const p = new THREE.Vector3(side * -lateral, 0, this.spec.seat[2] * -1).applyQuaternion(this.quaternion).add(this.position);
-    const ground = Math.max(terrain.heightAt(p.x, p.z), terrain.waterLevelAt(p.x, p.z) - 0.8); p.y = Math.max(ground, this.position.y - this.spec.chassisY) + 0.05;
+    const ground = Math.max(terrain.groundAt(p.x, p.z), terrain.waterLevelAt(p.x, p.z) - 0.8); p.y = Math.max(ground, this.position.y - this.spec.chassisY) + 0.05;
     return p;
   }
   /** hard-place the vehicle (ghost simulation far from the player, rail stock, scripted spawns) and sync its visual */

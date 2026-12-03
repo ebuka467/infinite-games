@@ -5,11 +5,13 @@ import { districtAt, zonesAt } from './WorldMap';
 import type { Terrain } from './Terrain';
 
 const noise = new Noise2D(99);
-const hex = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+/** sRGB component → linear (vertex colours are consumed as linear-light values by the renderer). */
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const hex = (h: string): [number, number, number] => [lin(parseInt(h.slice(1, 3), 16) / 255), lin(parseInt(h.slice(3, 5), 16) / 255), lin(parseInt(h.slice(5, 7), 16) / 255)];
 const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 const GRASS = hex('#7fa85c'), GRASS_DARK = hex('#5f8a46'), MEADOW = hex('#9db86a'), FOREST = hex('#4f7a44'), ROCK = hex('#8a8680'), ROCK_DARK = hex('#5e5b58');
-const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), FIELD_A = hex('#b7a35a'), FIELD_B = hex('#8da357'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c');
+const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), FIELD_A = hex('#b7a35a'), FIELD_B = hex('#8da357'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
 
 export function terrainColor(terrain: Terrain, x: number, z: number, h: number, slope: number): [number, number, number] {
   const n = noise.noise(x * 0.02, z * 0.02) * 0.5 + 0.5;
@@ -20,16 +22,22 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
   if (h < water + 1.6 && Math.abs(water) < 0.01) c = mix(SAND, GRASS, smoothstep(water + 0.6, water + 1.6, h));
   else c = mix(GRASS, MEADOW, n2);
   c = mix(c, GRASS_DARK, n * 0.35);
-  const d = districtAt(x, z);
+  const d = districtAt(x, z); let square = false;
   for (const zn of zonesAt(x, z)) {
     if (zn.kind === 'forest') c = mix(c, FOREST, 0.75 * (1 - smoothstep(zn.r * 0.8, zn.r, Math.hypot(x - zn.x, z - zn.z))));
     if (zn.kind === 'farm') { const row = Math.floor((x * 0.7 + z * 0.3) / 6) % 2 === 0; c = mix(c, row ? FIELD_A : FIELD_B, 0.8 * (1 - smoothstep(zn.r * 0.7, zn.r, Math.hypot(x - zn.x, z - zn.z)))); }
     if (zn.kind === 'beach') c = mix(c, SAND, 0.9 * (1 - smoothstep(0.5, 4.5, h)));
-    if (zn.kind === 'square') c = PLAZA;
+    if (zn.kind === 'square') square = true;
   }
   if (d.plateau !== null && (d.style === 'civic' || d.style === 'towers' || d.style === 'neon' || d.style === 'port' || d.style === 'airport' || d.style === 'industrial' || d.style === 'canal')) {
-    const ground = hex(d.palette.ground); c = mix(c, ground, 0.85);
+    const ground = hex(d.palette.ground);
+    // street frontage is paved; the inside of a city block is a courtyard (garden in the Capital, planted paving downtown)
+    const road = d.grid > 0 ? terrain.roadAt(x, z) : null;
+    const frontage = !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
+    const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : mix(ground, COURT_PAVING, 0.4);
+    c = mix(c, mix(court, ground, d.grid > 0 ? frontage : 1), 0.9);
   }
+  if (square) c = mix(c, PLAZA, 0.85); // the city squares stay paved whatever the district tint says
   // relief
   const rocky = smoothstep(0.55, 0.95, slope);
   c = mix(c, mix(ROCK, ROCK_DARK, n), rocky);

@@ -94,7 +94,7 @@ export class Customizer {
   private rebuild() {
     this.rebuildQueued = false;
     if (this.model) { this.scene.remove(this.model.root); this.model.dispose(); }
-    this.model = buildCharacter(this.app); this.scene.add(this.model.root); this.model.mesh.material = MAT.character;
+    this.model = buildCharacter(this.app); this.scene.add(this.model.root); this.model.mesh.material = MAT.characterSmooth;
   }
   /** Coalesces rapid changes (slider drags) into one rebuild per frame. */
   private scheduleRebuild() { this.rebuildQueued = true; }

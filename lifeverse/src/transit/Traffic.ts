@@ -51,7 +51,18 @@ export class Driver {
     else {
       if (!this.path.length || this.arrived) { c.throttle = 0; c.brake = 1; return; }
       const look = Math.max(5, v.speed * 0.8 + v.spec.length * 0.6);
-      while (this.idx < this.path.length - 1 && Math.hypot(this.path[this.idx].x - v.position.x, this.path[this.idx].z - v.position.z) < look) this.idx++;
+      // advance along the path; at a sharp corner the aim point is only released close to it, otherwise the car
+      // cuts across the pavement into the corner building
+      while (this.idx < this.path.length - 1) {
+        const p = this.path[this.idx]; const dist = Math.hypot(p.x - v.position.x, p.z - v.position.z);
+        let release = look;
+        if (this.idx > 0 && this.idx < this.path.length - 1) {
+          const q = this.path[this.idx - 1], r = this.path[this.idx + 1];
+          const a0 = Math.atan2(p.x - q.x, p.z - q.z), a1 = Math.atan2(r.x - p.x, r.z - p.z); const turn = Math.abs(Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)));
+          release = look * (1 - 0.55 * clamp(turn / (Math.PI / 2), 0, 1)); release = Math.max(4, release);
+        }
+        if (dist < release) this.idx++; else break;
+      }
       const p = this.path[this.idx]; tx = p.x; tz = p.z;
       if (this.passFor > 0) { // overtaking a stationary obstacle: shift the aim point toward the road centre
         this.passFor -= dt; const q = this.path[Math.max(0, this.idx - 1)]; let dx = p.x - q.x, dz = p.z - q.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
@@ -60,7 +71,7 @@ export class Driver {
       // speed from road class, scaled, reduced by the heading change coming up in the next ~30 m
       // slow for bends: heading change over the braking horizon, weighted by how soon it comes
       let turn = 0; { const horizon = 10 + v.speed * 1.6; let s = 0, h0 = v.heading; for (let i = this.idx; i < this.path.length - 1 && s < horizon; i++) { const a = this.path[i], b = this.path[i + 1]; const h = Math.atan2(b.x - a.x, b.z - a.z); const w = 1 - (s / horizon) * 0.6; turn = Math.max(turn, Math.abs(wrapAngle(h - h0)) * w); h0 = h; s += Math.hypot(b.x - a.x, b.z - a.z); } }
-      targetSpeed = Math.min(p.speed * this.speedScale, v.spec.maxSpeed * 0.92) / (1 + turn * 1.1);
+      targetSpeed = Math.min(p.speed * this.speedScale, v.spec.maxSpeed * 0.92) / (1 + turn * 1.5);
       const last = this.path[this.path.length - 1]; const dEnd = Math.hypot(last.x - v.position.x, last.z - v.position.z);
       if (this.idx >= this.path.length - 1) { targetSpeed = Math.min(targetSpeed, Math.max(0, (dEnd - 2) * 0.9)); if (dEnd < 3.5 || (dEnd < 8 && v.speed < 0.4)) { this.arrived = true; c.throttle = 0; c.brake = 1; const cb = this.onArrive; this.onArrive = null; cb?.(); return; } }
       else if (dEnd < 25) targetSpeed = Math.min(targetSpeed, 4 + dEnd * 0.4);
@@ -173,7 +184,10 @@ export class TrafficSystem implements GameSystem {
     for (const e of node.edges) { const m = g.nodes[e]; const dx = m.x - node.x, dz = m.z - node.z; const l = Math.hypot(dx, dz) || 1; const dot = (dx * fx + dz * fz) / l; if (dot > bestDot) { bestDot = dot; ahead = e; } }
     let r: number[] | null = null;
     if (ahead >= 0 && bestDot > 0.2) { const rr = g.route(ahead, to, 60000, n0); if (rr) r = [n0, ...rr]; }
-    if (!r) r = g.route(n0, to); if (!r) return null;
+    // a forward start that is a long detour (e.g. just past the turn-off) is not worth it: turn round instead
+    const direct = g.route(n0, to);
+    if (!r || (direct && g.routeLength(direct) * 1.6 + 40 < g.routeLength(r))) r = direct;
+    if (!r) return null;
     d.setPath(g.lanePoints(r), onArrive); return g.routeLength(r);
   }
   /** spawn an AI-driven vehicle on the road near (x, z) heading along the road */

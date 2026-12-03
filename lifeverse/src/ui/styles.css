@@ -26,7 +26,8 @@ html, body { margin: 0; height: 100%; background: #0b1020; color: var(--fg); fon
 #ui-root > * { pointer-events: none; }
 .ui { pointer-events: auto; }
 button, .btn { font: inherit; color: var(--fg); background: var(--bg-soft); border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; cursor: pointer; transition: transform 0.08s ease, background 0.15s ease; }
-button:hover, .btn:hover { background: rgba(255, 255, 255, 0.12); }
+@media (hover: hover) { button:hover, .btn:hover { background: rgba(255, 255, 255, 0.12); } }
+input[type='text'], input[type='search'], input[type='number'] { font: inherit; color: var(--fg); background: rgba(255,255,255,0.08); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; width: 100%; box-sizing: border-box; }
 button:active { transform: scale(0.97); }
 button.primary { background: var(--accent); color: #1a1407; border-color: transparent; font-weight: 700; }
 button.danger { background: var(--danger); border-color: transparent; }
@@ -184,10 +185,21 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 button.small { padding: 4px 9px; font-size: 12px; }
 
 /* customizer */
-.customizer { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr minmax(320px, 420px); }
-.customizer .preview { position: relative; overflow: hidden; min-height: 0; }
+.customizer { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr minmax(320px, 420px); grid-template-rows: 100%; background: #0b1020; }
+.customizer .preview { position: relative; overflow: hidden; min-height: 0; background: #182238; touch-action: none; cursor: grab; }
 .customizer .preview canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; touch-action: none; }
-.customizer .controls { background: var(--bg); border-left: 1px solid var(--border); overflow: auto; min-height: 0; touch-action: pan-y; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+.customizer .preview .preview-hint { position: absolute; left: 12px; bottom: 10px; font-size: 11px; pointer-events: none; opacity: 0.7; }
+.customizer .preview.lost canvas { opacity: 0; }
+.customizer .preview .preview-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; color: var(--muted); font-size: 13px; }
+.customizer .controls { background: var(--bg); border-left: 1px solid var(--border); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.customizer .chead { padding: 14px 16px 8px; border-bottom: 1px solid var(--border); flex: none; }
+.customizer .chead h2 { margin: 0 0 8px; font-size: 1.15em; }
+.customizer .chead .tabs { display: flex; gap: 6px; flex-wrap: wrap; } .customizer .chead .tabs button.on { background: var(--accent); color: #111; }
+.customizer .cbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 16px 16px; touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.customizer .cbody h3 { margin: 14px 0 6px; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+.customizer .cfoot { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 16px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+.customizer .cfoot .ctl { display: flex; gap: 10px; align-items: center; } .customizer .cfoot button.primary { padding: 10px 22px; font-size: 1em; }
+.customizer button, .customizer .card { touch-action: manipulation; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch-btn { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
 .swatch-btn.on { border-color: var(--fg); }
@@ -201,7 +213,7 @@ button.small { padding: 4px 9px; font-size: 12px; }
   .hud-speed { left: 150px; }
   .hud-objective { top: 70px; max-width: 220px; font-size: 0.85em; }
   .hud-card { min-width: 120px; padding: 6px 10px; }
-  .customizer { grid-template-columns: 1fr; grid-template-rows: 45% 55%; }
+  .customizer { grid-template-columns: 1fr; grid-template-rows: minmax(0, 38%) minmax(0, 62%); }
   .touch-top { top: 86px; left: auto; right: max(12px, env(safe-area-inset-right)); transform: none; flex-direction: column; gap: 8px; }
   .touch-top .tbtn { width: 46px; height: 46px; font-size: 10px; }
   .stick { left: 18px; bottom: 230px; width: 124px; height: 124px; }
@@ -209,6 +221,8 @@ button.small { padding: 4px 9px; font-size: 12px; }
   .touch-buttons .tbtn { width: 62px; height: 62px; font-size: 12px; }
   .hud-prompt { bottom: 300px; }
   .customizer .controls { border-left: 0; border-top: 1px solid var(--border); }
+  .customizer .chead { padding: 10px 12px 6px; } .customizer .chead h2 { font-size: 1em; margin-bottom: 6px; } .customizer .cbody { padding: 0 12px 12px; } .customizer .cfoot { padding: 8px 12px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .customizer .chead .tabs button, .customizer .opt-row button { padding: 8px 12px; } .swatch-btn { width: 34px; height: 34px; }
   .phone { right: 50%; transform: translateX(50%); bottom: 8px; width: min(320px, 94vw); height: min(600px, 78vh); border-width: 6px; }
   .atlas .legend { max-width: 190px; padding: 8px 10px; font-size: 12px; } .atlas .legend .hint, .atlas .kinds { display: none; }
   .atlas .places { top: auto; bottom: 0; right: 0; left: 0; width: auto; height: 55%; border-radius: 14px 14px 0 0; }

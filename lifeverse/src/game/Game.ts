@@ -49,6 +49,8 @@ export class Game {
   interactables!: import('./Interact').Interactables;
   private accumulator = 0; private last = performance.now(); private running = false; private frameHandle = 0;
   private fpsSamples: number[] = []; fps = 0; frameMs = 0;
+  /** dynamic resolution: render scale drops when the frame rate sags for a while and recovers when there is headroom */
+  renderScale = 1; private basePixelRatio = 1; private dynTimer = 0; private runSeconds = 0;
   paused = false;
   playerName = 'Alex';
   /** focus for streaming (player or vehicle) */
@@ -77,7 +79,7 @@ export class Game {
     document.documentElement.style.setProperty('--ui-scale', String(s.uiScale));
     document.documentElement.style.setProperty('--subtitle-size', s.subtitleSize === 'small' ? '16px' : s.subtitleSize === 'large' ? '26px' : '20px');
     applyColorMode(s.colorMode);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.5 : 1));
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.5 : 1); this.renderer.setPixelRatio(this.basePixelRatio * this.renderScale);
     this.renderer.shadowMap.enabled = s.quality !== 'low';
     if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
@@ -181,12 +183,22 @@ export class Game {
     this.renderer.render(this.scene, this.camera.camera);
     const ms = performance.now() - t0; this.frameMs = this.frameMs * 0.9 + ms * 0.1;
     this.fpsSamples.push(now); while (this.fpsSamples.length && this.fpsSamples[0] < now - 1000) this.fpsSamples.shift(); this.fps = this.fpsSamples.length;
+    this.adaptResolution(dt);
     // HUD
     const hs = this.hudState; hs.hour = this.clock.hour; hs.day = this.clock.day; hs.weekday = this.clock.weekday;
     hs.district = districtAt(this.focus.x, this.focus.z).name; hs.x = this.focus.x; hs.z = this.focus.z; hs.heading = this.camera.mode === 'vehicle' ? this.vehicleHeading ?? this.player.heading : this.player.heading;
     hs.health = this.player.health; hs.stamina = this.player.stamina; hs.energy = this.player.energy; hs.hunger = this.player.hunger;
     const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`;
     this.hud.update(dt, hs, this.terrain);
+  }
+  /** Keeps phones and weak GPUs smooth: after a warm-up, a sustained low frame rate lowers the render scale (down to 60 %), headroom raises it again. */
+  private adaptResolution(dt: number) {
+    this.runSeconds += dt; this.dynTimer += dt;
+    if (this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
+    this.dynTimer = 0; let scale = this.renderScale;
+    if (this.fps < 26 && scale > 0.6) scale = Math.max(0.6, scale - 0.1);
+    else if (this.fps > 56 && scale < 1) scale = Math.min(1, scale + 0.1);
+    if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); }
   }
   /** overridden by vehicle system when driving */
   cameraTarget(): THREE.Vector3 { return this.player.position; }

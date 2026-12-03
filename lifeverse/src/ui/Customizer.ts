@@ -1,10 +1,18 @@
-/** Character customizer with a live, rotating 3D preview. Used for new games, wardrobes and the mirror. */
+/**
+ * Character customizer with a live, rotating 3D preview. Used for new games, wardrobes and the mirror.
+ *
+ * Built to be bullet-proof on phones: the preview sizes from its container (never from the canvas itself),
+ * runs at a capped pixel ratio / 30 fps on touch devices, survives WebGL context loss (or no WebGL at all —
+ * the controls still work and Done still works), the option list keeps its scroll position when it re-renders,
+ * sliders rebuild the model at most once per frame, and the Done button lives in a footer that is always on screen.
+ */
 import * as THREE from 'three';
 import { el, clear, fmtMoney } from './dom';
-import { buildCharacter, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
+import { buildCharacter, randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
 import { Animator, applyPose } from '../characters/Animations';
-import { WARDROBE, itemById, type ClothingItem, type Slot } from '../characters/Wardrobe';
+import { WARDROBE, type ClothingItem, type Slot } from '../characters/Wardrobe';
 import { MAT } from '../render/Materials';
+import { Rng } from '../core/Random';
 
 export interface CustomizerOptions {
   title: string; appearance: Appearance; name?: string; askName?: boolean;
@@ -24,65 +32,109 @@ const PRESETS: { name: string; app: Partial<Appearance> }[] = [
   { name: 'Braids', app: { hair: 'braids', hairColor: '#1a1412', skin: '#6f4530', top: 'graphic-sunset', bottom: 'skirt-mustard', shoes: 'sneakers-red' } },
   { name: 'Farmer', app: { hair: 'bun', hairColor: '#8c5a3a', skin: '#c4875a', top: 'farm-red-check', bottom: 'jeans-stonewash', shoes: 'wellies-green', hat: 'cowboy-straw' } }
 ];
+type Tab = 'body' | 'face' | 'hair' | 'clothes';
+
+const isCoarse = () => (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
 
 export class Customizer {
   readonly root: HTMLElement;
   private app: Appearance; private name: string;
-  private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer | null = null; private scene = new THREE.Scene(); private cam: THREE.PerspectiveCamera;
   private model: CharacterModel | null = null; private animator = new Animator(); private raf = 0; private last = performance.now();
-  private previewCanvas: HTMLCanvasElement; private controls: HTMLElement; private cart = new Map<string, ClothingItem>();
-  private spin = 0; private dragging = false; private lastX = 0; private tab: 'body' | 'face' | 'hair' | 'clothes' = 'body';
-  private previewAnim = 'idle';
+  private previewCanvas: HTMLCanvasElement; private previewBox: HTMLElement; private controls: HTMLElement; private head: HTMLElement; private body: HTMLElement; private foot: HTMLElement;
+  private cart = new Map<string, ClothingItem>();
+  private spin = 0; private dragId: number | null = null; private lastX = 0; private tab: Tab = 'body';
+  private previewAnim = 'idle'; private touch = isCoarse(); private frameParity = 0; private contextLost = false; private rebuildQueued = false; private disposed = false;
+  private onVisibility = () => { if (document.hidden) { cancelAnimationFrame(this.raf); this.raf = 0; } else if (!this.raf && !this.disposed) this.startLoop(); };
+
   constructor(parent: HTMLElement, readonly opts: CustomizerOptions) {
-    this.app = structuredClone(opts.appearance); this.name = opts.name ?? 'Alex';
-    this.previewCanvas = el('canvas');
-    this.controls = el('div', { class: 'controls ui' });
-    const preview = el('div', { class: 'preview' }, [this.previewCanvas]);
-    this.root = el('div', { class: 'customizer ui' }, [preview, this.controls]);
+    this.app = cloneAppearance(opts.appearance); this.name = opts.name ?? 'Alex';
+    this.previewCanvas = el('canvas', { 'aria-label': 'Character preview' }) as HTMLCanvasElement;
+    this.previewBox = el('div', { class: 'preview' }, [this.previewCanvas, el('div', { class: 'preview-hint muted' }, [this.touch ? 'Drag to turn' : 'Drag to turn'])]);
+    this.head = el('div', { class: 'chead' }); this.body = el('div', { class: 'cbody' }); this.foot = el('div', { class: 'cfoot' });
+    this.controls = el('div', { class: 'controls ui' }, [this.head, this.body, this.foot]);
+    this.root = el('div', { class: 'customizer ui' }, [this.previewBox, this.controls]);
     parent.append(this.root);
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.previewCanvas, antialias: true, alpha: true }); this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.shadowMap.enabled = true;
+
     this.cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50); this.cam.position.set(0, 1.25, 4.2); this.cam.lookAt(0, 0.95, 0);
     this.scene.background = new THREE.Color(0x182238);
-    const key = new THREE.DirectionalLight(0xfff1dd, 2.6); key.position.set(2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); this.scene.add(key);
+    const key = new THREE.DirectionalLight(0xfff1dd, 2.6); key.position.set(2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(this.touch ? 512 : 1024, this.touch ? 512 : 1024); this.scene.add(key);
     this.scene.add(new THREE.HemisphereLight(0xbfd9ff, 0x404a60, 1.1));
     const rim = new THREE.DirectionalLight(0x4cc9f0, 1.2); rim.position.set(-3, 3, -2); this.scene.add(rim);
     const floor = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 0.12, 24), new THREE.MeshStandardMaterial({ color: 0x2a3550, flatShading: true })); floor.position.y = -0.06; floor.receiveShadow = true; this.scene.add(floor);
-    preview.addEventListener('pointerdown', (e) => { this.dragging = true; this.lastX = e.clientX; });
-    window.addEventListener('pointermove', (e) => { if (this.dragging) { this.spin += (e.clientX - this.lastX) * 0.01; this.lastX = e.clientX; } });
-    window.addEventListener('pointerup', () => { this.dragging = false; });
-    this.rebuild(); this.renderControls();
-    const loop = () => { this.raf = requestAnimationFrame(loop); this.tick(); }; loop();
+    this.createRenderer();
+
+    // turn the model by dragging on the preview (pointer capture so a drag that leaves the box still ends cleanly)
+    const pv = this.previewBox;
+    pv.addEventListener('pointerdown', (e) => { if (this.dragId !== null) return; this.dragId = e.pointerId; this.lastX = e.clientX; try { pv.setPointerCapture(e.pointerId); } catch { /* synthetic */ } e.preventDefault(); });
+    pv.addEventListener('pointermove', (e) => { if (e.pointerId !== this.dragId) return; this.spin += (e.clientX - this.lastX) * 0.01; this.lastX = e.clientX; });
+    const endDrag = (e: PointerEvent) => { if (e.pointerId === this.dragId) this.dragId = null; };
+    pv.addEventListener('pointerup', endDrag); pv.addEventListener('pointercancel', endDrag); pv.addEventListener('lostpointercapture', endDrag);
+    document.addEventListener('visibilitychange', this.onVisibility);
+
+    this.rebuild(); this.renderHead(); this.renderBody(); this.renderFoot();
+    this.startLoop();
   }
+
+  /* ───────── preview renderer ───────── */
+  private createRenderer() {
+    try {
+      const r = new THREE.WebGLRenderer({ canvas: this.previewCanvas, antialias: !this.touch, alpha: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: false });
+      r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer = r;
+      this.previewCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.contextLost = true; this.previewBox.classList.add('lost'); });
+      this.previewCanvas.addEventListener('webglcontextrestored', () => { this.contextLost = false; this.previewBox.classList.remove('lost'); });
+    } catch (err) {
+      console.warn('[customizer] 3D preview unavailable:', err);
+      this.renderer = null; this.previewBox.classList.add('lost');
+      this.previewBox.append(el('div', { class: 'preview-fallback' }, ['3D preview unavailable on this device — your choices are still saved.']));
+    }
+  }
+  private startLoop() { const loop = () => { if (this.disposed) return; this.raf = requestAnimationFrame(loop); this.tick(); }; this.raf = requestAnimationFrame(loop); }
   private rebuild() {
+    this.rebuildQueued = false;
     if (this.model) { this.scene.remove(this.model.root); this.model.dispose(); }
     this.model = buildCharacter(this.app); this.scene.add(this.model.root); this.model.mesh.material = MAT.character;
   }
+  /** Coalesces rapid changes (slider drags) into one rebuild per frame. */
+  private scheduleRebuild() { this.rebuildQueued = true; }
   private tick() {
     const now = performance.now(); const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+    if (this.rebuildQueued) this.rebuild();
+    const r = this.renderer; if (!r || this.contextLost) return;
     // size from the container, never from the canvas itself: a canvas without CSS size reports its own pixel size,
     // which on a high-DPR phone fed back into setSize and grew the preview until it covered the whole screen
-    const box = this.previewCanvas.parentElement!; const w = Math.max(1, box.clientWidth || 300), h = Math.max(1, box.clientHeight || 300); const pr = Math.min(2, window.devicePixelRatio || 1);
-    if (this.previewCanvas.width !== Math.floor(w * pr) || this.previewCanvas.height !== Math.floor(h * pr)) { this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
-    if (!this.dragging) this.spin += dt * 0.35;
-    if (this.model) { this.animator.play(this.previewAnim, 0.3); this.animator.update(dt); applyPose(this.model.bones, this.animator.pose); this.model.root.rotation.y = this.spin; }
-    this.renderer.render(this.scene, this.cam);
+    const w = Math.max(1, this.previewBox.clientWidth || 300), h = Math.max(1, this.previewBox.clientHeight || 300); const pr = Math.min(this.touch ? 1.5 : 2, window.devicePixelRatio || 1);
+    const pw = Math.floor(w * pr), ph = Math.floor(h * pr);
+    if (this.previewCanvas.width !== pw || this.previewCanvas.height !== ph) { r.setPixelRatio(pr); r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+    // phones: animate at 30 fps — plenty for a turntable and half the GPU work
+    if (this.touch && this.dragId === null) { this.frameParity ^= 1; if (this.frameParity) return; }
+    if (this.dragId === null) this.spin += dt * 0.35 * (this.touch ? 2 : 1);
+    if (this.model) { this.animator.play(this.previewAnim, 0.3); this.animator.update(this.touch ? dt * 2 : dt); applyPose(this.model.bones, this.animator.pose); this.model.root.rotation.y = this.spin; }
+    r.render(this.scene, this.cam);
   }
-  private renderControls() {
-    const c = this.controls; clear(c);
-    c.append(el('h2', {}, [this.opts.title]));
-    if (this.opts.askName) c.append(el('div', { class: 'row' }, [el('label', {}, ['Name']), el('div', { class: 'ctl' }, [el('input', { type: 'text', value: this.name, maxlength: 18, oninput: (e) => { this.name = (e.target as HTMLInputElement).value.slice(0, 18); } })])]));
-    const tabs = el('div', { class: 'tabs' }, (['body', 'face', 'hair', 'clothes'] as const).map((t) => el('button', { class: t === this.tab ? 'on' : '', onclick: () => { this.tab = t; this.renderControls(); } }, [t[0].toUpperCase() + t.slice(1)])));
-    c.append(tabs);
+
+  /* ───────── controls ───────── */
+  private renderHead() {
+    const h = this.head; clear(h);
+    h.append(el('h2', {}, [this.opts.title]));
+    if (this.opts.askName) h.append(el('div', { class: 'row' }, [el('label', {}, ['Name']), el('div', { class: 'ctl' }, [el('input', { type: 'text', value: this.name, maxlength: 18, autocomplete: 'off', autocapitalize: 'words', enterkeyhint: 'done', 'aria-label': 'Character name', oninput: (e) => { this.name = (e.target as HTMLInputElement).value.slice(0, 18); }, onkeydown: (e) => { if ((e as KeyboardEvent).key === 'Enter') (e.target as HTMLInputElement).blur(); } })])]));
+    h.append(el('div', { class: 'tabs' }, (['body', 'face', 'hair', 'clothes'] as const).map((t) => el('button', { class: t === this.tab ? 'on' : '', onclick: () => { if (this.tab === t) return; this.tab = t; this.renderHead(); this.renderBody(true); } }, [t[0].toUpperCase() + t.slice(1)]))));
+  }
+  /** Re-renders the option list for the current tab. Keeps the scroll position unless `toTop` is set (tab change). */
+  private renderBody(toTop = false) {
+    const c = this.body; const keep = toTop ? 0 : c.scrollTop; clear(c);
+    const change = (fn: () => void) => { fn(); this.rebuild(); this.renderBody(); };
     const section = (title: string, ...nodes: HTMLElement[]) => c.append(el('h3', {}, [title]), ...nodes);
-    const swatches = (colors: string[], current: string, set: (v: string) => void) => el('div', { class: 'swatches' }, colors.map((col) => el('button', { class: `swatch-btn ${col === current ? 'on' : ''}`, style: `background:${col}`, title: col, onclick: () => { set(col); this.rebuild(); this.renderControls(); } })));
-    const options = <T extends string>(list: T[], current: T, set: (v: T) => void) => el('div', { class: 'opt-row' }, list.map((v) => el('button', { class: v === current ? 'on' : '', onclick: () => { set(v); this.rebuild(); this.renderControls(); } }, [v])));
-    const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void) => el('div', { class: 'row' }, [el('label', {}, [label]), el('div', { class: 'ctl' }, [el('input', { type: 'range', min, max, step, value, oninput: (e) => { set(parseFloat((e.target as HTMLInputElement).value)); this.rebuild(); } })])]);
+    const swatches = (colors: string[], current: string, set: (v: string) => void) => el('div', { class: 'swatches' }, colors.map((col) => el('button', { class: `swatch-btn ${col === current ? 'on' : ''}`, style: `background:${col}`, title: col, 'aria-label': col, onclick: () => change(() => set(col)) })));
+    const options = <T extends string>(list: T[], current: T, set: (v: T) => void) => el('div', { class: 'opt-row' }, list.map((v) => el('button', { class: v === current ? 'on' : '', onclick: () => change(() => set(v)) }, [v])));
+    const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void) => el('div', { class: 'row' }, [el('label', {}, [label]), el('div', { class: 'ctl' }, [el('input', { type: 'range', min, max, step, value, 'aria-label': label, oninput: (e) => { set(parseFloat((e.target as HTMLInputElement).value)); this.scheduleRebuild(); } })])]);
     if (this.tab === 'body') {
-      section('Presets', el('div', { class: 'opt-row' }, PRESETS.map((p) => el('button', { onclick: () => { Object.assign(this.app, p.app); this.rebuild(); this.renderControls(); } }, [p.name]))));
+      section('Presets', el('div', { class: 'opt-row' }, PRESETS.map((p) => el('button', { onclick: () => change(() => Object.assign(this.app, p.app)) }, [p.name]))));
       section('Skin tone', swatches(SKIN_TONES, this.app.skin, (v) => (this.app.skin = v)));
       section('Build', slider('Height', 0.88, 1.12, 0.01, this.app.height, (v) => (this.app.height = v)), slider('Build', 0.85, 1.25, 0.01, this.app.build, (v) => (this.app.build = v)));
       section('Preview pose', options(['idle', 'walk', 'wave', 'dance-1', 'sit', 'cheer'], this.previewAnim, (v) => (this.previewAnim = v)));
-      c.append(el('button', { onclick: () => { const { randomAppearance } = rigModule(); this.app = randomAppearance(rngLite(), 'adult', 'casual'); this.rebuild(); this.renderControls(); } }, ['🎲 Randomise']));
+      c.append(el('button', { style: 'margin-top:10px', onclick: () => change(() => { this.app = randomAppearance(new Rng(Math.floor(Math.random() * 1e9)), 'adult', 'casual'); }) }, ['🎲 Randomise']));
     } else if (this.tab === 'face') {
       section('Head shape', options(HEADS, this.app.head, (v) => (this.app.head = v)));
       section('Eyes', swatches(EYE_COLORS, this.app.eyeColor, (v) => (this.app.eyeColor = v)), options(['wide', 'narrow', 'almond'] as const, this.app.eyeShape ?? 'almond', (v) => (this.app.eyeShape = v)));
@@ -98,30 +150,45 @@ export class Customizer {
         const items = WARDROBE.filter((i) => i.slot === slot && i.ages.includes(this.app.age === 'toddler' ? 'child' : this.app.age) && (!this.opts.owned || this.opts.owned.has(i.id) || this.cart.has(i.id) || this.opts.shopSlots));
         const current = this.app[slot];
         const grid = el('div', { class: 'grid' });
-        if (slot !== 'top' && slot !== 'shoes') grid.append(el('div', { class: `card ${!current ? 'on' : ''}`, onclick: () => { this.app[slot] = undefined; this.rebuild(); this.renderControls(); } }, [el('div', { class: 'swatch', style: 'background:rgba(255,255,255,0.08)' }), 'None']));
+        if (slot !== 'top' && slot !== 'shoes') grid.append(el('div', { class: `card ${!current ? 'on' : ''}`, role: 'button', tabindex: 0, onclick: () => change(() => { this.app[slot] = undefined; }) }, [el('div', { class: 'swatch', style: 'background:rgba(255,255,255,0.08)' }), 'None']));
         for (const it of items) {
           const owned = !this.opts.owned || this.opts.owned.has(it.id) || this.cart.has(it.id);
           const price = Math.round(it.price * (this.opts.shopMarkup ?? 1));
-          grid.append(el('div', { class: `card ${current === it.id ? 'on' : ''}`, onclick: () => { if (!owned) { if ((this.opts.money ?? 0) - this.cartTotal() < price) { this.flash('Not enough money'); return; } this.cart.set(it.id, it); } this.app[slot] = it.id; if (slot === 'top' && (it.length === 'dress' || it.length === 'long')) this.app.bottom = undefined; this.rebuild(); this.renderControls(); } }, [
+          grid.append(el('div', { class: `card ${current === it.id ? 'on' : ''}`, role: 'button', tabindex: 0, onclick: () => {
+            if (!owned) { if ((this.opts.money ?? 0) - this.cartTotal() < price) { this.flash('Not enough money'); return; } this.cart.set(it.id, it); this.renderFoot(); }
+            change(() => { this.app[slot] = it.id; if (slot === 'top' && (it.length === 'dress' || it.length === 'long')) this.app.bottom = undefined; });
+          } }, [
             el('div', { class: 'swatch', style: `background:linear-gradient(135deg, ${it.primary} 60%, ${it.secondary})` }), el('div', {}, [it.name]), owned ? el('div', { class: 'muted' }, [this.opts.owned ? 'Owned' : '']) : el('div', { class: 'price' }, [fmtMoney(price)])
           ]));
         }
         section(slot[0].toUpperCase() + slot.slice(1), grid);
       }
     }
-    const foot = el('div', { class: 'row', style: 'margin-top:14px;border:0' }, [
+    c.scrollTop = keep;
+  }
+  private renderFoot() {
+    const f = this.foot; clear(f);
+    f.append(
       this.opts.onCancel ? el('button', { onclick: () => { this.opts.onCancel?.(); } }, ['Cancel']) : el('span'),
-      el('div', { class: 'ctl' }, [this.cart.size ? el('span', { class: 'muted' }, [`Cart ${fmtMoney(this.cartTotal())}`]) : el('span'), el('button', { class: 'primary', onclick: () => { if (this.opts.askName && !this.name.trim()) { this.flash('Pick a name'); return; } this.opts.onDone(structuredClone(this.app), this.name.trim() || 'Alex', [...this.cart.values()]); } }, [this.cart.size ? 'Buy & wear' : 'Done'])])
-    ]);
-    c.append(foot);
+      el('div', { class: 'ctl' }, [
+        this.cart.size ? el('span', { class: 'muted' }, [`Cart ${fmtMoney(this.cartTotal())}`]) : el('span'),
+        el('button', { class: 'primary', onclick: () => this.finish() }, [this.cart.size ? 'Buy & wear' : 'Done'])
+      ])
+    );
+  }
+  private finish() {
+    if (this.opts.askName && !this.name.trim()) { this.flash('Pick a name'); return; }
+    this.opts.onDone(cloneAppearance(this.app), this.name.trim() || 'Alex', [...this.cart.values()]);
   }
   private cartTotal() { let t = 0; for (const i of this.cart.values()) t += Math.round(i.price * (this.opts.shopMarkup ?? 1)); return t; }
-  private flash(msg: string) { const n = el('div', { class: 'toast warn', style: 'position:absolute;left:50%;top:12px;transform:translateX(-50%)' }, [msg]); this.root.append(n); setTimeout(() => n.remove(), 1600); }
-  dispose() { cancelAnimationFrame(this.raf); this.model?.dispose(); this.renderer.dispose(); this.root.remove(); }
+  private flash(msg: string) { const n = el('div', { class: 'toast warn', style: 'position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:2' }, [msg]); this.root.append(n); setTimeout(() => n.remove(), 1600); }
+  dispose() {
+    if (this.disposed) return; this.disposed = true; cancelAnimationFrame(this.raf); document.removeEventListener('visibilitychange', this.onVisibility);
+    this.model?.dispose();
+    if (this.renderer) { this.renderer.dispose(); try { this.renderer.forceContextLoss(); } catch { /* already gone */ } }
+    this.root.remove();
+  }
 }
 
-import * as RigMod from '../characters/Rig';
-import { Rng } from '../core/Random';
-function rigModule() { return RigMod; }
-function rngLite() { return new Rng(Math.floor(Math.random() * 1e9)); }
-void itemById;
+/** structuredClone is missing on older phones (iOS < 15.4); appearances are plain JSON-safe data. */
+function cloneAppearance(a: Appearance): Appearance { return JSON.parse(JSON.stringify(a)) as Appearance; }

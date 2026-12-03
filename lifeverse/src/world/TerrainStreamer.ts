@@ -180,7 +180,33 @@ export class TerrainStreamer {
     s.collider = this.physics.heightfield(ox, oz, CHUNK, s.heights, 64);
     this.attachObstacles(s);
   }
+  /** Road decks that float above the heightfield (dips, bridges, viaducts) get box colliders per segment. */
+  private attachRoadDecks(s: ChunkSlot) {
+    const [ox, oz] = chunkOrigin(s.cx, s.cz); const x0 = ox, x1 = ox + CHUNK, z0 = oz, z1 = oz + CHUNK;
+    for (const p of this.terrain.roadProfiles) {
+      const n = p.nodes; if (n.length < 2) continue;
+      for (let i = 1; i < n.length; i++) {
+        const a = n[i - 1], b = n[i]; const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        if (mx < x0 || mx >= x1 || mz < z0 || mz >= z1) continue;
+        const ga = this.terrain.heightAt(a.x, a.z), gb = this.terrain.heightAt(b.x, b.z);
+        const lift = Math.max(a.y - ga, b.y - gb); if (lift < 0.3) continue; // embedded in the heightfield already
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z; const len = Math.hypot(dx, dy, dz); if (len < 0.01) continue;
+        const yaw = Math.atan2(dx, dz), pitch = -Math.asin(dy / len);
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+        const thick = 0.3;
+        const desc = RAPIER.ColliderDesc.cuboid(p.halfWidth + 0.4, thick, len / 2 + 0.15).setTranslation(mx, (a.y + b.y) / 2 - thick, mz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL));
+        const c = this.physics.world.createCollider(desc); this.physics.tag(c, { road: p.road.id, deck: true }); s.obstacleColliders.push(c);
+        if (lift > 1.5) { // bridge parapets so cars don't drop off the side
+          for (const side of [-1, 1]) {
+            const pd = RAPIER.ColliderDesc.cuboid(0.15, 0.55, len / 2 + 0.15).setTranslation(mx + Math.cos(yaw) * side * (p.halfWidth + 0.25), (a.y + b.y) / 2 + 0.4, mz - Math.sin(yaw) * side * (p.halfWidth + 0.25)).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(groups(GROUP_WORLD, ALL));
+            s.obstacleColliders.push(this.physics.world.createCollider(pd));
+          }
+        }
+      }
+    }
+  }
   private attachObstacles(s: ChunkSlot) {
+    this.attachRoadDecks(s);
     for (const o of s.obstacles) {
       const desc = RAPIER.ColliderDesc.cylinder(o.h / 2, o.r).setTranslation(o.x, o.y + o.h / 2, o.z).setCollisionGroups(groups(GROUP_WORLD, ALL));
       s.obstacleColliders.push(this.physics.world.createCollider(desc));

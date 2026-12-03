@@ -1,0 +1,182 @@
+/**
+ * Vehicle visuals: loads the recovered GLBs (merging their ~200 meshes down to a handful of
+ * draw calls while keeping wheel pivots), assembles procedural vehicles from `Parts`, and
+ * instantiates per-vehicle copies with their own paint and light materials plus a far LOD.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MAT } from '../render/Materials';
+import { withColor } from '../render/Geo';
+import { buildParts, wheelGeometry, mergeAll, type Parts, type WheelDef } from './ProceduralVehicles';
+import type { VehicleSpec } from './Fleet';
+
+export interface WheelVisual { steer: THREE.Object3D; spin: THREE.Object3D; def: WheelDef; restY: number }
+export interface DoorVisual { pivot: THREE.Object3D; side: -1 | 1; open: number }
+export interface VehicleVisual {
+  root: THREE.Group;           // model space (origin: rear axle on the road)
+  near: THREE.Group; far: THREE.Group;
+  wheels: WheelVisual[];
+  rotors: { node: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }[];
+  lift: THREE.Object3D | null; liftRange: [number, number];
+  doors: DoorVisual[];
+  paint: THREE.MeshStandardMaterial;
+  lamp: THREE.MeshBasicMaterial | null; tail: THREE.MeshBasicMaterial | null; beaconA: THREE.MeshBasicMaterial | null; beaconB: THREE.MeshBasicMaterial | null; sign: THREE.MeshBasicMaterial | null;
+  setPaint(hex: string): void;
+  setLights(head: boolean, brake: boolean, beaconPhase: number): void;
+  setLod(far: boolean): void;
+  dispose(): void;
+}
+
+interface Proto {
+  body: THREE.BufferGeometry | null; paint: THREE.BufferGeometry | null; glass: THREE.BufferGeometry | null;
+  lamp: THREE.BufferGeometry | null; tail: THREE.BufferGeometry | null; beaconA: THREE.BufferGeometry | null; beaconB: THREE.BufferGeometry | null; sign: THREE.BufferGeometry | null;
+  wheels: { def: WheelDef; geo: THREE.BufferGeometry }[];
+  rotors: { geo: THREE.BufferGeometry; x: number; y: number; z: number; axis: 'x' | 'y' | 'z'; speed: number }[];
+  lift: THREE.BufferGeometry | null; liftRange: [number, number];
+  doors: { x: number; y: number; z: number; side: -1 | 1; geo: THREE.BufferGeometry }[];
+  far: THREE.BufferGeometry | null; farPaint: THREE.BufferGeometry | null;
+  triangles: number;
+}
+
+const protos = new Map<string, Proto>();
+const pending = new Map<string, Promise<Proto>>();
+let loader: GLTFLoader | null = null;
+export let assetBase = '';
+export function setAssetBase(b: string) { assetBase = b; }
+
+/** For tests / headless: register a prototype built from procedural parts for any spec. */
+export function hasProto(id: string) { return protos.has(id); }
+
+function norm(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  let n = g.index ? g.toNonIndexed() : g;
+  if (!n.attributes.normal) n.computeVertexNormals();
+  if (!n.attributes.uv) n.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n.attributes.position.count * 2), 2));
+  if (!n.attributes.color) withColor(n, '#ffffff');
+  for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) n.deleteAttribute(k);
+  return n;
+}
+function mergeList(list: THREE.BufferGeometry[]): THREE.BufferGeometry | null { if (!list.length) return null; return mergeGeometries(list.map(norm), false); }
+
+/* ───────── GLB → Proto ───────── */
+function protoFromGltf(scene: THREE.Group, spec: VehicleSpec): Proto {
+  scene.updateMatrixWorld(true);
+  const wheelNodes: { steer: THREE.Object3D; spin: THREE.Object3D }[] = [];
+  scene.traverse((o) => { if (/steer-pivot$/.test(o.name) && o.name.includes('wheel')) { const spin = o.children.find((c) => /spin$/.test(c.name)) ?? o; wheelNodes.push({ steer: o, spin }); } });
+  const underWheel = new Set<THREE.Object3D>(); for (const w of wheelNodes) w.steer.traverse((o) => underWheel.add(o));
+  const buckets: Record<'body' | 'paint' | 'glass' | 'lamp' | 'tail', THREE.BufferGeometry[]> = { body: [], paint: [], glass: [], lamp: [], tail: [] };
+  const wheelGeos: THREE.BufferGeometry[][] = wheelNodes.map(() => []);
+  let triangles = 0;
+  const inv = new THREE.Matrix4();
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
+    const groupsSrc = m.geometry.groups.length ? m.geometry.groups : [{ start: 0, count: m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count, materialIndex: 0 }];
+    for (const grp of groupsSrc) {
+      const mat = mats[grp.materialIndex ?? 0]; if (!mat) continue;
+      let g = m.geometry.clone(); if (groupsSrc.length > 1) { g = subGeometry(g, grp.start, grp.count); }
+      g.applyMatrix4(m.matrixWorld);
+      const wi = wheelNodes.findIndex((w) => underWheel.has(m) && isDescendant(m, w.steer));
+      if (wi >= 0) { inv.copy(wheelNodes[wi].spin.matrixWorld).invert(); g.applyMatrix4(inv); }
+      const name = mat.name || '';
+      const col = mat.color ? `#${mat.color.getHexString()}` : '#cccccc';
+      triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+      if (wi >= 0) { withColor(g, col); wheelGeos[wi].push(g); continue; }
+      if (name.startsWith('paint')) buckets.paint.push(g);
+      else if (name.startsWith('glass')) { withColor(g, col); buckets.glass.push(g); }
+      else if (name.startsWith('light.head') || name.startsWith('light.reverse')) { withColor(g, '#eef7ff'); buckets.lamp.push(g); }
+      else if (name.startsWith('light.tail') || name.startsWith('light.brake') || name.startsWith('light.indicator')) { withColor(g, name.includes('indicator') ? '#ffb347' : '#ff3b3b'); buckets.tail.push(g); }
+      else { withColor(g, col); buckets.body.push(g); }
+    }
+  });
+  const wheels = wheelNodes.map((w, i) => {
+    const p = new THREE.Vector3(); w.steer.getWorldPosition(p);
+    const front = p.z < -0.5; const def: WheelDef = { x: p.x, z: p.z, radius: spec.wheelRadius, width: 0.26, steer: front, drive: !front };
+    return { def, geo: mergeList(wheelGeos[i]) ?? wheelGeometry(spec.wheelRadius, 0.26) };
+  });
+  const body = mergeList(buckets.body), paint = mergeList(buckets.paint);
+  const farParts = [body, ...wheels.map((w) => { const g = w.geo.clone(); g.translate(w.def.x, spec.wheelRadius, w.def.z); return g; })].filter((x): x is THREE.BufferGeometry => !!x);
+  return {
+    body, paint, glass: mergeList(buckets.glass), lamp: mergeList(buckets.lamp), tail: mergeList(buckets.tail), beaconA: null, beaconB: null, sign: null,
+    wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [],
+    far: mergeList(farParts), farPaint: paint ? paint.clone() : null, triangles
+  };
+}
+function isDescendant(o: THREE.Object3D, anc: THREE.Object3D) { let p: THREE.Object3D | null = o; while (p) { if (p === anc) return true; p = p.parent; } return false; }
+function subGeometry(g: THREE.BufferGeometry, start: number, count: number): THREE.BufferGeometry {
+  const ni = g.index ? g.toNonIndexed() : g; // after toNonIndexed, group ranges map 1:1 to vertex ranges
+  const out = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv']) { const a = ni.attributes[k] as THREE.BufferAttribute | undefined; if (!a) continue; out.setAttribute(k, new THREE.BufferAttribute((a.array as Float32Array).slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize)); }
+  return out;
+}
+
+/* ───────── Parts → Proto ───────── */
+function protoFromParts(parts: Parts, spec: VehicleSpec): Proto {
+  const wheels = parts.wheels.map((def) => ({ def, geo: wheelGeometry(def.radius, def.width, def.lug) }));
+  const body = mergeList(parts.flat), paint = mergeList(parts.paint);
+  const farParts = [body, ...wheels.map((w) => { const g = w.geo.clone(); g.translate(w.def.x, w.def.radius, w.def.z); return g; }), ...parts.doors.map((d) => { const g = mergeList(d.geo)!; g.translate(d.x, d.y, d.z); return g; })].filter((x): x is THREE.BufferGeometry => !!x);
+  let triangles = 0; for (const g of [body, paint, ...wheels.map((w) => w.geo)]) if (g) triangles += g.attributes.position.count / 3;
+  return {
+    body, paint, glass: mergeList(parts.glass), lamp: mergeList(parts.lamp), tail: mergeList(parts.tail), beaconA: mergeList(parts.beaconA), beaconB: mergeList(parts.beaconB), sign: mergeList(parts.sign),
+    wheels, rotors: parts.rotors.map((r) => ({ ...r, geo: norm(r.geo) })), lift: mergeList(parts.lift), liftRange: parts.liftRange,
+    doors: parts.doors.map((d) => ({ x: d.x, y: d.y, z: d.z, side: d.side, geo: mergeList(d.geo)! })),
+    far: mergeList(farParts), farPaint: paint ? paint.clone() : null, triangles
+  };
+}
+
+/** Loads (or builds) the prototype for a spec. Procedural specs resolve synchronously on first use. */
+export function loadProto(s: VehicleSpec): Promise<Proto> {
+  const have = protos.get(s.id); if (have) return Promise.resolve(have);
+  const inflight = pending.get(s.id); if (inflight) return inflight;
+  let p: Promise<Proto>;
+  const browser = typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
+  if (s.source === 'procedural' || !s.path || !browser) p = Promise.resolve(protoFromParts(buildParts(s), s));
+  else {
+    loader ??= new GLTFLoader();
+    p = new Promise<Proto>((resolve) => {
+      loader!.load(assetBase + s.path!, (g) => resolve(protoFromGltf(g.scene, s)), undefined, (err) => { console.warn(`[vehicles] ${s.id}: GLB failed, using procedural stand-in`, err); resolve(protoFromParts(buildParts(s), s)); });
+    });
+  }
+  p = p.then((proto) => { protos.set(s.id, proto); pending.delete(s.id); return proto; });
+  pending.set(s.id, p); return p;
+}
+export function protoSync(s: VehicleSpec): Proto { const have = protos.get(s.id); if (have) return have; const p = protoFromParts(buildParts(s), s); protos.set(s.id, p); return p; }
+
+/* ───────── instance ───────── */
+export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): VehicleVisual {
+  const root = new THREE.Group(); root.name = `vehicle:${s.id}`;
+  const near = new THREE.Group(), far = new THREE.Group(); far.visible = false; root.add(near, far);
+  const paint = new THREE.MeshStandardMaterial({ color: paintHex, roughness: 0.42, metalness: 0.28, flatShading: true });
+  const mk = (g: THREE.BufferGeometry | null, m: THREE.Material, parent: THREE.Object3D, shadow = true) => { if (!g) return null; const mesh = new THREE.Mesh(g, m); mesh.castShadow = shadow; mesh.receiveShadow = false; mesh.frustumCulled = false; parent.add(mesh); return mesh; };
+  const lampM = proto.lamp ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
+  const tailM = proto.tail ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x552222 }) : null;
+  const beaconA = proto.beaconA ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
+  const beaconB = proto.beaconB ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
+  const sign = proto.sign ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff }) : null;
+  mk(proto.body, MAT.flat, near); mk(proto.paint, paint, near); mk(proto.glass, MAT.glass, near, false);
+  if (lampM) mk(proto.lamp, lampM, near, false); if (tailM) mk(proto.tail, tailM, near, false); if (beaconA) mk(proto.beaconA, beaconA, near, false); if (beaconB) mk(proto.beaconB, beaconB, near, false); if (sign) mk(proto.sign, sign, near, false);
+  const wheels: WheelVisual[] = proto.wheels.map((w) => {
+    const steer = new THREE.Group(); steer.position.set(w.def.x, w.def.radius, w.def.z); const spin = new THREE.Group(); steer.add(spin); mk(w.geo, MAT.flat, spin); near.add(steer);
+    return { steer, spin, def: w.def, restY: w.def.radius };
+  });
+  const rotors = proto.rotors.map((r) => { const node = new THREE.Group(); node.position.set(r.x, r.y, r.z); mk(r.geo, MAT.flat, node); near.add(node); return { node, axis: r.axis, speed: r.speed }; });
+  let lift: THREE.Object3D | null = null; if (proto.lift) { lift = new THREE.Group(); mk(proto.lift, MAT.flat, lift); near.add(lift); }
+  const doors: DoorVisual[] = proto.doors.map((d) => { const pivot = new THREE.Group(); pivot.position.set(d.x, d.y, d.z); mk(d.geo, paint, pivot); near.add(pivot); return { pivot, side: d.side, open: 0 }; });
+  mk(proto.far, MAT.flat, far); mk(proto.farPaint, paint, far);
+  const v: VehicleVisual = {
+    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
+    setPaint(hex) { paint.color.set(hex); },
+    setLights(head, brake, phase) {
+      if (lampM) lampM.color.setScalar(head ? 1.0 : 0.35);
+      if (tailM) tailM.color.setScalar(brake ? 1.0 : head ? 0.7 : 0.35);
+      if (beaconA) beaconA.color.setScalar(phase >= 0 ? (Math.sin(phase * 10) > 0 ? 1.2 : 0.25) : 0.3);
+      if (beaconB) beaconB.color.setScalar(phase >= 0 ? (Math.sin(phase * 10) > 0 ? 0.25 : 1.2) : 0.3);
+    },
+    setLod(isFar) { near.visible = !isFar; far.visible = isFar; },
+    dispose() { root.removeFromParent(); paint.dispose(); lampM?.dispose(); tailM?.dispose(); beaconA?.dispose(); beaconB?.dispose(); sign?.dispose(); }
+  };
+  return v;
+}
+
+/** Stats for the inventory report. */
+export function protoStats(): { id: string; triangles: number; wheels: number }[] { return [...protos.entries()].map(([id, p]) => ({ id, triangles: Math.round(p.triangles), wheels: p.wheels.length })); }

@@ -5,7 +5,7 @@
  */
 import { Rng, hashString } from '../core/Random';
 import { BUILDING_TYPES, buildingTypeById, type BuildingType } from './BuildingTypes';
-import { ARTERIALS, CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, ROAD_WIDTH, districtStreets, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
+import { ARTERIALS, CANALS, CANAL_WIDTH, DISTRICTS, LOCATIONS, RAILS, ROAD_WIDTH, districtStreets, fromDistrictLocal, rotateLocal, type District, type DistrictId, type Road } from './WorldMap';
 
 export interface PlacedBuilding {
   id: string; type: BuildingType; district: DistrictId; x: number; z: number; rot: number; floors: number; seed: number;
@@ -62,12 +62,31 @@ export function buildCityPlan(): CityPlanData {
     const rot = loc.rot ?? facing.rot;
     place(type, district, loc.x, loc.z, rot, new Rng(loc.id), loc.name, loc.id);
   }
-  const overlapsSpecial = (x: number, z: number, hw: number, hd: number) => {
+  // arterial roads and railways cut diagonally through the district grids: nothing may be built on them
+  const corridors: { pts: [number, number][]; half: number }[] = [...ARTERIALS.map((r) => ({ pts: r.points, half: ROAD_WIDTH[r.cls] / 2 + 2.5 })), ...RAILS.map((r) => ({ pts: r.points, half: 5.5 })), ...CANALS.map((pts) => ({ pts, half: CANAL_WIDTH / 2 + 1.5 }))];
+  const pointOnCorridor = (x: number, z: number) => {
+    for (const c of corridors) for (let i = 0; i + 1 < c.pts.length; i++) {
+      const [ax, az] = c.pts[i], [bx, bz] = c.pts[i + 1]; if (Math.min(ax, bx) - 40 > x || Math.max(ax, bx) + 40 < x || Math.min(az, bz) - 40 > z || Math.max(az, bz) + 40 < z) continue;
+      const dx = bx - ax, dz = bz - az; const l2 = dx * dx + dz * dz || 1; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < c.half) return true;
+    }
+    return false;
+  };
+  /** footprint (rotated rectangle) sampled at centre, corners and edge midpoints */
+  const onCorridor = (x: number, z: number, hw: number, hd: number, rot: number) => {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    for (const [lx, lz] of [[0, 0], [hw, hd], [-hw, hd], [hw, -hd], [-hw, -hd], [0, hd], [0, -hd], [hw, 0], [-hw, 0]]) {
+      if (pointOnCorridor(x + lx * c + lz * s, z - lx * s + lz * c)) return true;
+    }
+    return false;
+  };
+  const overlapsSpecial = (x: number, z: number, hw: number, hd: number, rot = 0) => {
     for (const b of buildings) {
       const r = Math.max(b.hw, b.hd) + Math.max(hw, hd) + 4;
       if (Math.abs(b.x - x) < r && Math.abs(b.z - z) < r) return true;
     }
     for (const p of plazas) if (Math.hypot(p.x - x, p.z - z) < p.r + Math.max(hw, hd)) return true;
+    if (onCorridor(x, z, hw, hd, rot)) return true;
     return false;
   };
 
@@ -104,7 +123,7 @@ export function buildCityPlan(): CityPlanData {
           if (edge.axis === 'z') { lx = cx + along; lz = cz + edge.sign * ((edge.axis === 'z' ? bd : bw) / 2 - dpt / 2); rotLocal = edge.sign > 0 ? 0 : Math.PI; }
           else { lz = cz + along; lx = cx + edge.sign * (bw / 2 - dpt / 2); rotLocal = edge.sign > 0 ? Math.PI / 2 : -Math.PI / 2; }
           const [wx, wz] = fromDistrictLocal(d, lx, lz);
-          if (!overlapsSpecial(wx, wz, w / 2, dpt / 2) && blockRng.chance(palette.density)) {
+          if (!overlapsSpecial(wx, wz, w / 2, dpt / 2, -d.rot + rotLocal) && blockRng.chance(palette.density)) {
             const b = place({ ...type, d: dpt }, d, wx, wz, -d.rot + rotLocal, blockRng);
             if (b) { b.hd = dpt / 2; }
           }
@@ -130,7 +149,7 @@ export function buildCityPlan(): CityPlanData {
             const px = ax + ux * s + -uz * side * (offset + type.d / 2), pz = az + uz * s + ux * side * (offset + type.d / 2);
             // front faces the road: direction from building toward road is (uz*side, -ux*side)
             const rot = Math.atan2(uz * side, -ux * side);
-            if (overlapsSpecial(px, pz, type.w / 2, type.d / 2)) continue;
+            if (overlapsSpecial(px, pz, type.w / 2, type.d / 2, rot)) continue;
             place(type, d, px, pz, rot, rng);
           }
         }

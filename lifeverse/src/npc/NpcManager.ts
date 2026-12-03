@@ -41,7 +41,7 @@ export class NpcManager implements GameSystem {
   constructor(private game: Game, private registry: Interactables) {
     this.census = new Census(game.plan);
     game.scene.add(this.group);
-    for (const p of game.terrain.roadProfiles) { if (p.road.cls === 'highway' || p.road.cls === 'runway' || p.road.cls === 'taxiway') continue; p.nodes.forEach((n, i) => { const k = this.cellKey(n.x, n.z); const a = this.nodeCells.get(k) ?? []; a.push({ p, i }); this.nodeCells.set(k, a); }); }
+    for (const p of game.terrain.roadProfiles) { if (p.road.cls === 'highway' || p.road.cls === 'runway' || p.road.cls === 'taxiway' || p.road.cls === 'airstrip') continue; p.nodes.forEach((n, i) => { const k = this.cellKey(n.x, n.z); const a = this.nodeCells.get(k) ?? []; a.push({ p, i }); this.nodeCells.set(k, a); }); }
     this.bubbleRoot = el('div', { class: 'bubbles' }); game.uiRoot.appendChild(this.bubbleRoot);
     this.dialogue = new DialogueUI(game.uiRoot, game.input);
     this.applyQuality();

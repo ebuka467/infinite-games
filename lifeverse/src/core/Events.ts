@@ -45,6 +45,9 @@ export interface GameEvents extends Record<string, unknown> {
   'household:married': { spouseId: string };
   'police:wantedChanged': { level: number };
   'crime:committed': { kind: string; severity: number };
+  'vehicle:crashed': { vehicleId: string; impact: number };
+  'vehicle:horn': { vehicleId: string };
+  'vehicle:bought': { spec: string };
   'mission:available': { missionId: string };
   'mission:started': { missionId: string };
   'mission:stage': { missionId: string; stageIndex: number; label: string };

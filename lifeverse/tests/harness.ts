@@ -55,8 +55,8 @@ export async function createHeadlessGame(opts: { save?: SaveData; name?: string;
   const save = opts.save ?? blankSave(defaultAppearance(2), opts.name ?? 'Tester', 42);
   if (!opts.save) { save.player.x = opts.x ?? PLAYER_START.x; save.player.z = opts.z ?? PLAYER_START.z; save.player.heading = PLAYER_START.heading; if (opts.hour !== undefined) save.clock.minute = opts.hour * 60; }
   await game.init(save.player.appearance);
-  if (opts.x !== undefined || opts.z !== undefined) { const y = game.terrain.heightAt(save.player.x, save.player.z) + 0.3; game.player.teleport(save.player.x, y, save.player.z, save.player.heading); }
-  const session = wireSession(game, save, !!opts.save || opts.hour !== undefined);
+  if (opts.x !== undefined || opts.z !== undefined) { save.player.y = game.terrain.heightAt(save.player.x, save.player.z) + 0.3; }
+  const session = wireSession(game, save, !!opts.save || opts.x !== undefined || opts.z !== undefined);
   if (!opts.save && opts.hour !== undefined) { game.clock.minute = opts.hour * 60; }
   const held = new Set<string>();
   const codeFor = (a: Action) => game.input.bindings[a][0];

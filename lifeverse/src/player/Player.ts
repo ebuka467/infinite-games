@@ -64,7 +64,7 @@ export class Player {
     const maxSpeed = swimming ? SWIM_SPEED : wantCrouch ? CROUCH_SPEED : sprint ? SPRINT_SPEED : WALK_SPEED;
     // desired direction in world space from camera yaw
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-    const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+    const rx = -Math.cos(camYaw), rz = Math.sin(camYaw); // screen-right for a camera looking along (fx, fz)
     let dx = fx * input.y + rx * input.x, dz = fz * input.y + rz * input.x;
     const mag = Math.min(1, Math.hypot(dx, dz)); if (mag > 0.01) { dx /= Math.hypot(dx, dz); dz /= Math.hypot(dx, dz); }
     const targetSpeed = maxSpeed * mag;

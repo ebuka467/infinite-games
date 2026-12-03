@@ -9,6 +9,7 @@ export interface HudState {
   hour: number; day: number; weekday: string; money: number; district: string;
   health: number; stamina: number; energy: number; hunger: number; wanted: number; wantedFlash: boolean;
   x: number; z: number; heading: number; speedKmh: number | null; inVehicle: boolean;
+  vehicle: { name: string; fuel: number | null; damage: number; electric: boolean; lights: boolean; altitude: number | null } | null;
   objective: { title: string; text: string; x?: number; z?: number } | null;
   waypoint: { x: number; z: number; label: string } | null;
   prompt: { action: Action | null; text: string } | null;
@@ -78,7 +79,13 @@ export class Hud {
     if (this.subtitleTimer > 0) { this.subtitleTimer -= dt; if (this.subtitleTimer <= 0) this.nextSubtitle(); }
     this.perf.classList.toggle('hidden', !this.showPerf); if (this.showPerf) this.perf.textContent = s.perf;
     this.crosshair.classList.toggle('hidden', !s.crosshair);
-    if (s.speedKmh !== null) { this.speed.classList.remove('hidden'); this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>`; } else this.speed.classList.add('hidden');
+    if (s.speedKmh !== null) {
+      this.speed.classList.remove('hidden');
+      const v = s.vehicle; const fuel = v && v.fuel !== null ? `<div class="vbar" title="${v.electric ? 'Charge' : 'Fuel'}"><span style="width:${Math.round(v.fuel * 100)}%" class="${v.fuel < 0.15 ? 'low' : ''}"></span></div>` : '';
+      const dmg = v ? `<div class="vbar dmg" title="Damage"><span style="width:${Math.round(v.damage * 100)}%"></span></div>` : '';
+      const alt = v && v.altitude !== null ? ` <span class="unit">· ${Math.round(v.altitude)} m</span>` : '';
+      this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}`;
+    } else this.speed.classList.add('hidden');
     if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
     this.drawMinimap(s, terrain);
   }

@@ -181,3 +181,9 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .bubble { position: absolute; transform: translate(-50%, -100%); background: rgba(255,255,255,0.94); color: #15181f; padding: 6px 10px; border-radius: 12px; font-size: 13px; max-width: 220px; line-height: 1.25; box-shadow: 0 4px 16px rgba(0,0,0,0.25); white-space: normal; }
 .bubble::after { content: ''; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; background: inherit; transform: translateX(-50%) rotate(45deg); }
+
+.hud-speed .vname { font-size: 0.72em; color: var(--muted); margin-top: 2px; }
+.hud-speed .vbar { height: 5px; width: 110px; background: rgba(255,255,255,0.15); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+.hud-speed .vbar span { display: block; height: 100%; background: #6fd3a0; border-radius: 3px; }
+.hud-speed .vbar span.low { background: #ff7a59; }
+.hud-speed .vbar.dmg span { background: #ffb547; }

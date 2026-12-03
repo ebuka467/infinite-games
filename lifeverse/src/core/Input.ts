@@ -127,7 +127,10 @@ export class Input {
     }
   }
 
-  frame(): InputFrame {
+  /** the most recent frame() result (systems that run inside the fixed step read this instead of re-polling) */
+  lastFrame: InputFrame = { x: 0, y: 0, sprint: false, jump: false, crouch: false, brake: false, lookX: 0, lookY: 0, pitch: 0 };
+  frame(): InputFrame { const f = this.computeFrame(); this.lastFrame = f; return f; }
+  private computeFrame(): InputFrame {
     this.pollGamepad();
     let x = (this.isDown('right') ? 1 : 0) - (this.isDown('left') ? 1 : 0);
     let y = (this.isDown('forward') ? 1 : 0) - (this.isDown('back') ? 1 : 0);

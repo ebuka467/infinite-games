@@ -12,7 +12,7 @@ import type { CityPlanData, Lot } from './CityPlan';
 
 export interface RoadProfile { road: Road; nodes: { x: number; z: number; y: number; s: number }[]; length: number; halfWidth: number; shoulder: number }
 
-interface Segment { profile: RoadProfile; i: number; ax: number; az: number; bx: number; bz: number; ay: number; by: number; len: number; nx: number; nz: number }
+interface Segment { profile: RoadProfile; i: number; ax: number; az: number; bx: number; bz: number; ay: number; by: number; len: number; nx: number; nz: number; /** effective earthwork shoulder (grows with cut/fill depth) */ sh: number }
 
 const GRID = 256;
 const ISLAND_R = 3960;
@@ -28,12 +28,117 @@ export class Terrain {
   private cache = new Map<number, number>();
 
   constructor(readonly plan: CityPlanData) {
-    // terrace heights for every lot (sampled before roads/lots are applied)
-    for (const lot of plan.lots) { lot.y = this.heightBeforeLots(lot.x, lot.z); this.addLot(lot); }
-    for (const b of plan.buildings) { const lot = plan.lots.find((l) => l.x === b.x && l.z === b.z); b.y = lot ? lot.y : this.heightBeforeLots(b.x, b.z); }
+    // Roads follow the natural relief (smoothed + grade-limited); lots then terrace to the kerb of the
+    // street they front onto, so hillside houses sit at street level instead of leaving holes under roads.
     for (const road of allRoads()) this.roadProfiles.push(this.buildProfile(road, false));
     for (const rail of RAILS) this.railProfiles.push(this.buildProfile(rail, true));
+    this.relaxCrossings();
+    this.snapJunctions();
     for (const p of [...this.roadProfiles, ...this.railProfiles]) this.indexProfile(p);
+    const byPos = new Map<string, Lot>();
+    for (const lot of plan.lots) { lot.y = this.lotHeight(lot); this.addLot(lot); byPos.set(`${lot.x},${lot.z}`, lot); }
+    for (const b of plan.buildings) { const lot = byPos.get(`${b.x},${b.z}`); b.y = lot ? lot.y : this.heightBeforeLots(b.x, b.z); }
+  }
+
+  /** Temporary coarse spatial hash of road segments (64 m cells) used while solving network heights. */
+  private segmentHash(profiles: RoadProfile[]) {
+    const CELL = 64; const map = new Map<number, { p: RoadProfile; i: number }[]>();
+    const key = (cx: number, cz: number) => (cx + 1024) * 4096 + (cz + 1024);
+    for (const p of profiles) for (let i = 1; i < p.nodes.length; i++) {
+      const a = p.nodes[i - 1], b = p.nodes[i]; const r = p.halfWidth + 2;
+      for (let cx = Math.floor((Math.min(a.x, b.x) - r) / CELL); cx <= Math.floor((Math.max(a.x, b.x) + r) / CELL); cx++) for (let cz = Math.floor((Math.min(a.z, b.z) - r) / CELL); cz <= Math.floor((Math.max(a.z, b.z) + r) / CELL); cz++) {
+        const k = key(cx, cz); let arr = map.get(k); if (!arr) { arr = []; map.set(k, arr); } arr.push({ p, i });
+      }
+    }
+    return (x: number, z: number) => map.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? [];
+  }
+
+  /** Where two roads cross at grade their surfaces must agree: pull both toward the mean height, then re-grade. */
+  private relaxCrossings() {
+    const roads = this.roadProfiles; const query = this.segmentHash(roads);
+    const regrade = (p: RoadProfile) => {
+      const n = p.nodes; const g = this.maxGrade(p.road, false); if (g === 0) return;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < n.length; i++) { const ds = n[i].s - n[i - 1].s; n[i].y = clamp(n[i].y, n[i - 1].y - g * ds, n[i - 1].y + g * ds); }
+        for (let i = n.length - 2; i >= 0; i--) { const ds = n[i + 1].s - n[i].s; n[i].y = clamp(n[i].y, n[i + 1].y - g * ds, n[i + 1].y + g * ds); }
+      }
+    };
+    for (let iter = 0; iter < 14; iter++) {
+      const touched = new Set<RoadProfile>();
+      for (const p of roads) for (const nd of p.nodes) {
+        for (const { p: q, i } of query(nd.x, nd.z)) {
+          if (q === p) continue;
+          const a = q.nodes[i - 1], b = q.nodes[i]; const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6;
+          const t = clamp(((nd.x - a.x) * dx + (nd.z - a.z) * dz) / l2, 0, 1);
+          const d = Math.hypot(nd.x - a.x - dx * t, nd.z - a.z - dz * t); if (d > q.halfWidth) continue;
+          const yq = lerp(a.y, b.y, t); const diff = yq - nd.y; if (Math.abs(diff) < 0.05) continue;
+          // runways/airstrips are rigid; a flexible road meets a rigid one at the rigid one's height
+          const rigidQ = this.maxGrade(q.road, false) === 0 || q.road.cls === 'airstrip' || q.road.cls === 'highway';
+          const rigidP = this.maxGrade(p.road, false) === 0 || p.road.cls === 'airstrip' || p.road.cls === 'highway';
+          const share = rigidQ && !rigidP ? 1 : rigidP && !rigidQ ? 0 : 0.5;
+          nd.y += diff * share; a.y -= diff * (1 - share) * (1 - t); b.y -= diff * (1 - share) * t;
+          touched.add(p); touched.add(q);
+        }
+      }
+      if (!touched.size) break;
+      for (const p of touched) regrade(p);
+    }
+  }
+
+  /** A road that ends on another road (T-junction, terminal) takes that road's surface height at its end. */
+  private snapJunctions() {
+    const all = [...this.roadProfiles, ...this.railProfiles];
+    const heightOn = (x: number, z: number, self: RoadProfile): number | null => {
+      let best: { y: number; d: number } | null = null;
+      for (const p of all) {
+        if (p === self) continue;
+        const n = p.nodes;
+        // a road that merely shares an endpoint with us is not something we end "on" (rail terminals are: roads adapt to rails)
+        const isRail = this.railProfiles.includes(p);
+        if (!isRail && (Math.hypot(n[0].x - x, n[0].z - z) < 1 || Math.hypot(n[n.length - 1].x - x, n[n.length - 1].z - z) < 1)) continue;
+        for (let i = 1; i < n.length; i++) {
+          const a = n[i - 1], b = n[i]; if (Math.abs(a.x - x) > 40 || Math.abs(a.z - z) > 40) continue;
+          const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6; const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / l2, 0, 1);
+          const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t); if (d > p.halfWidth + 1 || (best && d >= best.d)) continue;
+          best = { y: lerp(a.y, b.y, t), d };
+        }
+      }
+      return best ? best.y : null;
+    };
+    const pins: { p: RoadProfile; i: number; y: number }[] = [];
+    for (const p of this.roadProfiles) {
+      const first = p.nodes[0], last = p.nodes[p.nodes.length - 1];
+      const y0 = heightOn(first.x, first.z, p); if (y0 !== null) pins.push({ p, i: 0, y: y0 });
+      const y1 = heightOn(last.x, last.z, p); if (y1 !== null) pins.push({ p, i: p.nodes.length - 1, y: y1 });
+    }
+    const touched = new Set<RoadProfile>();
+    for (const pin of pins) { pin.p.nodes[pin.i].y = pin.y; touched.add(pin.p); }
+    for (const p of touched) {
+      const n = p.nodes; const maxGrade = this.maxGrade(p.road, false);
+      const pinned = new Map<number, number>(); for (const pin of pins) if (pin.p === p) pinned.set(pin.i, pin.y);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < n.length; i++) { const ds = n[i].s - n[i - 1].s; n[i].y = pinned.has(i) ? pinned.get(i)! : clamp(n[i].y, n[i - 1].y - maxGrade * ds, n[i - 1].y + maxGrade * ds); }
+        for (let i = n.length - 2; i >= 0; i--) { const ds = n[i + 1].s - n[i].s; n[i].y = pinned.has(i) ? pinned.get(i)! : clamp(n[i].y, n[i + 1].y - maxGrade * ds, n[i + 1].y + maxGrade * ds); }
+      }
+    }
+  }
+
+  private maxGrade(road: Road, isRail: boolean) {
+    return road.cls === 'highway' ? 0.07 : road.cls === 'dirt' ? 0.17 : isRail ? 0.045 : road.cls === 'runway' || road.cls === 'taxiway' ? 0.0 : road.cls === 'airstrip' ? 0.03 : 0.11;
+  }
+
+  /** Terrace height for a lot: the fronting street's surface where the drive meets the kerb, else natural ground. */
+  private lotHeight(lot: Lot): number {
+    const natural = this.heightBeforeLots(lot.x, lot.z);
+    const c = Math.cos(lot.rot), sn = Math.sin(lot.rot);
+    let best: { y: number; d: number } | null = null;
+    for (const [lx, lz] of [[0, lot.hd + 2], [0, lot.hd + 6], [0, lot.hd + 11], [0, lot.hd + 16], [0, -lot.hd - 4], [lot.hw + 4, 0], [-lot.hw - 4, 0]] as [number, number][]) {
+      const wx = lot.x + lx * c + lz * sn, wz = lot.z - lx * sn + lz * c;
+      const r = this.roadAt(wx, wz); if (!r || r.profile.road.cls === 'runway' || r.profile.road.cls === 'taxiway' || r.profile.road.cls === 'airstrip') continue;
+      const d = Math.hypot(lx, lz); if (!best || d < best.d) best = { y: r.y, d };
+    }
+    if (!best || Math.abs(best.y - natural) > 9) return natural;
+    return best.y;
   }
 
   private key(cx: number, cz: number) { return (cx + 512) * 2048 + (cz + 512); }
@@ -44,11 +149,14 @@ export class Terrain {
     }
   }
   private indexProfile(p: RoadProfile) {
-    const infl = p.halfWidth + p.shoulder + 2;
     for (let i = 0; i + 1 < p.nodes.length; i++) {
       const a = p.nodes[i], b = p.nodes[i + 1];
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-6;
-      const seg: Segment = { profile: p, i, ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, len, nx: (b.x - a.x) / len, nz: (b.z - a.z) / len };
+      // cut/fill: the steeper the terrain under the road, the wider the embankment / cutting slope (≤ ~35°)
+      const lift = Math.max(Math.abs(a.y - this.withPlateaus(a.x, a.z)), Math.abs(b.y - this.withPlateaus(b.x, b.z)));
+      const sh = Math.max(p.shoulder, Math.min(30, lift * 1.5));
+      const infl = p.halfWidth + sh + 2;
+      const seg: Segment = { profile: p, i, ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, len, nx: (b.x - a.x) / len, nz: (b.z - a.z) / len, sh };
       const minX = Math.min(a.x, b.x) - infl, maxX = Math.max(a.x, b.x) + infl, minZ = Math.min(a.z, b.z) - infl, maxZ = Math.max(a.z, b.z) + infl;
       for (let cx = Math.floor(minX / GRID); cx <= Math.floor(maxX / GRID); cx++) for (let cz = Math.floor(minZ / GRID); cz <= Math.floor(maxZ / GRID); cz++) {
         const k = this.key(cx, cz); let arr = this.segGrid.get(k); if (!arr) { arr = []; this.segGrid.set(k, arr); } arr.push(seg);
@@ -116,8 +224,10 @@ export class Terrain {
 
   private heightBeforeLots(x: number, z: number) { return this.withPlateaus(x, z); }
 
+  /** 1 inside the most recent withLots() query's lot footprint (+1.5 m), 0 outside: lots beat road earthworks there. */
+  private lotCore = 0;
   private withLots(x: number, z: number): number {
-    let h = this.withPlateaus(x, z);
+    let h = this.withPlateaus(x, z); let core = 0;
     const lots = this.lotGrid.get(this.key(Math.floor(x / GRID), Math.floor(z / GRID)));
     if (lots) for (const lot of lots) {
       const dx = x - lot.x, dz = z - lot.z;
@@ -127,13 +237,15 @@ export class Terrain {
       if (ox > 9 || oz > 9) continue;
       const w = (1 - smoothstep(0, 9, Math.max(ox, 0))) * (1 - smoothstep(0, 9, Math.max(oz, 0)));
       h = lerp(h, lot.y, w);
+      const cw = (1 - smoothstep(0, 1.5, Math.max(ox, 0))) * (1 - smoothstep(0, 1.5, Math.max(oz, 0))); if (cw > core) core = cw;
     }
+    this.lotCore = core;
     return h;
   }
 
   private buildProfile(road: Road, isRail: boolean): RoadProfile {
     const halfWidth = ROAD_WIDTH[road.cls] / 2;
-    const shoulder = road.cls === 'highway' ? 10 : road.cls === 'runway' || road.cls === 'taxiway' ? 20 : isRail ? 4 : 5;
+    const shoulder = road.cls === 'highway' ? 10 : road.cls === 'runway' || road.cls === 'taxiway' ? 20 : road.cls === 'airstrip' ? 14 : isRail ? 4 : 5;
     const step = 15;
     const nodes: RoadProfile['nodes'] = [];
     let s = 0;
@@ -144,12 +256,12 @@ export class Terrain {
       s += len;
     }
     const last = road.points[road.points.length - 1]; nodes.push({ x: last[0], z: last[1], y: 0, s });
-    const raw = nodes.map((n) => this.withLots(n.x, n.z));
-    const window = road.cls === 'highway' || isRail ? 10 : road.cls === 'runway' || road.cls === 'taxiway' ? 60 : road.cls === 'street' || road.cls === 'avenue' ? 6 : 4;
+    const raw = nodes.map((n) => this.heightBeforeLots(n.x, n.z));
+    const window = road.cls === 'highway' || isRail ? 10 : road.cls === 'runway' || road.cls === 'taxiway' || road.cls === 'airstrip' ? 60 : road.cls === 'street' || road.cls === 'avenue' ? 6 : 4;
     const smoothed = raw.map((_, i) => { let sum = 0, wsum = 0; for (let k = -window; k <= window; k++) { const j = clamp(i + k, 0, raw.length - 1); const w = 1 - Math.abs(k) / (window + 1); sum += raw[j] * w; wsum += w; } return sum / wsum; });
     // Bridges/viaducts: never let a road dip into water.
     for (let i = 0; i < smoothed.length; i++) { const wl = this.waterLevelAt(nodes[i].x, nodes[i].z); if (smoothed[i] < wl + 2.6) smoothed[i] = wl + 2.6; }
-    const maxGrade = road.cls === 'highway' ? 0.07 : road.cls === 'dirt' ? 0.17 : isRail ? 0.045 : road.cls === 'runway' || road.cls === 'taxiway' ? 0.0 : 0.11;
+    const maxGrade = this.maxGrade(road, isRail);
     for (let pass = 0; pass < 3; pass++) {
       for (let i = 1; i < smoothed.length; i++) { const ds = nodes[i].s - nodes[i - 1].s; smoothed[i] = clamp(smoothed[i], smoothed[i - 1] - maxGrade * ds, smoothed[i - 1] + maxGrade * ds); }
       for (let i = smoothed.length - 2; i >= 0; i--) { const ds = nodes[i + 1].s - nodes[i].s; smoothed[i] = clamp(smoothed[i], smoothed[i + 1] - maxGrade * ds, smoothed[i + 1] + maxGrade * ds); }
@@ -176,24 +288,31 @@ export class Terrain {
 
   /** Full terrain height including canals, lots and road blending. */
   heightAt(x: number, z: number): number {
-    let h = this.withLots(x, z);
+    let h = this.withLots(x, z); const core = this.lotCore;
     const segs = this.segGrid.get(this.key(Math.floor(x / GRID), Math.floor(z / GRID)));
     if (segs) {
-      let wsum = 0, hsum = 0, wmax = 0;
+      let wsum = 0, hsum = 0, wmax = 0, lowPav = Infinity, highPav = -Infinity;
       for (const sg of segs) {
         const t = clamp(((x - sg.ax) * sg.nx + (z - sg.az) * sg.nz) / sg.len, 0, 1);
         const px = sg.ax + sg.nx * sg.len * t, pz = sg.az + sg.nz * sg.len * t;
         const dist = Math.hypot(x - px, z - pz);
-        const hw = sg.profile.halfWidth, sh = sg.profile.shoulder;
+        const hw = sg.profile.halfWidth, sh = sg.sh;
         if (dist > hw + sh) continue;
         const w = 1 - smoothstep(hw, hw + sh, dist);
         const y = lerp(sg.ay, sg.by, t);
-        wsum += w; hsum += w * y; if (w > wmax) wmax = w;
+        // blend weight dies within ~2 m outside the pavement so a wide embankment never drags a neighbouring road's surface
+        const wk = Math.max(1e-200, w * Math.exp(-Math.max(0, dist - hw) / 0.5));
+        wsum += wk; hsum += wk * y; if (w > wmax) wmax = w;
+        if (dist <= hw + 0.3) { if (y < lowPav) lowPav = y; if (y > highPav) highPav = y; }
       }
       if (wsum > 0) {
-        const target = hsum / wsum;
-        // Bridges: a road more than 1.5 m above the ground leaves the terrain alone (deck + piers instead).
-        if (target - h < 1.5) h = lerp(h, target, wmax);
+        // Two pavements stacked (a road crossing a railway cutting): the lower one owns the ground, the upper is a bridge.
+        const target = highPav - lowPav > 2.5 ? lowPav : hsum / wsum;
+        // Earthworks: the ground is cut or filled to meet the road (embankments on hillsides, terraces at lots).
+        // Only genuine water crossings stay open underneath — those get bridge decks and piers instead.
+        const wl = this.waterLevelAt(x, z);
+        const bridge = (h < wl - 0.3 && target - h > 1.5) || target - h > 14; // water crossing or a viaduct over a gorge
+        if (!bridge) h = lerp(h, target, wmax * (1 - core));
       }
     }
     for (const canal of CANALS) for (let i = 0; i + 1 < canal.length; i++) {

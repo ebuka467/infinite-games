@@ -18,6 +18,9 @@ import type { PauseMenu } from './Menus';
 import { AtlasSystem, KIND_COLOUR, fmtDist } from './Atlas';
 import { METRO_FARE } from '../transit/Rail';
 import { FERRY_FARE } from '../transit/Ferry';
+import { JobsSystem, jobById } from '../game/Jobs';
+
+const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
 type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'transit' | 'save' | 'stats';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
@@ -65,7 +68,7 @@ export class PhoneSystem implements GameSystem {
       case 'bank': return this.renderBank(s);
       case 'inbox': return this.renderInbox(s);
       case 'police': return this.renderPolice(s);
-      case 'jobs': return this.renderDirectory(s, 'work', 'Walk in and ask for work — job boards are inside.');
+      case 'jobs': return this.renderJobs(s);
       case 'transit': return this.renderTransit(s);
       case 'save': return this.renderSave(s);
       case 'stats': return this.renderStats(s);
@@ -126,6 +129,30 @@ export class PhoneSystem implements GameSystem {
     if (!log.length) s.append(el('p', { class: 'muted' }, ['Clean.']));
     for (const e of log) s.append(el('div', { class: 'txn' }, [el('span', {}, [e.kind.replace(/-/g, ' ')]), el('span', { class: 'muted' }, [`day ${e.day} ${fmtTime(e.hour)}`])]));
     s.append(el('p', { class: 'muted', style: 'margin-top:10px;font-size:11px' }, ['Capital Police HQ · Capital district']));
+  }
+  private renderJobs(s: HTMLElement) {
+    const jobs = this.game.getSystem<JobsSystem>('jobs'); if (!jobs) return;
+    const emp = jobs.employment; const c = this.game.clock;
+    if (emp) {
+      const job = jobById(emp.jobId)!; const can = jobs.canStartNow(job);
+      const status = can.today ? 'Shift done for today' : can.inHours ? 'Shift available now' : `Shifts ${hh(job.hours[0])}–${hh(job.hours[1])}`;
+      s.append(el('div', { class: 'msg good' }, [el('div', { class: 'from' }, ['Your job']), el('b', {}, [`${job.title} · ${emp.buildingName}`]), el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, [`${fmtMoney(jobs.wageFor(job))}/h · ${job.shiftHours} h shifts · ${emp.shifts} worked · earned ${fmtMoney(emp.earned)}`]), el('div', { style: 'margin-top:4px' }, [status])]));
+      s.append(el('div', { style: 'display:flex;gap:8px' }, [
+        el('button', { class: 'wide', onclick: () => { this.game.getSystem<AtlasSystem>('atlas')?.setWaypoint(this.game.plan.buildings.find((b) => b.id === emp.buildingId)?.x ?? 0, this.game.plan.buildings.find((b) => b.id === emp.buildingId)?.z ?? 0, emp.buildingName); this.close(); } }, ['⚑ Route']),
+        el('button', { class: 'wide', onclick: (e: Event) => { const btn = e.currentTarget as HTMLButtonElement; if (btn.dataset.armed) { jobs.quit(); this.go('jobs'); } else { btn.dataset.armed = '1'; btn.textContent = 'Tap again to quit'; setTimeout(() => { delete btn.dataset.armed; btn.textContent = 'Quit'; }, 3000); } } }, ['Quit'])
+      ]));
+      s.append(el('p', { class: 'muted', style: 'margin-top:10px' }, [`Day ${c.day}. Go to the workplace during shift hours and use the till, desk or bench to clock in.`]));
+      return;
+    }
+    s.append(el('p', { class: 'muted' }, ['Openings near you. Take a job here, then clock in at the workplace during shift hours.']));
+    for (const o of jobs.openings(12)) {
+      const district = DISTRICTS.find((x) => x.id === o.building.district)?.name ?? '';
+      s.append(el('div', { class: 'prow', style: 'cursor:default' }, [
+        el('i', { style: `background:${KIND_COLOUR.work}` }),
+        el('span', { class: 'nm' }, [`${o.job.title} · ${fmtMoney(o.job.wage)}/h`, el('small', { class: 'muted' }, [`${o.building.name} · ${district} · ${fmtDist(o.dist)} · ${hh(o.job.hours[0])}–${hh(o.job.hours[1])}`])]),
+        el('button', { class: 'small primary', onclick: () => { jobs.apply(o.job, o.building); this.go('jobs'); } }, ['Take'])
+      ]));
+    }
   }
   private renderDirectory(s: HTMLElement, kind: Location['kind'], hint: string) {
     s.append(el('p', { class: 'muted' }, [hint]));

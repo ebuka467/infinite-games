@@ -18,6 +18,9 @@ import type { PlacedBuilding } from '../world/CityPlan';
 import { findStartHome } from './Home';
 
 interface Option { action: Action; label: string; run: () => void }
+/** furniture actions that double as work points (see Jobs.ts) */
+const WORK_ACTIONS = new Set(['register', 'shop-counter', 'pawn-counter', 'bar', 'cook', 'office-desk', 'work-computer', 'photocopier', 'reception', 'workbench', 'car-lift', 'crate', 'pallet-rack', 'exam-bed', 'board', 'school-desk', 'hay-bale', 'tv-camera', 'podium']);
+
 interface Occupation { anim: string; options: Option[]; exit: THREE.Vector3; exitHeading: number; timeScale: number; onExit?: () => void }
 interface Busy { label: string; anim: string; realSec: number; minutes: number; t: number; onDone: () => void; keepSeated?: boolean }
 
@@ -74,6 +77,16 @@ export class Activities implements GameSystem {
     if (this.occupation || this.busy) return;
     const b = u.building; const fam = b.type.interior ?? 'shop'; const eco = this.economy; const p = this.game.player;
     const seatPos = new THREE.Vector3(u.x, u.y, u.z);
+    // work points: an employer's till/desk/bench starts (or offers) a shift; "not now" falls through to the normal use
+    if (WORK_ACTIONS.has(u.action)) {
+      const jobs = this.game.getSystem<GameSystem & { tryWorkAt?: (b: PlacedBuilding, u: InteriorUse, fallback?: () => void) => boolean }>('jobs');
+      if (jobs?.tryWorkAt?.(b, u, () => this.useIgnoringJobs(u))) return;
+    }
+    this.useIgnoringJobs(u);
+  }
+  private useIgnoringJobs(u: InteriorUse) {
+    const b = u.building; const fam = b.type.interior ?? 'shop'; const eco = this.economy; const p = this.game.player;
+    const seatPos = new THREE.Vector3(u.x, u.y, u.z);
     switch (u.action) {
       case 'sleep': case 'nap': {
         const home = this.isHome(b); const hotel = fam === 'hotel' || fam === 'inn'; const rented = this.hotelNight && this.hotelNight.buildingId === b.id && this.hotelNight.day >= this.game.clock.day - 1;
@@ -105,8 +118,6 @@ export class Activities implements GameSystem {
       case 'wardrobe': this.openWardrobe(false); return;
       case 'mirror': this.openWardrobe(false, 'mirror'); return;
       case 'work-computer': case 'office-desk': {
-        const jobs = this.game.getSystem<GameSystem & { tryWorkAt?: (b: PlacedBuilding, u: InteriorUse) => boolean }>('jobs');
-        if (jobs?.tryWorkAt?.(b, u)) return;
         this.occupy('type', seatPos.clone(), u.rot, [{ action: 'secondary', label: 'Browse the web (30 min)', run: () => this.timed('Browsing', 'type', 2.5, 30, () => { this.fun = clamp(this.fun + 6, 0, 100); }) }], { timeScale: 6 }); return;
       }
       case 'play-piano': case 'play-guitar': this.occupy(u.action === 'play-piano' ? 'sit' : 'idle', u.action === 'play-piano' ? this.frontOf(u, 0.6) : seatPos, u.rot + (u.action === 'play-piano' ? Math.PI : 0), [{ action: 'secondary', label: 'Practise (30 min)', run: () => this.timed('Practising', u.action === 'play-piano' ? 'type' : 'idle', 3, 30, () => { this.fun = clamp(this.fun + 12, 0, 100); this.toast('That sounded almost right.'); }) }], { timeScale: 4 }); return;
@@ -118,7 +129,6 @@ export class Activities implements GameSystem {
       case 'pray': this.timed('A quiet moment', 'pray', 3, 10, () => { this.fun = clamp(this.fun + 6, 0, 100); }, this.frontOf(u, 1.0), u.rot + Math.PI); return;
       case 'vending': case 'coffee-machine': this.openMenu(b, u.action === 'vending' ? 'vending' : 'office', {}); return;
       case 'shop-counter': case 'register': case 'pawn-counter': case 'bar': {
-        if (u.action === 'register') { const jobs = this.game.getSystem<GameSystem & { tryWorkAt?: (b: PlacedBuilding, u: InteriorUse) => boolean }>('jobs'); if (jobs?.tryWorkAt?.(b, u)) return; this.toast('Ask about shifts on the job board (phone → Jobs).'); return; }
         if (fam === 'clothing') { this.openWardrobe(true); return; }
         if (fam === 'furniture') { this.openFurnitureShop(b); return; }
         if (fam === 'dealer') { const v = this.game.getSystem<GameSystem & { openDealer?: (b: PlacedBuilding) => void }>('vehicles'); if (v?.openDealer) v.openDealer(b); else this.toast('The showroom opens soon.'); return; }

@@ -18,7 +18,7 @@ import { CHUNK, WORLD_HALF } from './WorldMap';
 
 export interface InteriorUse { action: string; label: string; buildingId: string; building: PlacedBuilding; furnitureId: string; piece: PlacedFurniture; x: number; y: number; z: number; rot: number }
 
-interface Loaded { b: PlacedBuilding; layout: InteriorLayout; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; door: THREE.Group | null; doorOpen: number; colliders: RAPIER.Collider[]; ids: string[]; matrix: THREE.Matrix4; roomCentres: THREE.Vector3[] }
+interface Loaded { b: PlacedBuilding; layout: InteriorLayout; uses: InteriorUse[]; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; door: THREE.Group | null; doorOpen: number; colliders: RAPIER.Collider[]; ids: string[]; matrix: THREE.Matrix4; roomCentres: THREE.Vector3[] }
 
 const LIGHT_POOL = 4;
 
@@ -49,6 +49,8 @@ export class InteriorStreamer implements GameSystem {
   }
   get loadedBuildings(): PlacedBuilding[] { return [...this.loaded.values()].map((l) => l.b); }
   isLoaded(id: string) { return this.loaded.has(id); }
+  /** Interactable furniture use-points of a loaded building (empty when it is not streamed in). */
+  usesIn(b: PlacedBuilding | string): InteriorUse[] { return this.loaded.get(typeof b === 'string' ? b : b.id)?.uses ?? []; }
 
   /** Local coordinates of a world point in a building's frame. */
   static local(b: PlacedBuilding, x: number, z: number): [number, number] {
@@ -176,7 +178,7 @@ export class InteriorStreamer implements GameSystem {
       cols.push({ x: s.x - s.width / 2 - 0.03, y: floorY + fh / 2, z: s.z - s.length / 2, hx: 0.03, hy: fh / 2, hz: s.length / 2, rotY: s.rot });
     }
     // furniture
-    const ids: string[] = [];
+    const ids: string[] = []; const uses: InteriorUse[] = [];
     layout.furniture.forEach((pf, i) => {
       const def = FURNITURE_BY_ID.get(pf.id); if (!def) return;
       const y = floorY + pf.floor * fh; const g = this.pieceGeometry(pf.id, pal, b.seed + i);
@@ -187,6 +189,7 @@ export class InteriorStreamer implements GameSystem {
       if (def.interact) {
         const [wx, wz] = InteriorStreamer.world(b, pf.x, pf.z); const id = `${b.id}:${i}`; ids.push(id);
         const use: InteriorUse = { action: def.interact.action, label: def.interact.label, buildingId: b.id, building: b, furnitureId: pf.id, piece: pf, x: wx, y: b.y + y, z: wz, rot: pf.rot + b.rot };
+        uses.push(use);
         this.registry.add({ id, x: wx, y: b.y + y + 0.5, z: wz, radius: 1.3 + Math.max(def.w, def.d) / 2, label: def.interact.label, tags: ['furniture', pf.id], onUse: () => { events.emit('interior:use', { action: use.action, buildingId: b.id, furnitureId: pf.id }); this.onUse?.(use); } });
       }
     });
@@ -207,7 +210,7 @@ export class InteriorStreamer implements GameSystem {
       const col = this.game.physics.world.createCollider(desc); if (c.tag) this.game.physics.tag(col, c.tag); colliders.push(col);
     }
     const roomCentres = layout.rooms.map((r) => { const [wx, wz] = InteriorStreamer.world(b, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); return new THREE.Vector3(wx, b.y + floorY + r.floor * fh + fh - 0.4, wz); });
-    this.loaded.set(b.id, { b, layout, solid: solidMesh, emissive: emissiveMesh, door, doorOpen: 0, colliders, ids, matrix: M, roomCentres });
+    this.loaded.set(b.id, { b, layout, uses, solid: solidMesh, emissive: emissiveMesh, door, doorOpen: 0, colliders, ids, matrix: M, roomCentres });
     events.emit('interior:loaded', { buildingId: b.id });
   }
 

@@ -1,7 +1,8 @@
 /** In-world HUD: clock, money, district, needs bars, wanted stars, prompt, objective, subtitles, toasts, minimap, banners. */
 import { el, clear, fmtMoney, fmtTime, keyLabel } from './dom';
 import { events } from '../core/Events';
-import { DISTRICTS, LOCATIONS, WORLD_HALF } from '../world/WorldMap';
+import { DISTRICTS, LOCATIONS, WORLD_HALF, ROAD_WIDTH, RAILS, allRoads } from '../world/WorldMap';
+import type { PlacedBuilding } from '../world/CityPlan';
 import type { Terrain } from '../world/Terrain';
 import type { Input, Action } from '../core/Input';
 
@@ -37,7 +38,9 @@ export class Hud {
   private subtitleTimer = 0; private subtitleQueue: { speaker: string; text: string; durationSec: number }[] = [];
   private topLeft: HTMLElement; private topRight: HTMLElement; private minimapWrap: HTMLElement;
   showPerf = false; minimapRotates = true; subtitlesOn = true;
-  private mapCache: HTMLCanvasElement | null = null;
+  private mapCache: HTMLCanvasElement | null = null; private minimapParity = 0; private minimapDrawn = false;
+  /** buildings bucketed into 256 m cells for the vector minimap overlay */
+  private bldCells: Map<number, PlacedBuilding[]> | null = null;
 
   constructor(parent: HTMLElement, readonly input: Input) {
     this.minimap = el('canvas', { width: 380, height: 380 }); this.mctx = this.minimap.getContext('2d')!;
@@ -90,7 +93,7 @@ export class Hud {
     if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
     if (s.waypoint) { const d = Math.hypot(s.waypoint.x - s.x, s.waypoint.z - s.z); this.waypointEl.textContent = `⚑ ${s.waypoint.label} · ${d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`}`; this.waypointEl.classList.remove('hidden'); }
     else this.waypointEl.classList.add('hidden');
-    this.drawMinimap(s, terrain);
+    this.minimapParity ^= 1; if (this.minimapParity === 0 || !this.minimapDrawn) { this.drawMinimap(s, terrain); this.minimapDrawn = true; } // 30 fps is plenty for a minimap
   }
 
   /** Shared 512² world image (land, water, roads, building dots) used by the minimap and the atlas. */
@@ -113,6 +116,12 @@ export class Hud {
     this.mapCache = c; return c;
   }
 
+  private buildingsNear(terrain: Terrain, x: number, z: number, r: number): PlacedBuilding[] {
+    if (!this.bldCells) { this.bldCells = new Map(); for (const b of terrain.plan.buildings) { const k = (Math.floor(b.x / 256) + 100) * 1000 + Math.floor(b.z / 256) + 100; let a = this.bldCells.get(k); if (!a) this.bldCells.set(k, (a = [])); a.push(b); } }
+    const out: PlacedBuilding[] = []; const c0 = Math.floor((x - r) / 256), c1 = Math.floor((x + r) / 256), d0 = Math.floor((z - r) / 256), d1 = Math.floor((z + r) / 256);
+    for (let cx = c0; cx <= c1; cx++) for (let cz = d0; cz <= d1; cz++) { const a = this.bldCells.get((cx + 100) * 1000 + cz + 100); if (a) for (const b of a) if (Math.abs(b.x - x) < r && Math.abs(b.z - z) < r) out.push(b); }
+    return out;
+  }
   private drawMinimap(s: HudState, terrain: Terrain) {
     const ctx = this.mctx, size = this.minimap.width; const cache = this.ensureMapCache(terrain);
     const metresVisible = s.inVehicle ? 700 : 360; const scale = size / metresVisible; // px per metre
@@ -122,6 +131,20 @@ export class Hud {
     const mapPxPerMetre = cache.width / (WORLD_HALF * 2);
     ctx.scale(scale / mapPxPerMetre, scale / mapPxPerMetre);
     ctx.drawImage(cache, -((s.x + WORLD_HALF) * mapPxPerMetre), -((s.z + WORLD_HALF) * mapPxPerMetre));
+    ctx.restore();
+    // crisp vector overlay: roads, rails and building footprints near the player (the raster is only 18 m/px)
+    ctx.save(); ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.clip();
+    ctx.translate(size / 2, size / 2); if (this.minimapRotates) ctx.rotate(s.heading + Math.PI); ctx.scale(scale, scale); ctx.translate(-s.x, -s.z);
+    const R = metresVisible * 0.75; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const road of allRoads()) {
+      let near = false; for (const [x, z] of road.points) { if (Math.abs(x - s.x) < R + 400 && Math.abs(z - s.z) < R + 400) { near = true; break; } } if (!near) continue;
+      const air = road.cls === 'runway' || road.cls === 'taxiway' || road.cls === 'airstrip';
+      ctx.lineWidth = ROAD_WIDTH[road.cls]; ctx.strokeStyle = air ? 'rgba(70,72,80,0.95)' : road.cls === 'highway' || road.cls === 'avenue' ? 'rgba(235,215,160,0.9)' : 'rgba(215,215,222,0.8)';
+      ctx.beginPath(); road.points.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.stroke();
+    }
+    for (const rail of RAILS) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(40,40,48,0.9)'; ctx.beginPath(); rail.points.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(245,238,225,0.75)';
+    for (const b of this.buildingsNear(terrain, s.x, s.z, R)) { ctx.save(); ctx.translate(b.x, b.z); ctx.rotate(-b.rot); ctx.fillRect(-b.hw, -b.hd, b.hw * 2, b.hd * 2); ctx.restore(); }
     ctx.restore();
     ctx.save(); ctx.translate(size / 2, size / 2); if (this.minimapRotates) ctx.rotate(s.heading + Math.PI);
     // locations

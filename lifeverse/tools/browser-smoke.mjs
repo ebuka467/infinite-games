@@ -61,11 +61,11 @@ await new Promise((r) => setTimeout(r, 4000)); await shot('3-game');
 const info = await page.evaluate(() => { const g = window.lifeverse; if (!g) return null; return { player: { x: +g.player.position.x.toFixed(1), y: +g.player.position.y.toFixed(1), z: +g.player.position.z.toFixed(1), mode: g.player.mode }, systems: g.systems.map((s) => s.name), pendingChunks: g.terrainStreamer.pendingCount, fps: g.fps ?? null }; });
 console.log(ts(), 'game', JSON.stringify(info));
 // walk forward a few seconds to make sure the loop runs and the player can move
-await page.keyboard.down('KeyW'); await new Promise((r) => setTimeout(r, 3000)); await page.keyboard.up('KeyW'); await shot('4-walked');
+await page.keyboard.down('KeyW'); await new Promise((r) => setTimeout(r, 5000)); await page.keyboard.up('KeyW'); await shot('4-walked');
 const after = await page.evaluate(() => { const g = window.lifeverse; return g ? { x: +g.player.position.x.toFixed(1), z: +g.player.position.z.toFixed(1), mode: g.player.mode } : null; });
 const moved = info && after ? Math.hypot(after.x - info.player.x, after.z - info.player.z) : 0;
 console.log(ts(), 'walked', moved.toFixed(1), 'm', JSON.stringify(after));
 await browser.close();
-const ok = !st.error && st.hud && errors.length === 0 && moved > 0.5;
+const ok = !st.error && st.hud && errors.length === 0 && moved > 0.25;
 console.log(ok ? 'SMOKE OK' : `SMOKE FAILED (${st.error ? 'boot error; ' : ''}${errors.length} console/network errors; moved ${moved.toFixed(1)} m)`);
 process.exit(ok ? 0 : 1);

@@ -19,10 +19,13 @@ import { AtlasSystem, KIND_COLOUR, fmtDist } from './Atlas';
 import { METRO_FARE } from '../transit/Rail';
 import { FERRY_FARE } from '../transit/Ferry';
 import { JobsSystem, jobById } from '../game/Jobs';
+import { HouseholdSystem, WEDDING_FEE } from '../game/Household';
+
+const hh2 = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
 const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
-type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'transit' | 'save' | 'stats';
+type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
 
 export class PhoneSystem implements GameSystem {
@@ -59,7 +62,7 @@ export class PhoneSystem implements GameSystem {
 
   go(app: App) {
     this.app = app; const s = this.screen; if (!s) return; clear(s);
-    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', transit: 'Transit', save: 'Save', stats: 'Life stats' };
+    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats' };
     if (this.title) this.title.textContent = titles[app];
     switch (app) {
       case 'home': return this.renderHome(s);
@@ -69,6 +72,7 @@ export class PhoneSystem implements GameSystem {
       case 'inbox': return this.renderInbox(s);
       case 'police': return this.renderPolice(s);
       case 'jobs': return this.renderJobs(s);
+      case 'family': return this.renderFamily(s);
       case 'transit': return this.renderTransit(s);
       case 'save': return this.renderSave(s);
       case 'stats': return this.renderStats(s);
@@ -81,7 +85,7 @@ export class PhoneSystem implements GameSystem {
     s.append(el('div', { class: 'pgreet' }, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]));
     const apps: [App | 'map' | 'settings', string, string, string?][] = [
       ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
-      ['jobs', '💼', 'Jobs'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
+      ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
     ];
     s.append(el('div', { class: 'apps' }, apps.map(([id, icon, label, badge]) => el('button', { class: 'app', onclick: () => {
       if (id === 'map') { this.close(); g.getSystem<AtlasSystem>('atlas')?.show(); return; }
@@ -153,6 +157,24 @@ export class PhoneSystem implements GameSystem {
         el('button', { class: 'small primary', onclick: () => { jobs.apply(o.job, o.building); this.go('jobs'); } }, ['Take'])
       ]));
     }
+  }
+  private renderFamily(s: HTMLElement) {
+    const hh = this.game.getSystem<HouseholdSystem>('household'); const npcs = this.game.getSystem<NpcManager>('npcs'); if (!hh || !npcs) return;
+    const st = hh.state; const partner = hh.partner; const c = this.game.clock;
+    const stageText: Record<string, string> = { single: 'Single', seeing: `Seeing ${partner?.first ?? 'someone'}`, dating: `Together with ${partner?.first ?? ''}`, engaged: `Engaged to ${partner?.first ?? ''}`, married: `Married to ${partner?.first ?? ''}` };
+    s.append(el('div', { class: 'msg good' }, [el('div', { class: 'from' }, ['Relationship']), el('b', {}, [stageText[st.stage]]), partner ? el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, [`${partner.name} · ${partner.years} · ${partner.job ? partner.job.title : partner.role} · ${npcs.rel(partner).affinity >= 8 ? 'in love' : npcs.rel(partner).affinity >= 5 ? 'close' : 'getting to know each other'} · ${st.dates} ${st.dates === 1 ? 'date' : 'dates'}`]) : el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, ['Chat to single neighbours a couple of times, then ask one to dinner.'])]));
+    if (st.plan) {
+      const b = this.game.plan.buildings.find((x) => x.id === st.plan!.buildingId);
+      s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, [st.plan.kind === 'wedding' ? 'Wedding' : 'Dinner date']), el('b', {}, [`${st.plan.buildingName} · ${st.plan.day === c.day ? 'today' : `day ${st.plan.day}`} ${hh2(st.plan.hour)}`]), el('div', { class: 'muted', style: 'font-size:12px' }, [st.plan.kind === 'wedding' ? `Bring ${fmtMoney(WEDDING_FEE)} for the registrar.` : 'Arrive within a couple of hours of the time; dinner for two is on you.'])]));
+      if (b) s.append(el('button', { class: 'wide', onclick: () => { this.game.getSystem<AtlasSystem>('atlas')?.setWaypoint(b.x, b.z, st.plan!.kind === 'wedding' ? 'Wedding' : `Dinner with ${partner?.first ?? ''}`); this.close(); } }, ['⚑ Route there']));
+    }
+    if (st.stage === 'married') {
+      const home = hh.homeId ? this.game.plan.buildings.find((x) => x.id === hh.homeId) : null;
+      s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, ['Home']), el('b', {}, [home?.name ?? '—']), el('div', { class: 'muted', style: 'font-size:12px' }, [`Married day ${st.marriedDay}. ${partner?.first ?? 'Your spouse'} contributes to the rent on Mondays.`])]));
+    }
+    if (st.expecting) s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, ['Family agency']), el('b', {}, ['Application in progress']), el('div', { class: 'muted', style: 'font-size:12px' }, [`Expect news around day ${st.expecting.day}.`])]));
+    for (const ch of st.children) s.append(el('div', { class: 'msg' }, [el('div', { class: 'from' }, ['Child']), el('b', {}, [`${ch.name} · ${ch.years}`]), el('div', { class: 'muted', style: 'font-size:12px' }, ['School on weekdays 08:15–15:15, home in the evening.'])]));
+    s.append(el('p', { class: 'muted', style: 'margin-top:10px' }, [st.stage === 'single' ? 'Flowers (supermarket or pawnbroker) help. Dinner dates happen at a real café at 19:00 — be there.' : st.stage === 'seeing' ? 'Two good dates and they may want to make it official.' : st.stage === 'dating' ? 'Three dates and a ring from the pawnbroker ($280) and you can propose.' : st.stage === 'engaged' ? 'Set a date, then meet at the chapel at noon.' : 'Talk to your family daily — a spouse left alone for days will say so.']));
   }
   private renderDirectory(s: HTMLElement, kind: Location['kind'], hint: string) {
     s.append(el('p', { class: 'muted' }, [hint]));

@@ -16,6 +16,7 @@ export interface Person {
   id: string; first: string; last: string; name: string; feminine: boolean; age: AgeStage; years: number;
   homeId: string; role: Role; job: Job | null; appearance: Appearance; personality: Personality; district: string;
   /** index within the household */ idx: number;
+  /** id of the person they live with as a couple ('player' once married to you); undefined = single */ partnerId?: string | null;
 }
 export interface Household { buildingId: string; surname: string; members: Person[]; pet: string | null }
 
@@ -62,7 +63,7 @@ export class Census {
   }
 
   household(b: PlacedBuilding): Household {
-    let h = this.households.get(b.id); if (h) return h;
+    let h = this.households.get(b.id); if (h) return this.overlay(h);
     const rng = new Rng(b.seed ^ 0xc3a5);
     const fam = b.type.interior!;
     const size = fam === 'apartment' ? rng.int(1, 3) : fam === 'cabin' || fam === 'lighthouse' ? rng.int(1, 2) : fam === 'villa' || fam === 'hacienda' ? rng.int(2, 5) : rng.int(1, 5);
@@ -86,9 +87,32 @@ export class Census {
       if (m.role === 'worker' || m.role === 'shift') p.job = this.assignJob(b, rng, m.role === 'shift');
       members.push(p); this.byId.set(p.id, p);
     });
+    if (kind < 0.45 && members.length >= 2 && members[0].age === 'adult' && members[1].age === 'adult') { members[0].partnerId = members[1].id; members[1].partnerId = members[0].id; }
     h = { buildingId: b.id, surname, members, pet: rng.chance(0.3) ? rng.pick(['dog', 'cat']) : null };
-    this.households.set(b.id, h); return h;
+    this.households.set(b.id, h); return this.overlay(h);
   }
+
+  /* ───────── moves: people who left or joined a household after generation (marriage, children, the player's own flat) ───────── */
+  private movedOut = new Set<string>(); private movedIn = new Map<string, string[]>();
+  private overlay(h: Household): Household {
+    const extra = this.movedIn.get(h.buildingId); const gone = h.members.some((m) => this.movedOut.has(m.id));
+    if (!extra?.length && !gone) return h;
+    const members = h.members.filter((m) => !this.movedOut.has(m.id));
+    for (const id of extra ?? []) { const p = this.person(id); if (p && !members.includes(p)) members.push(p); }
+    return { ...h, members };
+  }
+  /** Everyone generated for this home moves away (used for the flat the player rents). */
+  vacate(buildingId: string) { const b = this.byBuilding.get(buildingId); if (!b) return; const h = this.households.get(b.id) ?? (this.household(b), this.households.get(b.id)!); for (const m of h.members) if (!this.movedOut.has(m.id) && !(this.movedIn.get(buildingId) ?? []).includes(m.id)) { this.movedOut.add(m.id); if (m.homeId === buildingId) m.homeId = ''; } }
+  /** Move a person into a home; their old household keeps everyone else. */
+  moveIn(p: Person, buildingId: string) {
+    for (const [bid, ids] of this.movedIn) { const i = ids.indexOf(p.id); if (i >= 0 && bid !== buildingId) ids.splice(i, 1); }
+    const origin = p.id.split('#')[0]; if (origin !== buildingId) this.movedOut.add(p.id); else this.movedOut.delete(p.id);
+    const list = this.movedIn.get(buildingId) ?? []; if (!list.includes(p.id)) list.push(p.id); this.movedIn.set(buildingId, list);
+    p.homeId = buildingId; const b = this.byBuilding.get(buildingId); if (b) p.district = b.district;
+  }
+  /** Register a person created at runtime (e.g. a child who joins the player's family). */
+  addPerson(p: Person) { this.byId.set(p.id, p); }
+  livesAt(p: Person, buildingId: string) { return p.homeId === buildingId && (this.movedIn.get(buildingId)?.includes(p.id) || (!this.movedOut.has(p.id) && p.id.split('#')[0] === buildingId)); }
 
   private assignJob(home: PlacedBuilding, rng: Rng, shift: boolean): Job | null {
     // nearest-ish workplace: sample 12 candidates within the district (or anywhere), pick a close one

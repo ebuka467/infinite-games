@@ -53,13 +53,14 @@ export function seedRandom(seed: number) {
   Math.random = () => { a += 0x6d2b79f5; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-export async function createHeadlessGame(opts: { save?: SaveData; name?: string; x?: number; z?: number; hour?: number; seed?: number } = {}): Promise<Headless> {
+export async function createHeadlessGame(opts: { save?: SaveData; name?: string; x?: number; z?: number; hour?: number; seed?: number; /** per-system saved state to restore (keyed by system name) */ systems?: Record<string, unknown> } = {}): Promise<Headless> {
   installDom();
   localStorage.clear();
   if (opts.seed !== undefined) seedRandom(opts.seed);
   const canvas = document.getElementById('game') as HTMLCanvasElement; const ui = document.getElementById('ui-root') as HTMLElement;
   const game = new Game(canvas, ui, () => undefined);
   const save = opts.save ?? blankSave(defaultAppearance(2), opts.name ?? 'Tester', 42);
+  if (opts.systems) Object.assign(save.systems, opts.systems);
   if (!opts.save) { save.player.x = opts.x ?? PLAYER_START.x; save.player.z = opts.z ?? PLAYER_START.z; save.player.heading = PLAYER_START.heading; if (opts.hour !== undefined) save.clock.minute = opts.hour * 60; }
   await game.init(save.player.appearance);
   if (opts.x !== undefined || opts.z !== undefined) { save.player.y = game.terrain.heightAt(save.player.x, save.player.z) + 0.3; }

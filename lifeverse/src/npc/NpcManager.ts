@@ -35,6 +35,8 @@ export class NpcManager implements GameSystem {
   readonly dialogue: DialogueUI;
   talking: Npc | null = null;
   hooks: DialogueHook[] = [];
+  /** extra people expected inside a building right now (dates at a café, a wedding at the chapel…) */
+  presence: ((b: PlacedBuilding, hour: number, weekend: boolean) => { person: Person; where: Whereabouts }[])[] = [];
   maxStreet = 20; maxInterior = 14;
   stats = { spawned: 0, conversations: 0, bumps: 0 };
   private tmp = new THREE.Vector3();
@@ -122,7 +124,8 @@ export class NpcManager implements GameSystem {
   /** Residents/staff/customers expected inside a building right now. */
   peopleIn(b: PlacedBuilding, hour: number, weekend: boolean): { person: Person; where: Whereabouts }[] {
     const fam = b.type.interior!; const out: { person: Person; where: Whereabouts }[] = [];
-    if (this.census.homes.includes(b)) { for (const p of this.census.household(b).members) { const w = this.census.whereabouts(p, hour, weekend); if (w.buildingId === b.id) out.push({ person: p, where: w }); } return out; }
+    for (const hook of this.presence) for (const e of hook(b, hour, weekend)) if (!out.some((o) => o.person.id === e.person.id)) out.push(e);
+    if (this.census.homes.includes(b)) { for (const p of this.census.household(b).members) { const w = this.census.whereabouts(p, hour, weekend); if (w.buildingId === b.id && !out.some((o) => o.person.id === p.id)) out.push({ person: p, where: w }); } return out; }
     if (!isOpen(fam, hour, weekend)) return out;
     for (const p of this.census.staffOf(b)) out.push({ person: p, where: this.census.whereabouts(p, hour, weekend) });
     // customers: deterministic pick from the walker pool
@@ -192,7 +195,7 @@ export class NpcManager implements GameSystem {
     this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && n.state !== 'pursue' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
     return n;
   }
-  despawn(n: Npc) { if (n === this.talking) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
+  despawn(n: Npc) { if (n === this.talking || !this.npcs.includes(n)) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
 
   /* ───────────── movement ───────────── */
   private routePoint(r: Route, out = new THREE.Vector3()): THREE.Vector3 {

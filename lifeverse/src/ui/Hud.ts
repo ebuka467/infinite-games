@@ -49,7 +49,8 @@ export class Hud {
     this.topLeft = el('div', { class: 'hud-top-left' }, [el('div', { class: 'hud-card' }, [this.time, this.date, this.district, bars])]);
     this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted])]);
     this.minimapWrap = el('div', { class: 'hud-minimap' }, [this.minimap, el('div', { class: 'compass' }, ['N'])]);
-    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.waypointEl, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade]);
+    const build = el('div', { class: 'hud-build' }, [`build ${(typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : '').split(' · ')[0]}`]); // visible in every screenshot
+    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.waypointEl, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade, build]);
     parent.append(this.root);
     events.on('ui:toast', (t) => this.toast(t.text, t.kind));
     events.on('ui:subtitle', (s) => this.say(s.speaker, s.text, s.durationSec));

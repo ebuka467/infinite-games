@@ -3,6 +3,7 @@ import type { CityPlanData, PlacedBuilding } from '../world/CityPlan';
 import { PLAYER_START } from '../world/WorldMap';
 
 export function findStartHome(plan: CityPlanData): PlacedBuilding | null {
+  const sunny = plan.buildings.find((b) => b.locationId === 'sunny-house' && b.enterable); if (sunny) return sunny; // the Sunny House is home
   let best: PlacedBuilding | null = null, bd = Infinity;
   for (const b of plan.buildings) {
     if (!b.enterable || (b.type.interior !== 'house' && b.type.interior !== 'apartment')) continue;

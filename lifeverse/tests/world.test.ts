@@ -4,6 +4,7 @@ import { buildCityPlan } from '../src/world/CityPlan';
 import { LOCATIONS, LAKES, SEA_LEVEL, DISTRICTS, allRoads, ROAD_WIDTH, RAILS } from '../src/world/WorldMap';
 import { frontDoor } from '../src/world/CityPlan';
 import { buildChunk } from '../src/world/ChunkBuilder';
+import { buildBuilding } from '../src/render/Buildings';
 import { Rng } from '../src/core/Random';
 
 const plan = buildCityPlan();
@@ -71,6 +72,26 @@ describe('world geography', () => {
     }
     expect(offenders, offenders.slice(0, 10).join('; ')).toEqual([]);
   });
+  it('porches and porticos (every solid part of a house or civic hall) stay off the carriageway', () => {
+    const segs = allRoads().filter((r) => r.cls !== 'runway' && r.cls !== 'taxiway' && r.cls !== 'airstrip').flatMap((r) => r.points.slice(1).map((p, i) => ({ ax: r.points[i][0], az: r.points[i][1], bx: p[0], bz: p[1], half: ROAD_WIDTH[r.cls] / 2, id: r.id })));
+    const offenders: string[] = []; let checked = 0;
+    for (const b of plan.buildings) {
+      if (b.type.look !== 'civic' && b.type.look !== 'house') continue;
+      expect(b.apron, `${b.id} has no apron`).toBeGreaterThan(0.3);
+      const parts = buildBuilding(b); const c = Math.cos(b.rot), s = Math.sin(b.rot); let worst = 0, road = '';
+      for (const col of parts.colliders) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const lx = col.x + sx * col.hx, lz = col.z + sz * col.hz; const x = b.x + lx * c + lz * s, z = b.z - lx * s + lz * c;
+        for (const sg of segs) {
+          if (Math.min(sg.ax, sg.bx) - 30 > x || Math.max(sg.ax, sg.bx) + 30 < x || Math.min(sg.az, sg.bz) - 30 > z || Math.max(sg.az, sg.bz) + 30 < z) continue;
+          const vx = sg.bx - sg.ax, vz = sg.bz - sg.az, l2 = vx * vx + vz * vz || 1; const u = Math.max(0, Math.min(1, ((x - sg.ax) * vx + (z - sg.az) * vz) / l2));
+          const over = sg.half - Math.hypot(x - sg.ax - vx * u, z - sg.az - vz * u); if (over > worst) { worst = over; road = sg.id; }
+        }
+      }
+      checked++; if (worst > 0.05) offenders.push(`${b.id} (${b.type.id}) reaches ${worst.toFixed(2)} m into ${road}`);
+    }
+    expect(checked).toBeGreaterThan(2000);
+    expect(offenders, offenders.slice(0, 10).join('; ')).toEqual([]);
+  }, 120000);
   it('grid-district buildings face their street and keep a pavement between door and kerb', () => {
     let checked = 0;
     for (const b of plan.buildings) {
@@ -90,7 +111,9 @@ describe('world geography', () => {
         const tri = rng.int(0, 64 * 64 * 2 - 1); const i0 = I[tri * 3], i1 = I[tri * 3 + 1], i2 = I[tri * 3 + 2]; if (Math.max(i0, i1, i2) >= n * n) continue;
         let u = rng.next(), v = rng.next(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
         const x = P[i0 * 3] * w + P[i1 * 3] * u + P[i2 * 3] * v, y = P[i0 * 3 + 1] * w + P[i1 * 3 + 1] * u + P[i2 * 3 + 1] * v, z = P[i0 * 3 + 2] * w + P[i1 * 3 + 2] * u + P[i2 * 3 + 2] * v;
-        expect(Math.abs(terrain.groundAt(x, z) - y), `chunk ${cx},${cz} at ${x.toFixed(1)},${z.toFixed(1)}`).toBeLessThan(1e-3);
+        // the mesh is the bare lattice; the gameplay ground adds the road / pavement decks on top of it (never below it)
+        expect(Math.abs(terrain.latticeGroundAt(x, z) - y), `chunk ${cx},${cz} at ${x.toFixed(1)},${z.toFixed(1)}`).toBeLessThan(1e-3);
+        expect(terrain.groundAt(x, z) - y, `deck below the ground at ${x.toFixed(1)},${z.toFixed(1)}`).toBeGreaterThan(-1e-3);
       }
     }
   });

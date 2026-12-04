@@ -41,7 +41,7 @@ export class AtlasSystem implements GameSystem {
   private cycleWaypoint() {
     const hs = this.game.hudState; const p = this.game.player.position;
     const nearest = (kind: Location['kind']) => { let best: Location | null = null, bd = Infinity; for (const l of LOCATIONS) { if (l.kind !== kind) continue; const d = Math.hypot(l.x - p.x, l.z - p.z); if (d < bd) { bd = d; best = l; } } return best; };
-    const home = LOCATIONS.find((l) => l.id === 'sunny-house') ?? null; const transit = nearest('transit'); const shop = nearest('shop');
+    const hm = hs.home; const home: Location | null = hm ? { id: 'home', name: hm.label, district: 'sunset-bay', x: hm.x, z: hm.z, kind: 'home' } : LOCATIONS.find((l) => l.id === 'sunny-house') ?? null; const transit = nearest('transit'); const shop = nearest('shop');
     const order: (Location | null)[] = [home, transit, shop];
     const cur = hs.waypoint ? order.findIndex((l) => l && Math.abs(l.x - hs.waypoint!.x) < 1 && Math.abs(l.z - hs.waypoint!.z) < 1) : -1;
     for (let i = cur + 1; i < order.length; i++) { const l = order[i]; if (l) { this.setWaypoint(l.x, l.z, l === home ? 'Home' : l.name); return; } }
@@ -67,6 +67,7 @@ export class AtlasSystem implements GameSystem {
       el('button', { onclick: () => this.zoomBy(1.6), 'aria-label': 'Zoom in' }, ['+']),
       el('button', { onclick: () => this.zoomBy(1 / 1.6), 'aria-label': 'Zoom out' }, ['−']),
       el('button', { class: 'txt', onclick: () => { const p = g.player.position; this.cx = p.x; this.cz = p.z; }, 'aria-label': 'Centre on me', title: 'Centre on me' }, ['Me']),
+      el('button', { class: 'txt', onclick: () => { const h = g.hudState.home; if (!h) return; this.cx = h.x; this.cz = h.z; this.scale = Math.max(this.scale, 0.35); this.setWaypoint(h.x, h.z, h.label); }, 'aria-label': 'Route home', title: 'Route home' }, ['⌂ Home']),
       el('button', { class: 'txt', onclick: () => { this.clearWaypoint(); }, 'aria-label': 'Clear waypoint', title: 'Clear waypoint' }, ['Clear'])
     ]);
     this.places = el('div', { class: 'places ui hidden' });
@@ -210,6 +211,7 @@ export class AtlasSystem implements GameSystem {
     // objective + waypoint
     const hs = this.game.hudState; const pulse = 1 + 0.25 * Math.sin(this.t * 5);
     if (hs.objective?.x !== undefined) { const x = sx(hs.objective.x), y = sz(hs.objective.z ?? 0); ctx.strokeStyle = '#4cc9f0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 12 * pulse, 0, Math.PI * 2); ctx.stroke(); ctx.fillStyle = '#4cc9f0'; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); this.label(ctx, hs.objective.title, x, y - 18); }
+    if (hs.home) { const x = sx(hs.home.x), y = sz(hs.home.z); ctx.save(); ctx.translate(x, y); ctx.fillStyle = '#f2b544'; ctx.strokeStyle = '#1b1b1f'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(10, -2); ctx.lineTo(6, -2); ctx.lineTo(6, 8); ctx.lineTo(-6, 8); ctx.lineTo(-6, -2); ctx.lineTo(-10, -2); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); if (!hs.waypoint || Math.hypot(hs.waypoint.x - hs.home.x, hs.waypoint.z - hs.home.z) > 3) this.label(ctx, hs.home.label, x, y - 20); }
     if (hs.waypoint) { const x = sx(hs.waypoint.x), y = sz(hs.waypoint.z); this.pin(ctx, x, y, '#e63946'); this.label(ctx, hs.waypoint.label, x, y - 34); }
     // player
     const p = this.game.player.position; const px = sx(p.x), py = sz(p.z);

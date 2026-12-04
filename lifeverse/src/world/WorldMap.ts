@@ -57,7 +57,7 @@ export interface Location {
 
 export const LOCATIONS: Location[] = [
   // Sunset Bay
-  { id: 'sunny-house', name: 'Sunny House', district: 'sunset-bay', x: -1960, z: 1420, rot: Math.PI, kind: 'home', building: 'house-sunny' },
+  { id: 'sunny-house', name: 'Sunny House', district: 'sunset-bay', x: -1960, z: 1393, kind: 'home', building: 'house-sunny' }, // fronts Sunset Bay lane ew-5; faces the street automatically
   { id: 'neighbors-corner', name: 'Neighbors’ corner', district: 'sunset-bay', x: -1900, z: 1372, kind: 'landmark' },
   { id: 'ngozi-house', name: 'Mama Ngozi’s house', district: 'sunset-bay', x: -1880, z: 1420, rot: Math.PI, kind: 'home', building: 'house-b' },
   { id: 'dube-house', name: 'Mr. Dube’s house', district: 'sunset-bay', x: -2040, z: 1420, rot: Math.PI, kind: 'home', building: 'house-c' },
@@ -72,6 +72,11 @@ export const LOCATIONS: Location[] = [
   { id: 'bay-clinic', name: 'Sunset Bay Clinic', district: 'sunset-bay', x: -2100, z: 1600, kind: 'civic', building: 'clinic' },
   { id: 'bay-school-bus', name: 'School bus corner', district: 'sunset-bay', x: -1980, z: 1300, kind: 'transit' },
   { id: 'bay-park', name: 'Hilltop Park', district: 'sunset-bay', x: -2150, z: 1380, kind: 'nature' },
+  { id: 'bay-market', name: 'Bay Fresh Market', district: 'sunset-bay', x: -1905, z: 1562, kind: 'shop', building: 'supermarket' },
+  { id: 'bay-pharmacy', name: 'Sunset Pharmacy', district: 'sunset-bay', x: -2004, z: 1484, kind: 'shop', building: 'pharmacy' },
+  { id: 'driftwood-inn', name: 'The Driftwood (bar & rooms)', district: 'sunset-bay', x: -1878, z: 1478, kind: 'venue', building: 'inn' },
+  { id: 'harbour-grocer', name: 'Harbour Grocer', district: 'sunset-bay', x: -1985, z: 1630, kind: 'shop', building: 'shop-corner' },
+  { id: 'bay-cafe', name: 'Porch Café', district: 'sunset-bay', x: -2070, z: 1450, kind: 'shop', building: 'cafe' },
   // Capital
   { id: 'capital-square', name: 'Capital Square', district: 'capital', x: 0, z: -60, kind: 'landmark' },
   { id: 'capitol', name: 'Governor’s Office (Capitol)', district: 'capital', x: 0, z: -300, kind: 'civic', building: 'capitol' },
@@ -213,17 +218,17 @@ export const ROAD_SPEED: Record<RoadClass, number> = { highway: 100, avenue: 60,
 export const ARTERIALS: Road[] = [
   { id: 'ring', cls: 'highway', name: 'Ring Highway', points: [[-2500, 900], [-1800, 850], [-1200, 820], [-800, 760], [-200, 740], [400, 760], [760, 980], [1000, 1300], [1300, 1600], [1700, 1750], [2050, 1900], [2600, 1800], [3000, 1300], [3100, 600], [2900, 0], [2600, -500], [2300, -1200], [1900, -1500], [1400, -1550], [800, -1500], [200, -1400], [-400, -1300], [-900, -1200], [-1300, -900], [-1700, -500], [-2000, -100], [-2200, 300], [-2400, 700], [-2500, 900]] },
   { id: 'bay-link', cls: 'avenue', name: 'Bay Road', points: [[-1800, 850], [-1830, 1000], [-1840, 1150], [-1860, 1300]] },
-  { id: 'capital-north', cls: 'avenue', name: 'Capitol Avenue', points: [[0, -640], [0, -900], [50, -1200], [200, -1400]] },
-  { id: 'capital-south', cls: 'avenue', name: 'Harbor Avenue', points: [[0, 640], [-50, 900], [-120, 1300], [-200, 1700], [-260, 2100], [-300, 2180]] },
-  { id: 'capital-east', cls: 'avenue', name: 'Yard Road', points: [[780, 0], [900, 60], [1050, 120], [1150, -200], [1180, -420], [1200, -500]] },
-  { id: 'capital-west', cls: 'avenue', name: 'Airport Avenue', points: [[-780, 0], [-1100, 20], [-1500, 100], [-1700, 200], [-1700, 250]] },
+  { id: 'capital-north', cls: 'avenue', name: 'Capitol Avenue', points: [[-40, -620], [0, -900], [50, -1200], [200, -1400]] },
+  { id: 'capital-south', cls: 'avenue', name: 'Harbor Avenue', points: [[-40, 620], [-120, 690], [-190, 741], [-200, 900], [-120, 1300], [-200, 1700], [-260, 2100], [-300, 2180]] }, // leaves the plateau where Capital's 7th street ends and slants down to the ring
+  { id: 'capital-east', cls: 'avenue', name: 'Yard Road', points: [[760, -20], [900, 60], [1050, 120], [1150, -200], [1180, -420], [1200, -500]] },
+  { id: 'capital-west', cls: 'avenue', name: 'Airport Avenue', points: [[-760, -20], [-1100, 20], [-1500, 100], [-1700, 200], [-1700, 250]] },
   { id: 'ny-tokyo', cls: 'avenue', name: 'Quarter Bridge Road', points: [[1500, -240], [1520, 100], [1560, 400], [1640, 680], [1700, 700]] },
   { id: 'tokyo-port', cls: 'avenue', name: 'Harbor Link', points: [[1900, 1500], [2000, 1700], [2050, 1900]] },
-  { id: 'port-coast', cls: 'street', name: 'Coast Road', points: [[3000, 1300], [3050, 1000], [3100, 820], [3150, 700], [3300, 400]] },
+  { id: 'port-coast', cls: 'street', name: 'Coast Road', points: [[3000, 1300], [3060, 1200], [3080, 1000], [3100, 820], [3150, 700], [3300, 400]] }, // peels away from the ring instead of running inside its shoulder
   { id: 'venice-port', cls: 'street', name: 'Lagoon Road', points: [[200, 2500], [600, 2450], [1000, 2300], [1400, 2150], [1700, 1750]] },
   { id: 'venice-bay', cls: 'street', name: 'South Shore Road', points: [[-780, 2500], [-1100, 2350], [-1400, 2150], [-1500, 2000], [-1600, 1950]] },
   { id: 'venice-ring', cls: 'lane', name: 'Fondamenta Nord', points: [[-780, 2500], [-600, 2320], [-300, 2180], [-40, 2300], [200, 2500]] },
-  { id: 'village-road', cls: 'street', name: 'Village Road', points: [[-1300, -900], [-1500, -1100], [-1700, -1300], [-1900, -1500], [-2100, -1600], [-2240, -1740]] },
+  { id: 'village-road', cls: 'street', name: 'Village Road', points: [[-1300, -900], [-1500, -1100], [-1700, -1300], [-1900, -1500], [-2100, -1600]] }, // Hacienda drive carries on from here
   { id: 'mountain-pass', cls: 'street', name: 'Mountain Pass Road', points: [[-900, -1200], [-800, -1600], [-700, -2000], [-700, -2500], [-900, -2800], [-1400, -2900]] },
   { id: 'lake-road', cls: 'dirt', name: 'Lake Trail', points: [[200, -1400], [200, -1700], [140, -1880], [330, -1905], [600, -2050], [940, -2240], [1120, -2420], [1300, -2700], [1600, -2860]] },
   { id: 'strip-road', cls: 'dirt', name: 'Strip Track', points: [[1600, -2860], [1900, -2700], [2100, -2200], [2300, -1200]] },
@@ -355,4 +360,4 @@ export function rotateLocal(rot: number, lx: number, lz: number): [number, numbe
   return [lx * c + lz * s, -lx * s + lz * c];
 }
 
-export const PLAYER_START = { x: -1960, z: 1446, heading: 0 };
+export const PLAYER_START = { x: -1962, z: 1385, heading: Math.PI + 0.2 }; // on the pavement outside the Sunny House front door (new games spawn just inside it, see Home.ts)

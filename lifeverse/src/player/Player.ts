@@ -16,6 +16,12 @@ import { events } from '../core/Events';
 export const WALK_SPEED = 4.2, SPRINT_SPEED = 7.4, CROUCH_SPEED = 2.0, JUMP_SPEED = 6.6, GRAVITY = 19, SWIM_SPEED = 2.4;
 export type PlayerMode = 'walk' | 'swim' | 'seated' | 'driving' | 'scene' | 'ragdoll';
 
+/**
+ * Capsule centre above the feet: the controller rests the capsule bottom `0.04` above the ground, so with a
+ * capsule(0.5, 0.32) (half-height 0.82) the feet sit exactly on the surface instead of 9 cm inside it.
+ */
+const CAPSULE_Y = 0.82 + 0.04;
+
 export class Player {
   readonly group = new THREE.Group();
   model: CharacterModel;
@@ -35,7 +41,7 @@ export class Player {
   constructor(readonly physics: Physics, readonly terrain: Terrain, appearance: Appearance, x: number, y: number, z: number) {
     this.model = buildCharacter(appearance); this.group.add(this.model.root);
     this.position.set(x, y, z);
-    this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + 0.95, z));
+    this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + CAPSULE_Y, z));
     this.collider = physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.5, 0.32).setCollisionGroups(groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC)).setFriction(0.2), this.body);
     physics.tag(this.collider, { player: true });
     this.controller = physics.world.createCharacterController(0.04);
@@ -49,12 +55,12 @@ export class Player {
   }
 
   teleport(x: number, y: number, z: number, heading = this.heading) {
-    this.position.set(x, y, z); this.velocityY = 0; this.heading = heading; this.body.setNextKinematicTranslation({ x, y: y + 0.95, z }); this.body.setTranslation({ x, y: y + 0.95, z }, true); this.group.position.copy(this.position); this.lastGroundedPos.copy(this.position);
+    this.position.set(x, y, z); this.velocityY = 0; this.heading = heading; this.body.setNextKinematicTranslation({ x, y: y + CAPSULE_Y, z }); this.body.setTranslation({ x, y: y + CAPSULE_Y, z }, true); this.group.position.copy(this.position); this.lastGroundedPos.copy(this.position);
   }
 
   /** Called every fixed step while the player is on foot. `camYaw` orients movement. */
   step(dt: number, input: InputFrame, camYaw: number, hasGround: boolean) {
-    if (this.mode === 'driving' || this.mode === 'seated' || this.mode === 'scene') { this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + 0.95, z: this.position.z }); return; }
+    if (this.mode === 'driving' || this.mode === 'seated' || this.mode === 'scene') { this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + CAPSULE_Y, z: this.position.z }); return; }
     const water = this.terrain.waterLevelAt(this.position.x, this.position.z);
     const depth = water - this.position.y;
     const swimming = depth > 1.1;
@@ -99,7 +105,7 @@ export class Player {
     this.airTime = this.grounded ? 0 : this.airTime + dt;
     // out-of-world safety
     if (this.position.y < -40) { this.teleport(this.lastGroundedPos.x, this.lastGroundedPos.y + 1, this.lastGroundedPos.z); }
-    this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + 0.95, z: this.position.z });
+    this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + CAPSULE_Y, z: this.position.z });
     // needs
     this.stamina = clamp(this.stamina + (sprint ? -8 : 10) * dt, 0, 100);
     this.wet = swimming ? 1 : Math.max(0, this.wet - dt * 0.05);

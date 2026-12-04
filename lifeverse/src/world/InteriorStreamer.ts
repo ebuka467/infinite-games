@@ -125,7 +125,8 @@ export class InteriorStreamer implements GameSystem {
     const night = Math.max(0.35, this.game.sky.nightFactor);
     const centres: { v: THREE.Vector3; d: number }[] = [];
     const cam = this.game.camera; const ref = cam?.mode === 'scene' ? cam.camera.position : p; // cinematics light what the camera sees
-    for (const L of this.loaded.values()) for (const c of L.roomCentres) centres.push({ v: c, d: c.distanceToSquared(ref) });
+    const eco = this.game.getSystem?.<GameSystem & { power: { cut: boolean } }>('economy'); const act = this.game.getSystem?.<GameSystem & { homeId: string | null }>('activities'); const dark = eco?.power.cut ? act?.homeId ?? null : null; // unpaid power bill: no lights at home
+    for (const L of this.loaded.values()) { if (dark && L.b.id === dark) continue; for (const c of L.roomCentres) centres.push({ v: c, d: c.distanceToSquared(ref) }); }
     centres.sort((a, b) => a.d - b.d);
     for (let i = 0; i < LIGHT_POOL; i++) { const l = this.lights[i]; const c = centres[i]; if (c && c.d < 30 * 30) { l.position.copy(c.v); l.intensity = 14 * night; } else l.intensity = 0; }
   }
@@ -173,7 +174,7 @@ export class InteriorStreamer implements GameSystem {
       if (f === 0) { solid.push(box(hw * 2, 0.05, hd * 2, pal.floor, 0, y + 0.02, 0)); if (floorY > 0.05) cols.push({ x: 0, y: y / 2 + 0.02, z: 0, hx: hw, hy: y / 2 + 0.02, hz: hd, rotY: 0 }); else cols.push({ x: 0, y: 0.02, z: 0, hx: hw, hy: 0.03, hz: hd, rotY: 0 }); }
       else {
         // upper slab with stair hole
-        const s = layout.stairs!; const sx0 = s.x - s.width / 2 - 0.1, sx1 = s.x + s.width / 2 + 0.1, sz0 = s.z - s.length - 0.2, sz1 = s.z + 0.2;
+        const s = layout.stairs!; const sx0 = s.x - s.width / 2 - 0.1, sx1 = s.x + s.width / 2 + 0.1, sz0 = s.z - s.length + 0.02, sz1 = s.z + 0.2; // the hole ends where the top step meets the slab
         const pieces: [number, number, number, number][] = [[-hw, -hd, sx0, hd], [sx1, -hd, hw, hd], [sx0, -hd, sx1, sz0], [sx0, sz1, sx1, hd]];
         for (const [x0, z0, x1, z1] of pieces) { if (x1 - x0 < 0.05 || z1 - z0 < 0.05) continue; solid.push(box(x1 - x0, 0.25, z1 - z0, pal.floor, (x0 + x1) / 2, y - 0.125, (z0 + z1) / 2)); cols.push({ x: (x0 + x1) / 2, y: y - 0.125, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: 0.125, hz: (z1 - z0) / 2, rotY: 0 }); }
         // ceiling colour underside for the ground floor comes from the slab itself
@@ -247,7 +248,23 @@ export class InteriorStreamer implements GameSystem {
     }
     const roomCentres = layout.rooms.map((r) => { const [wx, wz] = InteriorStreamer.world(b, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); return new THREE.Vector3(wx, b.y + floorY + r.floor * fh + fh - 0.4, wz); });
     this.loaded.set(b.id, { b, layout, uses, solid: solidMesh, emissive: emissiveMesh, door, doorOpen: 0, colliders, ids, matrix: M, roomCentres });
+    this.liftPlayerOntoFloor(b, layout);
     events.emit('interior:loaded', { buildingId: b.id });
+  }
+
+  /**
+   * The player can already be standing where a floor slab appears (waking up at home, a restored save, a teleport
+   * into a house before its interior streamed in). A character controller ignores geometry it starts inside of, so
+   * someone embedded in a slab would fall through or walk through walls — set them on top of it instead.
+   */
+  private liftPlayerOntoFloor(b: PlacedBuilding, layout: InteriorLayout) {
+    const p = this.game.player; if (!p || p.mode === 'driving') return;
+    const pos = p.position; const [lx, lz] = InteriorStreamer.local(b, pos.x, pos.z);
+    if (Math.abs(lx) > b.hw - 0.2 || Math.abs(lz) > b.hd - 0.2) return;
+    for (let f = 0; f < layout.floors; f++) {
+      const top = b.y + layout.floorY + f * layout.floorHeight; const bottom = f === 0 ? b.y - 0.6 : top - 0.3;
+      if (pos.y >= bottom && pos.y < top - 0.02) { p.teleport?.(pos.x, top + 0.05, pos.z, p.heading); return; }
+    }
   }
 
   private unload(L: Loaded) {

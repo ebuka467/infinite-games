@@ -14,8 +14,9 @@ import { events } from '../core/Events';
 import { clamp } from '../core/Random';
 import { itemById, WARDROBE, type Slot } from '../characters/Wardrobe';
 import { fmtMoney, keyLabel } from '../ui/dom';
-import type { PlacedBuilding } from '../world/CityPlan';
+import { frontDoor, type PlacedBuilding } from '../world/CityPlan';
 import { findStartHome } from './Home';
+import { CATEGORY_LABEL, FOOD, MENUS, RECIPES, cookedItem, edible, missingFor, type Consumable, type FoodCat, type Recipe } from './Food';
 
 interface Option { action: Action; label: string; run: () => void }
 /** furniture actions that double as work points (see Jobs.ts) */
@@ -24,24 +25,8 @@ const WORK_ACTIONS = new Set(['register', 'shop-counter', 'pawn-counter', 'bar',
 interface Occupation { anim: string; options: Option[]; exit: THREE.Vector3; exitHeading: number; timeScale: number; onExit?: () => void }
 interface Busy { label: string; anim: string; realSec: number; minutes: number; t: number; onDone: () => void; keepSeated?: boolean }
 
-export interface Consumable { id: string; label: string; price: number; hunger?: number; energy?: number; health?: number; fun?: number; sub?: string }
-const FOOD: Record<string, Consumable> = {
-  snack: { id: 'snack', label: 'Snack bar', price: 4, hunger: 15 }, sandwich: { id: 'sandwich', label: 'Sandwich', price: 7, hunger: 30 }, coffee: { id: 'coffee', label: 'Coffee', price: 3, energy: 12 },
-  water: { id: 'water', label: 'Water', price: 2, hunger: 3, energy: 3 }, mealbox: { id: 'mealbox', label: 'Meal box', price: 12, hunger: 55 }, fruit: { id: 'fruit', label: 'Fruit', price: 3, hunger: 12, health: 2 },
-  firstaid: { id: 'firstaid', label: 'First-aid kit', price: 25, health: 40 }, energydrink: { id: 'energydrink', label: 'Energy drink', price: 5, energy: 25, health: -1 }, flowers: { id: 'flowers', label: 'Flowers', price: 15, sub: 'A gift' },
-  croissant: { id: 'croissant', label: 'Croissant', price: 4, hunger: 20 }, bread: { id: 'bread', label: 'Loaf of bread', price: 3, hunger: 25 }, cake: { id: 'cake', label: 'Slice of cake', price: 9, hunger: 30, fun: 5 },
-  latte: { id: 'latte', label: 'Latte', price: 5, energy: 15 }, breakfast: { id: 'breakfast', label: 'Big breakfast', price: 11, hunger: 45 }, lunch: { id: 'lunch', label: 'Lunch special', price: 18, hunger: 70 },
-  dinner: { id: 'dinner', label: 'Three-course dinner', price: 26, hunger: 95, health: 5 }, ramen: { id: 'ramen', label: 'Tonkotsu ramen', price: 12, hunger: 65, energy: 5 }, gyoza: { id: 'gyoza', label: 'Gyoza', price: 7, hunger: 25 },
-  skewers: { id: 'skewers', label: 'Yakitori skewers', price: 9, hunger: 30 }, drink: { id: 'drink', label: 'House drink', price: 9, fun: 10, energy: -5 }, soda: { id: 'soda', label: 'Soda', price: 3, hunger: 8, energy: 5 },
-  chips: { id: 'chips', label: 'Chips', price: 3, hunger: 10 }, medicine: { id: 'medicine', label: 'Medicine', price: 18, health: 30 }, vitamins: { id: 'vitamins', label: 'Vitamins', price: 10, health: 8, energy: 5 }, bandage: { id: 'bandage', label: 'Bandages', price: 8, health: 15 },
-  pastry: { id: 'pastry', label: 'Cinnamon roll', price: 5, hunger: 22, fun: 3 }, fuel: { id: 'fuel', label: 'Fuel top-up', price: 30, sub: 'Refuels your car' }
-};
+export type { Consumable } from './Food';
 export const CONSUMABLES = FOOD;
-const MENUS: Record<string, string[]> = {
-  supermarket: ['snack', 'sandwich', 'coffee', 'water', 'mealbox', 'fruit', 'firstaid', 'energydrink', 'flowers', 'bread'], shop: ['snack', 'sandwich', 'coffee', 'water', 'mealbox', 'fruit', 'energydrink'], fuel: ['snack', 'coffee', 'water', 'chips', 'energydrink', 'fuel'],
-  bakery: ['croissant', 'bread', 'cake', 'pastry', 'coffee'], cafe: ['coffee', 'latte', 'breakfast', 'croissant', 'cake'], restaurant: ['lunch', 'dinner', 'drink', 'water'], ramen: ['ramen', 'gyoza', 'soda'], izakaya: ['skewers', 'gyoza', 'drink', 'soda'],
-  club: ['drink', 'soda', 'water'], inn: ['breakfast', 'dinner', 'drink'], arcade: ['soda', 'chips'], vending: ['soda', 'chips', 'water'], pharmacy: ['medicine', 'vitamins', 'bandage', 'firstaid'], pawn: [], hotel: ['coffee', 'breakfast'], terminal: ['sandwich', 'coffee', 'water'], station: ['coffee', 'snack'], hospital: ['coffee', 'sandwich'], school: ['sandwich', 'fruit', 'water'], office: ['coffee', 'water']
-};
 
 export class Activities implements GameSystem {
   readonly name = 'activities';
@@ -104,14 +89,21 @@ export class Activities implements GameSystem {
       case 'read': this.occupy('read', this.frontOf(u, 0.9), u.rot + Math.PI, [{ action: 'secondary', label: 'Read a chapter (30 min)', run: () => this.timed('Reading', 'read', 3, 30, () => { this.fun = clamp(this.fun + 10, 0, 100); this.toast('You feel a little wiser.'); }) }], { timeScale: 6 }); return;
       case 'eat': {
         const home = this.isHome(b) || fam === 'house' || fam === 'apartment' || fam === 'farmhouse' || fam === 'villa' || fam === 'cabin' || fam === 'hacienda';
-        if (home) { if (p.hunger > 92) { this.toast('You are not hungry.'); return; } this.timed('Eating', 'eat', 3.5, 25, () => this.consume({ id: 'home-meal', label: 'Home-cooked meal', price: 0, hunger: 45 }), seatPos, u.rot); return; }
+        if (home) {
+          if (p.hunger > 92) { this.toast('You are not hungry.'); return; }
+          if (!this.isHome(b)) { this.timed('Eating', 'eat', 3.5, 25, () => this.consume({ id: 'home-meal', label: 'Home-cooked meal', price: 0, hunger: 45, cat: 'ready' }), seatPos, u.rot); return; } // a host's hospitality
+          const left = this.leftovers(); if (left.length) { this.openLeftovers(b, { pos: seatPos, rot: u.rot }); return; }
+          if (this.edibles().length) { this.openInventoryMenu(); return; }
+          this.toast('Nothing on the table — cook something at the stove (groceries come from a supermarket), or eat out.'); return;
+        }
         this.openMenu(b, fam, { seat: { pos: seatPos, rot: u.rot } }); return;
       }
       case 'cook': case 'fridge': {
-        if (u.action === 'fridge') { if (eco.count('mealbox') > 0 || eco.count('sandwich') > 0 || eco.count('fruit') > 0) { this.openInventoryMenu(); return; } this.toast('The fridge is nearly empty — buy groceries at a supermarket.'); return; }
         const home = this.isHome(b) || ['house', 'apartment', 'farmhouse', 'villa', 'cabin', 'hacienda', 'inn'].includes(fam);
+        if (u.action === 'fridge') { this.openFridge(b, home); return; }
         if (!home && fam !== 'bakery' && fam !== 'restaurant' && fam !== 'ramen' && fam !== 'cafe') { this.toast('This kitchen belongs to the staff.'); return; }
-        this.timed('Cooking', 'cook', 4, 35, () => { this.consume({ id: 'cooked', label: 'Fresh meal', price: 0, hunger: 60, health: 3, fun: 5 }); this.stats.meals++; }, seatPos, u.rot); return;
+        if (this.isHome(b) && eco.power.cut) { this.toast(`No power — the cooker is dead until the bill is paid (${fmtMoney(eco.power.balance)} in the Bank app).`, 'warn'); return; }
+        this.openCookbook(b, seatPos, u.rot); return;
       }
       case 'shower': case 'bath': this.timed(u.action === 'bath' ? 'Taking a bath' : 'Showering', 'idle', 3, u.action === 'bath' ? 30 : 12, () => { p.wet = 0; this.hygiene = 100; this.stats.showers++; this.toast('Fresh and clean.'); }, seatPos, u.rot); return;
       case 'toilet': this.timed('…', 'idle', 1.5, 4, () => { this.hygiene = clamp(this.hygiene + 5, 0, 100); }, seatPos, u.rot); return;
@@ -215,34 +207,95 @@ export class Activities implements GameSystem {
   openMenu(b: PlacedBuilding, fam: string, o: { seat?: { pos: THREE.Vector3; rot: number } }) {
     const eco = this.economy; const ids = MENUS[fam] ?? MENUS.shop; const items = ids.map((i) => FOOD[i]).filter(Boolean);
     const eatIn = !!o.seat || ['cafe', 'restaurant', 'ramen', 'izakaya', 'club', 'inn', 'bar'].includes(fam);
+    const isBar = ['club', 'inn', 'izakaya'].includes(fam);
+    // bars keep a small grocery counter behind the taps — handy when the shops are shut
+    const counter = isBar ? ['bread', 'eggs', 'milk', 'rice', 'noodles', 'tomatoes', 'onions', 'chips', 'chocolate', 'water', 'painkillers', 'rehydration'].map((i) => FOOD[i]) : [];
     const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `${eatIn ? 'Menu' : 'Shop'} · Cash ${fmtMoney(eco.money)}`);
+    const order = (cats: FoodCat[], list: Consumable[], toGo: boolean) => {
+      for (const cat of cats) {
+        const group = list.filter((c) => c.cat === cat); if (!group.length) continue;
+        if (list.length > 8 || toGo) panel.text(toGo ? `Grocery counter · ${CATEGORY_LABEL[cat]}` : CATEGORY_LABEL[cat], 'muted');
+        panel.list(group.map((c) => ({ id: c.id, label: c.label, price: c.price, sub: c.sub ?? effectText(c), onPick: () => {
+          if (!eco.pay(c.price, c.label)) return 'keep';
+          events.emit('shop:purchased', { shopId: b.id, items: [c.id], total: c.price });
+          const serve = eatIn && !toGo && c.cat !== 'raw' && c.cat !== 'med' && c.cat !== 'misc' && (c.hunger || c.energy);
+          if (serve) { panel.close(); const seat = o.seat; this.timed(`Enjoying ${c.label.toLowerCase()}`, 'eat', 3.5, 20, () => this.consume(c), seat?.pos, seat ? seat.rot : undefined); return; }
+          eco.addItem(c.id, 1); render(); return 'keep';
+        } })), eco.money);
+      }
+    };
     const render = () => {
       panel.clearBody().setTitle(b.name, `${eatIn ? 'Menu' : 'Shop'} · Cash ${fmtMoney(eco.money)}`);
-      panel.list(items.map((c) => ({ id: c.id, label: c.label, price: c.price, sub: c.sub ?? effectText(c), onPick: () => {
-        if (!eco.pay(c.price, c.label)) return 'keep';
-        events.emit('shop:purchased', { shopId: b.id, items: [c.id], total: c.price });
-        if (eatIn && (c.hunger || c.energy)) { panel.close(); const seat = o.seat; this.timed(`Enjoying ${c.label.toLowerCase()}`, 'eat', 3.5, 20, () => this.consume(c), seat?.pos, seat ? seat.rot : undefined); return; }
-        eco.addItem(c.id, 1); render(); return 'keep';
-      } })), eco.money);
-      panel.text(eatIn ? 'Pick something and it is served right away.' : `Items go to your bag — press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} (or open Bag on the phone) to eat them wherever you are.`, 'muted');
+      order(['ready', 'drink', 'raw', 'med', 'misc'], items, false);
+      if (counter.length) order(['raw', 'ready', 'drink', 'med'], counter, true);
+      const groceries = items.some((c) => c.raw) || counter.length > 0;
+      panel.text(eatIn ? `Pick something and it is served right away.${groceries ? ' Groceries go in your bag.' : ''}` : `Items go to your bag — press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} (or open Bag on the phone) to eat them wherever you are.${groceries ? ' Groceries are raw: cook them at the stove at home and choose a recipe.' : ''}`, 'muted');
+    };
+    render();
+  }
+  /** Home-cooked portions you are carrying. */
+  leftovers(): [Consumable, number][] { return [...this.economy.inventory.entries()].filter(([id]) => id.startsWith('cooked:') && FOOD[id]).map(([id, n]) => [FOOD[id], n]); }
+  /** Raw groceries you are carrying. */
+  groceries(): [Consumable, number][] { return [...this.economy.inventory.entries()].filter(([id]) => FOOD[id]?.raw).map(([id, n]) => [FOOD[id], n]); }
+  /** Recipes you can cook right now with what is in the bag. */
+  cookable(): Recipe[] { return RECIPES.filter((r) => missingFor(r, (id) => this.economy.count(id)).length === 0); }
+  /** The stove: pick a recipe; groceries are used up, one portion is eaten and the rest go in the bag as leftovers. */
+  openCookbook(b: PlacedBuilding, pos: THREE.Vector3, rot: number) {
+    const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, 'What shall we cook?', `${b.name} · kitchen`);
+    const have = (id: string) => eco.count(id);
+    const items = RECIPES.map((r) => {
+      const missing = missingFor(r, have); const needs = Object.entries(r.needs).map(([id, n]) => `${FOOD[id]?.label ?? id}${n > 1 ? ` ×${n}` : ''}`).join(', ') || 'nothing you don’t have';
+      return { id: r.id, label: r.label, sub: `${needs} · ${r.minutes} min · ${r.servings} portion${r.servings > 1 ? 's' : ''}`, badge: missing.length ? `Missing: ${missing.map((m) => `${FOOD[m.id]?.label ?? m.id}${m.n > 1 ? ` ×${m.n}` : ''}`).join(', ')}` : effectText(cookedItem(r)), disabled: missing.length > 0, onPick: () => { this.cook(r, pos, rot); } };
+    }).sort((a, c) => Number(a.disabled) - Number(c.disabled));
+    panel.text(this.groceries().length ? 'Pick a dish. Greyed-out recipes list what you still need to buy.' : 'The cupboards are bare apart from toast and tea — supermarkets and the street market sell groceries.', 'muted');
+    panel.list(items);
+  }
+  cook(r: Recipe, pos: THREE.Vector3, rot: number) {
+    const eco = this.economy; if (missingFor(r, (id) => eco.count(id)).length) { this.toast('You are missing ingredients for that.', 'warn'); return; }
+    for (const [id, n] of Object.entries(r.needs)) eco.useItem(id, n);
+    const dish = cookedItem(r);
+    this.timed(`Cooking ${r.label.toLowerCase()}`, 'cook', Math.min(7, 3 + r.minutes / 15), r.minutes, () => {
+      this.consume(dish); this.stats.meals++; const extra = r.servings - 1; if (extra > 0) eco.addItem(dish.id, extra);
+      this.toast(`${r.label}: ${effectText(dish)}${extra > 0 ? ` · ${extra} portion${extra > 1 ? 's' : ''} saved for later` : ''}`, 'good');
+      events.emit('player:activity', { activity: `cook:${r.id}`, minutes: r.minutes });
+    }, pos, rot);
+  }
+  /** Leftovers at the table: pick a portion to eat. */
+  private openLeftovers(b: PlacedBuilding, seat: { pos: THREE.Vector3; rot: number }) {
+    const panel = new Panel(this.game.uiRoot, this.game.input, 'Dinner time', `${b.name} · Cash ${fmtMoney(this.economy.money)}`);
+    panel.text('Home-cooked portions you have saved.', 'muted');
+    panel.list(this.leftovers().map(([c, n]) => ({ id: c.id, label: `${c.label.replace(' (home-cooked)', '')} ×${n}`, sub: effectText(c), onPick: () => { if (!this.economy.useItem(c.id, 1)) return 'keep'; panel.close(); this.timed('Eating', 'eat', 3.5, 25, () => { this.consume(c); this.toast(`${c.label}: ${effectText(c)}`, 'good'); }, seat.pos, seat.rot); } })));
+  }
+  /** The fridge: what is in it (groceries + leftovers) and the recipes it makes possible. */
+  private openFridge(b: PlacedBuilding, home: boolean) {
+    const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, 'Fridge', `${b.name}`);
+    const render = () => {
+      panel.clearBody();
+      const groc = this.groceries(), left = this.leftovers(), snacks = this.edibles().filter(([c]) => !c.id.startsWith('cooked:'));
+      if (!groc.length && !left.length && !snacks.length) { panel.text(home ? 'Empty, apart from a very old lemon. Supermarkets and the street market sell groceries; cook them at the stove.' : 'Someone else’s leftovers. Best leave them.', 'muted'); return; }
+      if (home && eco.power.cut) panel.text('The fridge is warm — the power has been cut. Pay the bill before everything spoils.', 'muted');
+      if (left.length) { panel.text('Leftovers — pick one to eat it now', 'muted'); panel.list(left.map(([c, n]) => ({ id: c.id, label: `${c.label.replace(' (home-cooked)', '')} ×${n}`, sub: effectText(c), onPick: () => { this.eatFromBag(c.id); render(); return 'keep'; } }))); }
+      if (groc.length) { const can = this.cookable().filter((r) => Object.keys(r.needs).length); panel.text(`Groceries${can.length ? ` — enough for ${can.map((r) => r.label.toLowerCase()).join(', ')}` : ' — not enough for a full recipe yet'}`, 'muted'); panel.kv(groc.map(([c, n]) => [c.label, `×${n}`] as [string, string])); }
+      if (snacks.length) { panel.text('Snacks & drinks', 'muted'); panel.list(snacks.map(([c, n]) => ({ id: c.id, label: `${c.label} ×${n}`, sub: effectText(c), onPick: () => { this.eatFromBag(c.id); render(); return 'keep'; } }))); }
     };
     render();
   }
   private bagPanel: Panel | null = null;
   /** Food you are carrying (anything with a hunger/energy/health effect). */
-  edibles(): [Consumable, number][] { return [...this.economy.inventory.entries()].filter(([id]) => FOOD[id] && (FOOD[id].hunger || FOOD[id].energy || FOOD[id].health)).map(([id, n]) => [FOOD[id], n]); }
+  edibles(): [Consumable, number][] { return [...this.economy.inventory.entries()].filter(([id]) => FOOD[id] && edible(FOOD[id])).map(([id, n]) => [FOOD[id], n]); }
   /** Eats one item from the bag (used by the bag panel and the phone's Bag app). */
-  eatFromBag(id: string): boolean { const c = FOOD[id]; if (!c || !this.economy.useItem(id, 1)) return false; this.consume(c); this.toast(`${c.label}: ${effectText(c)}`, 'good'); return true; }
+  eatFromBag(id: string): boolean { const c = FOOD[id]; if (!c || !edible(c)) { if (c?.raw) this.toast(`${c.label} is raw — cook it at the stove at home.`, 'warn'); return false; } if (!this.economy.useItem(id, 1)) return false; this.consume(c); this.toast(`${c.label}: ${effectText(c)}`, 'good'); return true; }
   /** The bag (I / Tab): toggles the "Your bag" panel. */
   toggleBag() { if (this.bagPanel && !this.bagPanel.closed) { this.bagPanel.close(); return; } this.openInventoryMenu(); }
   openInventoryMenu() {
     const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, 'Your bag', `Cash ${fmtMoney(eco.money)}`); this.bagPanel = panel;
     const render = () => {
       panel.clearBody();
-      const entries = [...eco.inventory.entries()].filter(([id]) => FOOD[id]);
-      if (!entries.length) panel.text('Nothing edible in here. Shops, bakeries and supermarkets sell food you can carry; cafés and restaurants serve it on the spot.', 'muted');
+      const entries = this.edibles(); const groc = this.groceries();
+      if (!entries.length && !groc.length) panel.text('Nothing edible in here. Shops, bakeries and supermarkets sell food you can carry; cafés and restaurants serve it on the spot.', 'muted');
       else panel.text(`Press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} any time to open this bag. Pick something to eat it now.`, 'muted');
-      panel.list(entries.map(([id, n]) => { const c = FOOD[id]; return { id, label: `${c.label} ×${n}`, sub: effectText(c), onPick: () => { this.eatFromBag(id); render(); return 'keep'; } }; }));
+      panel.list(entries.map(([c, n]) => ({ id: c.id, label: `${c.label} ×${n}`, sub: effectText(c), onPick: () => { this.eatFromBag(c.id); render(); return 'keep'; } })));
+      if (groc.length) { const can = this.cookable().filter((r) => Object.keys(r.needs).length); panel.text(`Groceries — cook them at the stove at home${can.length ? ` (enough for ${can.map((r) => r.label.toLowerCase()).join(', ')})` : ''}`, 'muted'); panel.kv(groc.map(([c, n]) => [c.label, `×${n}`] as [string, string])); }
       const other = [...eco.inventory.entries()].filter(([id]) => !FOOD[id]);
       if (other.length) panel.kv(other.map(([id, n]) => [id, `×${n}`] as [string, string]));
     };
@@ -287,8 +340,10 @@ export class Activities implements GameSystem {
         { label: 'Deposit', primary: true, onClick: () => { if (!eco.deposit(amount)) this.toast('Nothing to deposit.'); render(); return 'keep'; } },
         { label: 'Withdraw', onClick: () => { if (!eco.withdraw(amount)) this.toast('Insufficient funds.'); render(); return 'keep'; } },
         ...(eco.debt > 0 && !atm ? [{ label: 'Repay debt', onClick: () => { eco.payDebt(amount); render(); return 'keep' as const; } }] : []),
+        ...(eco.power.balance > 0 ? [{ label: `Pay power bill ${fmtMoney(eco.power.balance)}`, onClick: () => { if (!eco.payPower()) this.toast('Insufficient funds for the power bill.'); render(); return 'keep' as const; } }] : []),
         { label: 'Done', onClick: () => undefined }
       ]);
+      if (eco.power.balance > 0) panel.text(eco.power.cut ? 'City Power has cut your home supply. Pay the bill to get the lights back on.' : `Power bill ${fmtMoney(eco.power.balance)} due by day ${eco.power.dueDay}.`, 'muted');
       if (!atm) panel.text(`Credit score ${eco.creditScore}. Rent is ${fmtMoney(eco.rentPerWeek)} per week, taken every Monday morning.`, 'muted');
       panel.logBox(eco.log.slice(-12).reverse().map((t) => `Day ${t.day} ${String(Math.floor(t.minute / 60)).padStart(2, '0')}:${String(t.minute % 60).padStart(2, '0')}  ${t.amount >= 0 ? '+' : '−'}${fmtMoney(Math.abs(t.amount))}  ${t.reason}`));
     };
@@ -297,6 +352,12 @@ export class Activities implements GameSystem {
   openReception(b: PlacedBuilding, fam: string) {
     const eco = this.economy; const p = this.game.player; const g = this.game;
     const panel = new Panel(g.uiRoot, g.input, b.name, 'Reception');
+    if (b.locationId === 'power-office') {
+      const pw = eco.power; const due = pw.balance;
+      panel.text(due > 0 ? `${pw.cut ? 'Your supply has been disconnected. ' : ''}Outstanding electricity balance: ${fmtMoney(due)}${pw.dueDay ? ` (due day ${pw.dueDay})` : ''}.` : `No balance outstanding. The meter at home reads about ${fmtMoney(eco.powerEstimate)} so far this week; bills go out every Thursday at noon.`);
+      panel.actions([...(due > 0 ? [{ label: `Pay ${fmtMoney(due)}`, primary: true, onClick: () => { if (!eco.payPower()) return 'keep' as const; this.toast('Receipt stamped. Thank you for paying promptly-ish.', 'good'); } }] : []), { label: 'Leave', onClick: () => undefined }]);
+      return;
+    }
     if (fam === 'hotel' || fam === 'inn') {
       const price = fam === 'inn' ? 45 : 85;
       panel.text(`Rooms are ${fmtMoney(price)} per night, breakfast included. Check-out at 11:00.`);
@@ -352,8 +413,17 @@ export class Activities implements GameSystem {
     if (p.energy < 10) p.stamina = Math.min(p.stamina, 45);
   }
   private warnTimers = { hunger: 0, energy: 0 };
+  private homeCache: { id: string | null; v: { x: number; z: number; label: string } | null } = { id: null, v: null };
+  /** Where home is (front door), for the HUD / atlas / beam. */
+  homeMarker(): { x: number; z: number; label: string } | null {
+    if (this.homeCache.id !== this.homeId) { const b = this.homeId ? this.game.plan.buildings.find((x) => x.id === this.homeId) : null; const fd = b ? frontDoor(b) : null; this.homeCache = { id: this.homeId, v: b && fd ? { x: fd.outsideX, z: fd.outsideZ, label: b.locationId === 'sunny-house' ? 'Sunny House' : 'Home' } : null }; }
+    return this.homeCache.v;
+  }
+  /** Route the waypoint to the front door of home. */
+  routeHome() { const h = this.homeMarker(); if (!h) { this.toast('You have no home address right now.', 'warn'); return false; } this.game.getSystem<GameSystem & { setWaypoint(x: number, z: number, label: string): void }>('atlas')?.setWaypoint(h.x, h.z, h.label); return true; }
   update(dt: number) {
     const g = this.game; const p = g.player;
+    g.hudState.home = this.homeMarker();
     // I / Tab: the bag. Works while walking, while the bag itself is open (closes it) and from the phone (swaps to the bag).
     if (g.input.consume('inventory')) {
       const bagOpen = !!this.bagPanel && !this.bagPanel.closed; const phone = g.getSystem<{ open: boolean; close(): void } & GameSystem>('phone');

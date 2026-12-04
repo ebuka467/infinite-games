@@ -102,6 +102,9 @@ export class PhoneSystem implements GameSystem {
       if (id === 'settings') { this.close(); g.getSystem<PauseMenu>('menu')?.show('settings'); return; }
       if (id === 'inbox') this.unread = 0; this.go(id);
     } }, [el('i', {}, [icon]), label, badge ? el('span', { class: 'badge' }, [badge]) : null]))));
+    const home = g.hudState.home;
+    if (home) s.append(el('button', { class: 'wide', style: 'margin-top:10px', onclick: () => { act?.routeHome(); this.close(); } }, [`⌂ Route home · ${fmtDist(Math.hypot(home.x - g.player.position.x, home.z - g.player.position.z))}`]));
+    if (eco && eco.power.balance > 0) s.append(el('button', { class: 'wide', style: 'margin-top:6px', onclick: () => this.go('bank') }, [`⚡ Power bill due: ${fmtMoney(eco.power.balance)}${eco.power.cut ? ' — power cut!' : ''}`]));
   }
   private renderBag(s: HTMLElement) {
     const g = this.game; const act = g.getSystem<Activities>('activities'); const eco = g.getSystem<Economy>('economy'); const p = g.player;
@@ -134,6 +137,11 @@ export class PhoneSystem implements GameSystem {
     const c = this.game.clock; const nextRent = ((8 - ((c.day - 1) % 7)) % 7) || 7;
     s.append(el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['Cash']), el('b', {}, [fmtMoney(eco.money)]), el('span', { class: 'muted' }, ['Savings']), el('b', {}, [fmtMoney(eco.bank)]), el('span', { class: 'muted' }, ['Debt']), el('b', { style: eco.debt ? 'color:var(--warn)' : '' }, [fmtMoney(eco.debt)]), el('span', { class: 'muted' }, ['Credit score']), el('b', {}, [String(eco.creditScore)]), el('span', { class: 'muted' }, ['Rent']), el('b', {}, [`${fmtMoney(eco.rentPerWeek)} / wk · in ${nextRent} d`])]));
     s.append(el('p', { class: 'muted', style: 'margin-top:8px' }, ['Deposits and withdrawals at any bank branch or ATM.']));
+    const pw = eco.power; const dayLeft = pw.dueDay - c.day;
+    s.append(el('div', { class: 'muted', style: 'font-size:11px;margin-top:8px' }, ['Electricity']));
+    s.append(el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['Balance due']), el('b', { style: pw.balance ? 'color:var(--warn)' : '' }, [fmtMoney(pw.balance)]), el('span', { class: 'muted' }, [pw.balance ? (pw.cut ? 'Status' : 'Due') : 'Meter so far']), el('b', {}, [pw.balance ? (pw.cut ? 'POWER CUT' : dayLeft >= 0 ? `in ${dayLeft} day${dayLeft === 1 ? '' : 's'}` : 'overdue') : `≈ ${fmtMoney(eco.powerEstimate)} next Thursday`])]));
+    if (pw.balance > 0) s.append(el('button', { class: 'wide', onclick: () => { if (eco.payPower()) this.note(`Power bill paid: ${fmtMoney(pw.lastBill)}`, 'good'); this.go('bank'); } }, [`Pay power bill · ${fmtMoney(pw.balance)}`]));
+    else s.append(el('p', { class: 'muted' }, ['Billed every Thursday at noon (standing charge + what you use at home); three days to pay before the lights go out. You can also pay at the City Power Office in the Capital.']));
     s.append(el('div', { class: 'muted', style: 'font-size:11px;margin-top:8px' }, ['Recent']));
     const log = eco.log.slice(-12).reverse();
     if (!log.length) s.append(el('p', { class: 'muted' }, ['No transactions yet.']));

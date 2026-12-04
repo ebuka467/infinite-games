@@ -137,6 +137,18 @@ export function ribbon(points: [number, number, number][], width: number, color:
   return withColor(g, color);
 }
 
+/** Vertical skirt hanging `depth` below a polyline's edge (hides the gap between a lifted deck and the ground under it). */
+export function skirt(points: [number, number, number][], depth: number, color: string | number, flip = false): THREE.BufferGeometry {
+  const n = points.length; if (n < 2) return new THREE.BufferGeometry();
+  const pos = new Float32Array(n * 2 * 3);
+  for (let i = 0; i < n; i++) { const p = points[i]; pos.set([p[0], p[1], p[2], p[0], p[1] - depth, p[2]], i * 6); }
+  const idx: number[] = [];
+  for (let i = 0; i + 1 < n; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; if (flip) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return withColor(g, color);
+}
+
 export function disposeObject(obj: THREE.Object3D) {
   obj.traverse((o) => {
     const m = o as THREE.Mesh;

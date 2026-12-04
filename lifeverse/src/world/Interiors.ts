@@ -84,7 +84,46 @@ function room(L: InteriorLayout, id: string, name: string, kind: string, x0: num
 /** Partition wall between two points with an optional door at fraction t. */
 function wall(L: InteriorLayout, x0: number, z0: number, x1: number, z1: number, door: number | null = 0.5, floor = 0, doorWidth = 1.0) { L.walls.push({ x0, z0, x1, z1, door, doorWidth, floor }); }
 
-/** Places furniture around the walls of a room, then centre pieces. Pieces facing into the room. */
+/* ── keep-clear zones: door swings, the front door and the stairs must never be furnished over ── */
+interface Zone { x0: number; z0: number; x1: number; z1: number }
+function keepClear(L: InteriorLayout, floor: number): Zone[] {
+  const zones: Zone[] = [];
+  for (const w of L.walls) {
+    if (w.floor !== floor || w.door === null) continue;
+    const dx = w.x0 + (w.x1 - w.x0) * w.door, dz = w.z0 + (w.z1 - w.z0) * w.door; const half = w.doorWidth / 2 + 0.2, swing = 0.8;
+    if (Math.abs(w.z1 - w.z0) < 1e-6) zones.push({ x0: dx - half, z0: dz - swing, x1: dx + half, z1: dz + swing }); // wall along x
+    else zones.push({ x0: dx - swing, z0: dz - half, x1: dx + swing, z1: dz + half });
+  }
+  if (floor === 0) zones.push({ x0: -1.2, z0: L.hd - 1.4, x1: 1.2, z1: L.hd + 0.5 }); // front door (local +Z, centre)
+  const s = L.stairs;
+  if (s) {
+    const hw = s.width / 2;
+    if (floor === 0) zones.push({ x0: s.x - hw - 0.3, z0: s.z - s.length - 0.9, x1: s.x + hw + 0.3, z1: s.z + 1.1 }); // the flight plus room to step on and off
+    else zones.push({ x0: s.x - hw - 0.4, z0: s.z - s.length - 1.3, x1: s.x + hw + 0.4, z1: s.z + 0.5 }); // the stair well and the walk-off at the top
+  }
+  return zones;
+}
+/** true when a piece of footprint w×d (rotated by rot) centred at (x, z) would sit in a keep-clear zone */
+function inZones(zones: Zone[], x: number, z: number, w: number, d: number, rot: number) {
+  const swap = Math.abs(Math.sin(rot)) > 0.7; const hx = (swap ? d : w) / 2, hz = (swap ? w : d) / 2;
+  return zones.some((q) => x + hx > q.x0 && x - hx < q.x1 && z + hz > q.z0 && z - hz < q.z1);
+}
+/** chairs tuck under tables and desks, stools under bars and counters — those pairs are allowed to touch */
+const tucks = (a: string, b: string) => (/chair|stool|pew|bench/.test(a) && /table|desk/.test(b)) || (/stool/.test(a) && /counter|bar\b/.test(b));
+/** true when a solid piece centred at (x, z) would intersect solid furniture already on that floor */
+function collides(L: InteriorLayout, floor: number, id: string, x: number, z: number, w: number, d: number, rot: number) {
+  const swap = Math.abs(Math.sin(rot)) > 0.7; const hx = (swap ? d : w) / 2 - 0.03, hz = (swap ? w : d) / 2 - 0.03;
+  for (const f of L.furniture) {
+    if (f.floor !== floor) continue;
+    const o = FURNITURE_BY_ID.get(f.id); if (!o || !o.solid) continue;
+    if (tucks(id, f.id) || tucks(f.id, id)) continue;
+    const os = Math.abs(Math.sin(f.rot)) > 0.7; const ohx = (os ? o.d : o.w) / 2, ohz = (os ? o.w : o.d) / 2;
+    if (Math.abs(f.x - x) < hx + ohx && Math.abs(f.z - z) < hz + ohz) return true;
+  }
+  return false;
+}
+
+/** Places furniture around the walls of a room, then centre pieces. Pieces facing into the room and never in a doorway. */
 function furnish(L: InteriorLayout, r: Room, set: Set, rng: Rng, opts: { avoidZ1?: boolean; avoidZ0?: boolean; avoidX0?: boolean; avoidX1?: boolean; centre?: string[] } = {}) {
   const margin = 0.15;
   const walls: { len: number; place: (t: number, depth: number) => [number, number]; rot: number; blocked: boolean }[] = [
@@ -94,30 +133,33 @@ function furnish(L: InteriorLayout, r: Room, set: Set, rng: Rng, opts: { avoidZ1
     { len: r.z1 - r.z0, place: (t, d) => [r.x0 + d, r.z1 - t], rot: Math.PI / 2, blocked: !!opts.avoidX0 }        // left wall faces +X
   ];
   let wi = 0, cursor = 0.4;
+  const zones = keepClear(L, r.floor);
   const centreIds = new Set(opts.centre ?? []);
   const centrePieces: string[] = [];
   for (const id of set) {
     const def = FURNITURE_BY_ID.get(id); if (!def) continue;
     if (centreIds.has(id) || id === 'rug' || id === 'dining-table' || id === 'coffee-table' || id === 'meeting-table' || id === 'pool-table' || id === 'cafe-table') { centrePieces.push(id); continue; }
-    let tries = 0;
+    let tries = 0, slides = 0; void slides;
     while (tries < 4) {
       const w = walls[wi];
       if (!w.blocked && cursor + def.w + margin <= w.len - 0.3) {
         const t = cursor + def.w / 2; const [x, z] = w.place(t, def.d / 2 + 0.05);
+        if (inZones(zones, x, z, def.w, def.d, w.rot) || (def.solid && collides(L, r.floor, id, x, z, def.w, def.d, w.rot))) { cursor += 0.35; slides++; continue; } // slide along the wall past the doorway / piece (runs off the wall end → next wall)
         L.furniture.push({ id, x, z, rot: w.rot, floor: r.floor, room: r.id }); cursor += def.w + margin + rng.range(0, 0.3); break;
       }
-      wi = (wi + 1) % 4; cursor = 0.4; tries++;
+      wi = (wi + 1) % 4; cursor = 0.4; tries++; slides = 0;
     }
   }
   // centre pieces
   const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2; let k = 0;
   for (const id of centrePieces) {
     const def = FURNITURE_BY_ID.get(id)!; const ox = (k % 2 ? 1 : -1) * Math.min(1.2, (r.x1 - r.x0) / 4) * (k > 0 ? 1 : 0);
-    if (id === 'rug') { L.furniture.push({ id, x: cx, z: cz, rot: 0, floor: r.floor, room: r.id }); continue; }
+    if (id === 'rug') { if (!inZones(zones, cx, cz, def.w, def.d, 0)) L.furniture.push({ id, x: cx, z: cz, rot: 0, floor: r.floor, room: r.id }); continue; }
+    if (inZones(zones, cx + ox, cz + (k > 1 ? 1.2 : 0), def.w + 1.2, def.d + 1.2, 0) || (def.solid && collides(L, r.floor, id, cx + ox, cz + (k > 1 ? 1.2 : 0), def.w, def.d, 0))) { k++; continue; }
     L.furniture.push({ id, x: cx + ox, z: cz + (k > 1 ? 1.2 : 0), rot: 0, floor: r.floor, room: r.id });
     if (id === 'dining-table' || id === 'cafe-table' || id === 'meeting-table') { // chairs around
       const n = id === 'meeting-table' ? 6 : id === 'cafe-table' ? 2 : 4; const chairId = id === 'meeting-table' ? 'office-chair' : 'chair';
-      for (let i = 0; i < n; i++) { const side = i % 2 ? 1 : -1; const along = (Math.floor(i / 2) - (n / 2 - 1) / 2) * 0.7; L.furniture.push({ id: chairId, x: cx + ox + along, z: cz + side * (def.d / 2 + 0.35), rot: side > 0 ? Math.PI : 0, floor: r.floor, room: r.id }); }
+      for (let i = 0; i < n; i++) { const side = i % 2 ? 1 : -1; const along = (Math.floor(i / 2) - (n / 2 - 1) / 2) * 0.7; const chx = cx + ox + along, chz = cz + side * (def.d / 2 + 0.35); if (collides(L, r.floor, chairId, chx, chz, 0.5, 0.5, 0)) continue; L.furniture.push({ id: chairId, x: chx, z: chz, rot: side > 0 ? Math.PI : 0, floor: r.floor, room: r.id }); }
     }
     if (id === 'pool-table') L.furniture.push({ id: 'lamp-floor', x: cx + 1.8, z: cz, rot: 0, floor: r.floor, room: r.id });
     k++;
@@ -126,15 +168,17 @@ function furnish(L: InteriorLayout, r: Room, set: Set, rng: Rng, opts: { avoidZ1
 function grid(L: InteriorLayout, r: Room, id: string, cols: number, rows: number, rot = 0, pad = 0.9, interleave?: string) {
   const w = r.x1 - r.x0 - pad * 2, d = r.z1 - r.z0 - pad * 2; const def = FURNITURE_BY_ID.get(id)!;
   cols = Math.max(1, Math.min(cols, Math.floor(w / (def.w + 0.6)))); rows = Math.max(1, Math.min(rows, Math.floor(d / (def.d + 0.9))));
+  const zones = keepClear(L, r.floor);
   for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
     const x = r.x0 + pad + (cols === 1 ? w / 2 : (i / (cols - 1)) * w), z = r.z0 + pad + (rows === 1 ? d / 2 : (j / (rows - 1)) * d);
+    if (inZones(zones, x, z, def.w, def.d + (interleave ? 1.4 : 0), rot) || (def.solid && collides(L, r.floor, id, x, z, def.w, def.d, rot))) continue;
     L.furniture.push({ id, x, z, rot, floor: r.floor, room: r.id });
     if (interleave) L.furniture.push({ id: interleave, x, z: z + (rot === 0 ? 0.7 : -0.7), rot: rot + Math.PI, floor: r.floor, room: r.id });
   }
 }
 /** Random clutter along the walls of a room (variety between otherwise identical buildings). */
 function scatter(L: InteriorLayout, r: Room, ids: string[], rng: Rng, n: number) {
-  const pad = 0.6;
+  const pad = 0.6; const zones = keepClear(L, r.floor);
   for (let i = 0; i < n; i++) {
     const id = rng.pick(ids); const def = FURNITURE_BY_ID.get(id); if (!def) continue;
     const side = rng.int(0, 3); const t = rng.range(0.15, 0.85);
@@ -143,8 +187,9 @@ function scatter(L: InteriorLayout, r: Room, ids: string[], rng: Rng, n: number)
     else if (side === 1) { x = r.x1 - def.d / 2 - 0.1; z = r.z0 + pad + t * (r.z1 - r.z0 - pad * 2); rot = -Math.PI / 2; }
     else if (side === 2) { x = r.x0 + pad + t * (r.x1 - r.x0 - pad * 2); z = r.z1 - def.d / 2 - 0.1; rot = Math.PI; }
     else { x = r.x0 + def.d / 2 + 0.1; z = r.z0 + pad + t * (r.z1 - r.z0 - pad * 2); rot = Math.PI / 2; }
-    // keep the front door (local +Z, centre) clear
+    // keep doorways, the front door and the stairs clear
     if (r.floor === 0 && Math.abs(x) < 1.6 && z > L.hd - 2.5) continue;
+    if (inZones(zones, x, z, def.w, def.d, rot) || (def.solid && collides(L, r.floor, id, x, z, def.w, def.d, rot))) continue;
     L.furniture.push({ id, x, z, rot, floor: r.floor, room: r.id });
   }
 }
@@ -153,52 +198,69 @@ function spawn(L: InteriorLayout, role: Spawn['role'], x: number, z: number, rot
 /* ── family layouts ── */
 function homeLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
   const { hw, hd } = L; const W = hw * 2, D = hd * 2;
-  // front band (entry + living) and back band (kitchen + bed/bath)
-  const split = -hd + D * 0.5; // z of the dividing wall
+  // front band (entry + living) and back band (kitchen + bath/study + bedroom); the dividing wall sits at z = split
+  const split = -hd + D * 0.5;
   const hallW = Math.min(2.6, W * 0.28);
   const hallX0 = -hallW / 2, hallX1 = hallW / 2;
+  const dining = W > 12;
   const living = room(L, 'living', 'Living room', 'living', -hw, split, hallX0, hd);
-  const hall = room(L, 'hall', 'Hallway', 'hall', hallX0, split, hallX1, hd);
-  const dining = W > 12 ? room(L, 'dining', 'Dining nook', 'dining', hallX1, split, hw, hd) : null;
-  wall(L, hallX0, split, hallX0, hd, 0.45); if (dining) wall(L, hallX1, split, hallX1, hd, 0.45);
-  // back band split into kitchen (left), bathroom (small), bedroom(s)
+  const hall = room(L, 'hall', 'Hallway', 'hall', hallX0, split, dining ? hallX1 : hw, hd); // without a dining nook the hall runs to the side wall
+  const diningRoom = dining ? room(L, 'dining', 'Dining nook', 'dining', hallX1, split, hw, hd) : null;
+  // two-storey homes: the stairs run along the hall's left wall (foot near the front door, top 0.4 m short of the
+  // dividing wall), so that wall stops at the foot of the flight and the living room opens to the entrance through
+  // the gap left in front of it; single-storey homes get an ordinary door in the middle of the wall
+  const stairLen = L.floors === 2 ? Math.max(2.6, Math.min(3.8, hd - split - 1.6)) : 0;
+  const footZ = split + 0.4 + stairLen;
+  if (L.floors === 2) wall(L, hallX0, split, hallX0, footZ + 0.1, null); else wall(L, hallX0, split, hallX0, hd, 0.45);
+  if (diningRoom) wall(L, hallX1, split, hallX1, hd, 0.45);
+  // back band: kitchen (left), bathroom + study nook (middle), bedroom (right)
   const kitchenX1 = -hw + W * 0.42;
   const kitchen = room(L, 'kitchen', 'Kitchen', 'kitchen', -hw, -hd, kitchenX1, split);
   const bathW = Math.min(3, W * 0.2); const bathX0 = kitchenX1, bathX1 = kitchenX1 + bathW;
   const bath = room(L, 'bath', 'Bathroom', 'bathroom', bathX0, -hd, bathX1, -hd + Math.min(3.2, D * 0.3));
   const bedroom = room(L, 'bed1', L.floors === 2 ? 'Guest room' : 'Bedroom', 'bedroom', bathX1, -hd, hw, split);
   const nook = room(L, 'nook', 'Study nook', 'study', bathX0, bath.z1, bathX1, split);
-  wall(L, -hw, split, hw, split, null);
-  // doors through the dividing wall: from hall into kitchen and bedroom
-  L.walls[L.walls.length - 1] = { x0: -hw, z0: split, x1: hw, z1: split, floor: 0, door: (hallX0 + 0.6 + hw) / W, doorWidth: 1.0 };
-  wall(L, hallX1 - 0.2, split, hw, split, (bedroom.x0 + 1.2 - (hallX1 - 0.2)) / (hw - hallX1 + 0.2));
-  wall(L, kitchenX1, -hd, kitchenX1, split, 0.8); wall(L, bathX1, -hd, bathX1, split, 0.85);
+  // the dividing wall is built as one segment per back room, each with its own door to the room in front of it,
+  // so every room has exactly one clear way in (no overlapping walls, no doors hidden behind another wall)
+  const doorAt = (x0: number, x1: number, prefer: number) => { const x = Math.min(x1 - 0.7, Math.max(x0 + 0.7, prefer)); return (x - x0) / (x1 - x0); };
+  const hallMidKitchen = kitchenX1 - hallX0 >= 1.4 ? (hallX0 + Math.min(hallX1, kitchenX1)) / 2 : (-hw + kitchenX1) / 2; // from the hall when it reaches the kitchen, else from the living room
+  wall(L, -hw, split, kitchenX1, split, doorAt(-hw, kitchenX1, hallMidKitchen));
+  wall(L, bathX0, split, bathX1, split, 0.5);
+  wall(L, bathX1, split, hw, split, doorAt(bathX1, hw, (bathX1 + hw) / 2));
+  wall(L, kitchenX1, -hd, kitchenX1, split, null); wall(L, bathX1, -hd, bathX1, split, null);
   wall(L, bathX0, bath.z1, bathX1, bath.z1, 0.5);
+  if (L.floors === 2) {
+    const width = Math.min(1.1, hallW - 1.2);
+    L.stairs = { x: hallX0 + 0.15 + width / 2, z: footZ, rot: 0, width, length: stairLen };
+  }
+  // fixed feature pieces go in first so the furnishing pass keeps clear of them
+  if (family === 'cabin' || family === 'farmhouse') L.furniture.push({ id: 'fireplace', x: -hw + 1.2, z: (split + hd) / 2 + 0.6, rot: Math.PI / 2, floor: 0, room: 'living' }); // mid left wall, clear of the kitchen door
+  if (family === 'villa' || family === 'hacienda') L.furniture.push({ id: 'piano', x: living.x0 + 1.0, z: living.z1 - 1.0, rot: Math.PI / 2, floor: 0, room: 'living' });
   furnish(L, living, HOME_SETS.living, rng, { avoidX1: true, centre: ['coffee-table'] });
   furnish(L, kitchen, HOME_SETS.kitchen, rng, { avoidZ1: true, centre: ['dining-table'] });
   furnish(L, bath, HOME_SETS.bathroom, rng, { avoidZ1: true });
-  furnish(L, bedroom, L.floors === 2 ? ['bed-single', 'wardrobe', 'desk', 'office-chair'] : HOME_SETS.bedroom, rng, { avoidZ1: true, avoidX0: true });
+  furnish(L, bedroom, L.floors === 2 ? ['bed-single', 'wardrobe', 'desk', 'office-chair'] : HOME_SETS.bedroom, rng, { avoidZ1: true });
   furnish(L, nook, ['desk', 'office-chair', 'plant'], rng, { avoidZ1: true });
-  if (dining) furnish(L, dining, ['dining-table', 'plant', 'bookshelf'], rng, { avoidX0: true, centre: ['dining-table'] });
-  furnish(L, hall, HOME_SETS.hall, rng, { avoidZ1: true, avoidZ0: true });
-  if (family === 'cabin' || family === 'farmhouse') L.furniture.push({ id: 'fireplace', x: -hw + 1.2, z: split + 1.0, rot: Math.PI / 2, floor: 0, room: 'living' });
-  if (family === 'villa' || family === 'hacienda') L.furniture.push({ id: 'piano', x: living.x0 + 1.0, z: living.z1 - 1.0, rot: Math.PI / 2, floor: 0, room: 'living' });
+  if (diningRoom) furnish(L, diningRoom, ['dining-table', 'plant', 'bookshelf'], rng, { avoidX0: true, centre: ['dining-table'] });
+  // hall: keep the door wall (x0), the dividing wall and the front wall clear; with a dining nook its door wall too
+  furnish(L, hall, HOME_SETS.hall, rng, { avoidZ1: true, avoidZ0: true, avoidX0: true, avoidX1: !!diningRoom });
   spawn(L, 'resident', living.x0 + 2, living.z1 - 1.6, Math.PI, 0, 'sit');
   if (L.floors === 2) {
-    // stairs in the hall, going up toward -Z
-    L.stairs = { x: (hallX0 + hallX1) / 2, z: split + 2.2, rot: 0, width: Math.min(1.2, hallW - 0.6), length: 3.8 };
-    // upper floor: landing + master bedroom + kids/nursery + bath
+    // upper floor: landing over the hall, two bedrooms behind it, nursery and bathroom beside it — no two rooms share floor
     const landing = room(L, 'landing', 'Landing', 'hall', hallX0, split, hallX1, hd, 1);
-    const master = room(L, 'master', 'Main bedroom', 'bedroom', -hw, -hd, -hw + W * 0.5, split + D * 0.25, 1);
-    const kid1 = room(L, 'kid1', 'Child’s room', 'kidroom', master.x1, -hd, hw, split, 1);
+    const master = room(L, 'master', 'Main bedroom', 'bedroom', -hw, -hd, 0, split, 1);
+    const kid1 = room(L, 'kid1', 'Child’s room', 'kidroom', 0, -hd, hw, split, 1);
     const upBath = room(L, 'bath2', 'Bathroom', 'bathroom', hallX1, split, hw, hd, 1);
-    const kid2 = room(L, 'kid2', 'Nursery', 'nursery', -hw, master.z1, hallX0, hd, 1);
-    wall(L, -hw, split, hallX0, split, 0.3, 1); wall(L, hallX0, split, hallX0, hd, 0.5, 1); wall(L, hallX1, split, hallX1, hd, 0.5, 1); wall(L, hallX1, split, hw, split, 0.4, 1);
-    wall(L, master.x1, -hd, master.x1, split, 0.5, 1); wall(L, -hw, master.z1, hallX0, master.z1, 0.5, 1);
-    furnish(L, master, HOME_SETS.bedroom, rng, { avoidX1: true });
-    furnish(L, kid1, HOME_SETS.kidroom, rng, { avoidX0: true });
-    furnish(L, kid2, HOME_SETS.nursery, rng, { avoidZ0: true });
-    furnish(L, upBath, HOME_SETS.bathroom, rng, { avoidX0: true, avoidZ0: true });
+    const kid2 = room(L, 'kid2', 'Nursery', 'nursery', -hw, split, hallX0, hd, 1);
+    // doors off the far end of the landing into both bedrooms; the nursery door sits at the front end of the landing
+    // (the stair well runs along that wall) and the bathroom door opposite it
+    wall(L, -hw, split, 0, split, doorAt(-hw, 0, (hallX0 + 0) / 2), 1); wall(L, 0, split, hw, split, doorAt(0, hw, (0 + hallX1) / 2), 1);
+    wall(L, hallX0, split, hallX0, footZ + 0.1, null, 1); wall(L, hallX1, split, hallX1, hd, 0.5, 1); // nursery opens to the landing past the stair well
+    wall(L, 0, -hd, 0, split, null, 1);
+    furnish(L, master, HOME_SETS.bedroom, rng, { avoidZ1: true });
+    furnish(L, kid1, HOME_SETS.kidroom, rng, { avoidZ1: true });
+    furnish(L, kid2, HOME_SETS.nursery, rng, { avoidX1: true });
+    furnish(L, upBath, HOME_SETS.bathroom, rng, { avoidX0: true });
     void landing;
     spawn(L, 'resident', master.x0 + 1.5, master.z0 + 1.5, 0, 1, 'idle');
   }
@@ -259,12 +321,13 @@ function venueLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
     const counterId = family === 'ramen' || family === 'izakaya' ? 'ramen-counter' : 'bar-counter';
     L.furniture.push({ id: counterId, x: 0, z: -hd + kitchenD + 1.0, rot: 0, floor: 0, room: 'floor' });
     for (let i = 0; i < 4; i++) L.furniture.push({ id: 'bar-stool', x: -1.1 + i * 0.7, z: -hd + kitchenD + 1.9, rot: Math.PI, floor: 0, room: 'floor' });
+    if (family === 'inn' && L.floors === 2) L.stairs = { x: -hw + 3.0, z: hd - 3.2, rot: 0, width: 1.2, length: 3.6 }; // placed before the tables so they keep clear of it
     grid(L, { ...floor, x0: floor.x0 + 1, x1: floor.x1 - 1, z0: floor.z0 + 3.2, z1: floor.z1 - 2.5 }, 'cafe-table', 3, 2, 0);
     // chairs for each table
     for (const f of [...L.furniture]) if (f.id === 'cafe-table') { L.furniture.push({ id: 'chair', x: f.x, z: f.z + 0.7, rot: Math.PI, floor: 0, room: 'floor' }, { id: 'chair', x: f.x, z: f.z - 0.7, rot: 0, floor: 0, room: 'floor' }); }
     if (family === 'inn') {
-      L.furniture.push({ id: 'fireplace', x: hw - 1.2, z: 0, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'hotel-desk', x: -hw + 1.6, z: hd - 1.5, rot: Math.PI / 2, floor: 0, room: 'floor' }); spawn(L, 'staff', -hw + 0.5, hd - 1.5, Math.PI / 2, 0, 'cashier');
-      if (L.floors === 2) upperGuestRooms(L, rng, -hw + 2.2, hd - 3.2);
+      L.furniture.push({ id: 'fireplace', x: hw - 1.2, z: 0, rot: -Math.PI / 2, floor: 0, room: 'floor' }, { id: 'hotel-desk', x: -hw + 1.6, z: hd - 1.0, rot: Math.PI / 2, floor: 0, room: 'floor' }); spawn(L, 'staff', -hw + 0.5, hd - 1.0, Math.PI / 2, 0, 'cashier');
+      if (L.floors === 2) upperGuestRooms(L, rng, -hw + 3.0, hd - 3.2);
     }
     if (family === 'izakaya') L.furniture.push({ id: 'jukebox', x: hw - 0.8, z: hd - 1.2, rot: -Math.PI / 2, floor: 0, room: 'floor' });
     spawn(L, 'staff', 0, -hd + kitchenD + 0.3, Math.PI, 0, 'cook'); spawn(L, 'customer', floor.x0 + 1.5, floor.z0 + 3.9, 0, 0, 'eat');
@@ -289,9 +352,9 @@ function officeLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
     furnish(L, meeting, ['control-console', 'office-chair', 'office-chair', 'filing-cabinet', 'coffee-machine'], rng, { avoidX0: true });
     spawn(L, 'staff', open.x0 + (open.x1 - open.x0) / 2, open.z0 + 1.2, Math.PI, 0, 'present');
   } else {
+    L.furniture.push({ id: 'photocopier', x: open.x1 - 0.8, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' }, { id: 'coffee-machine', x: open.x0 + 0.5, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' }); // before the desks so the grid keeps clear of them
     grid(L, open, 'office-desk', 3, 4, 0, 1.2, 'office-chair');
     furnish(L, meeting, ['meeting-table', 'whiteboard', 'filing-cabinet', 'water-cooler', 'plant'], rng, { avoidX0: true, centre: ['meeting-table'] });
-    L.furniture.push({ id: 'photocopier', x: open.x1 - 0.8, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' }, { id: 'coffee-machine', x: open.x0 + 0.5, z: open.z0 + 0.6, rot: 0, floor: 0, room: 'open' });
     spawn(L, 'staff', open.x0 + 2.2, open.z0 + 2.3, Math.PI, 0, 'type'); spawn(L, 'staff', open.x0 + 5.2, open.z0 + 5.3, Math.PI, 0, 'type');
   }
   scatter(L, lobby, ['plant', 'wall-art', 'clock', 'water-cooler', 'coat-rack'], rng, rng.int(1, 3));
@@ -334,13 +397,14 @@ function civicLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
     }
   }
   // lobby contents by family
-  const cx = 0, lz = hd - lobbyD;
+  // the reception desk stands to the left of the straight line front door → corridor door so that line stays walkable
+  const cx = -2.4, lz = hd - lobbyD;
   switch (family) {
-    case 'bank': for (let i = 0; i < 3; i++) L.furniture.push({ id: 'bank-teller', x: -2.5 + i * 2.5, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'atm', x: hw - 0.6, z: hd - 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'safe', x: -hw + 1, z: lz + 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', 0, lz + 0.5, 0, 0, 'type'); spawn(L, 'guard', hw - 1.5, lz + 1, Math.PI, 0, 'idle'); break;
+    case 'bank': for (const tx of hw > 6 ? [-4.4, -2.2, 2.2] : [-2.2, 2.2]) L.furniture.push({ id: 'bank-teller', x: tx, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'atm', x: hw - 0.6, z: hd - 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'safe', x: -hw + 1, z: lz + 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', -2.2, lz + 0.5, 0, 0, 'type'); spawn(L, 'guard', hw - 1.5, lz + 1, Math.PI, 0, 'idle'); break;
     case 'hospital': case 'clinic': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: hw - 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 1, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'patient', -hw + 2, hd - 1.2, 0, 0, 'sit'); break;
     case 'police': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'cell-bars', x: hw - 1.5, z: lz + 2.5, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'pew', x: hw - 0.8, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'guard', 2, hd - 1.5, Math.PI, 0, 'idle'); break;
-    case 'courthouse': L.furniture.push({ id: 'court-bench', x: cx, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: -1.5, z: lz + 3, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: 1.5, z: lz + 3, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 3; i++) { L.furniture.push({ id: 'pew', x: -1.6, z: lz + 4.2 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'pew', x: 1.6, z: lz + 4.2 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }); } spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'write'); spawn(L, 'guard', hw - 1, lz + 2, -Math.PI / 2, 0, 'idle'); break;
-    case 'capitol': L.furniture.push({ id: 'podium', x: cx, z: lz + 1.5, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) L.furniture.push({ id: 'pew', x: sx * 2.2, z: lz + 3 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'plant', x: -hw + 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.6, 0, 0, 'present'); spawn(L, 'guard', hw - 1.2, hd - 1.2, Math.PI, 0, 'idle'); break;
+    case 'courthouse': L.furniture.push({ id: 'court-bench', x: 0, z: lz + 2.2, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: -1.5, z: lz + 3.8, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'podium', x: 1.5, z: lz + 3.8, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 3; i++) { const pz = lz + 5.0 + i * 0.9; if (pz > hd - 1.8) break; L.furniture.push({ id: 'pew', x: -1.6, z: pz, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'pew', x: 1.6, z: pz, rot: Math.PI, floor: 0, room: 'lobby' }); } spawn(L, 'staff', 0, lz + 1.4, 0, 0, 'write'); spawn(L, 'guard', hw - 1, lz + 2, -Math.PI / 2, 0, 'idle'); break;
+    case 'capitol': L.furniture.push({ id: 'podium', x: 0, z: lz + 1.9, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) L.furniture.push({ id: 'pew', x: sx * 2.2, z: lz + 3 + i * 0.9, rot: Math.PI, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'plant', x: -hw + 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }); spawn(L, 'staff', 0, lz + 1.2, 0, 0, 'present'); spawn(L, 'guard', hw - 1.2, hd - 1.2, Math.PI, 0, 'idle'); break;
     case 'hotel': L.furniture.push({ id: 'hotel-desk', x: cx, z: lz + 1.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'sofa', x: -hw + 2.5, z: hd - 1.2, rot: 0, floor: 0, room: 'lobby' }, { id: 'armchair', x: -hw + 0.8, z: hd - 2.5, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'coffee-table', x: -hw + 2.5, z: hd - 2.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 0.8, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'piano', x: hw - 1.2, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', cx, lz + 0.5, 0, 0, 'type'); spawn(L, 'guest', -hw + 2.5, hd - 1.4, Math.PI, 0, 'sit'); break;
     case 'terminal': for (let i = 0; i < 4; i++) L.furniture.push({ id: 'check-in', x: -4.5 + i * 3, z: lz + 1.2, rot: Math.PI, floor: 0, room: 'lobby' }); for (let i = 0; i < 3; i++) L.furniture.push({ id: 'bench-row', x: -3 + i * 3, z: hd - 1.2, rot: 0, floor: 0, room: 'lobby' }); L.furniture.push({ id: 'vending', x: hw - 0.6, z: lz + 1, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'ticket-machine', x: -hw + 0.6, z: lz + 1, rot: Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'staff', -4.5, lz + 0.5, 0, 0, 'type'); spawn(L, 'staff', -1.5, lz + 0.5, 0, 0, 'type'); spawn(L, 'guest', 0, hd - 1.4, Math.PI, 0, 'sit'); break;
     case 'station': L.furniture.push({ id: 'ticket-machine', x: -2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'ticket-machine', x: 2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: -hw + 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: hw - 2, z: hd - 0.8, rot: 0, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 1.5, rot: -Math.PI / 2, floor: 0, room: 'lobby' }); spawn(L, 'guest', -hw + 2, hd - 1.2, Math.PI, 0, 'sit'); break;
@@ -354,7 +418,7 @@ function civicLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
 /** Stairs at (sx, sz) going toward -Z and a corridor of guest rooms upstairs. */
 function upperGuestRooms(L: InteriorLayout, rng: Rng, sx: number, sz: number) {
   const { hw, hd } = L; const width = 1.2, length = 3.6;
-  L.stairs = { x: sx, z: sz, rot: 0, width, length };
+  if (!L.stairs) L.stairs = { x: sx, z: sz, rot: 0, width, length };
   const corridorX1 = sx + width / 2 + 1.0; // corridor along the stairs side
   const corridor = room(L, 'corridor2', 'Upstairs corridor', 'corridor', -hw, -hd, corridorX1, hd, 1);
   const roomD = Math.max(3.4, Math.min(5, (hd * 2) / 3)); const n = Math.max(1, Math.floor((hd * 2) / roomD));

@@ -13,6 +13,7 @@ export interface HudState {
   vehicle: { name: string; fuel: number | null; damage: number; electric: boolean; lights: boolean; altitude: number | null } | null;
   objective: { title: string; text: string; x?: number; z?: number } | null;
   waypoint: { x: number; z: number; label: string } | null;
+  /** where you live — always on the minimap, the atlas and (as a beam) in the world */ home: { x: number; z: number; label: string } | null;
   prompt: { action: Action | null; text: string } | null;
   perf: string; crosshair: boolean; cinematic: boolean; skipProgress: number | null;
   /** lettered story markers */ markers: { x: number; z: number; letter: string; label: string; active: boolean }[];
@@ -93,7 +94,11 @@ export class Hud {
       this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}`;
     } else this.speed.classList.add('hidden');
     if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
-    if (s.waypoint) { const d = Math.hypot(s.waypoint.x - s.x, s.waypoint.z - s.z); this.waypointEl.textContent = `⚑ ${s.waypoint.label} · ${d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`}`; this.waypointEl.classList.remove('hidden'); }
+    const fmtD = (d: number) => d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`;
+    const lines: string[] = [];
+    if (s.waypoint) lines.push(`⚑ ${s.waypoint.label} · ${fmtD(Math.hypot(s.waypoint.x - s.x, s.waypoint.z - s.z))}`);
+    if (s.home && !(s.waypoint && Math.hypot(s.waypoint.x - s.home.x, s.waypoint.z - s.home.z) < 3)) { const d = Math.hypot(s.home.x - s.x, s.home.z - s.z); if (d > 30 || !s.waypoint) lines.push(`⌂ ${s.home.label} · ${fmtD(d)}`); }
+    if (lines.length) { const txt = lines.join('\n'); if (this.waypointEl.textContent !== txt) this.waypointEl.textContent = txt; this.waypointEl.classList.remove('hidden'); }
     else this.waypointEl.classList.add('hidden');
     this.minimapParity ^= 1; if (this.minimapParity === 0 || !this.minimapDrawn) { this.drawMinimap(s, terrain); this.minimapDrawn = true; } // 30 fps is plenty for a minimap
   }
@@ -152,6 +157,7 @@ export class Hud {
     // locations
     ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
     for (const loc of LOCATIONS) { const dx = (loc.x - s.x) * scale, dz = (loc.z - s.z) * scale; if (dx * dx + dz * dz > (size / 2) * (size / 2)) continue; if (loc.kind === 'story' || loc.kind === 'nature') continue; ctx.save(); ctx.translate(dx, dz); if (this.minimapRotates) ctx.rotate(-(s.heading + Math.PI)); ctx.fillStyle = '#f2b544'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+    if (s.home) { const dx = (s.home.x - s.x) * scale, dz = (s.home.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.save(); ctx.translate(dx * k, dz * k); if (this.minimapRotates) ctx.rotate(-(s.heading + Math.PI)); ctx.fillStyle = '#f2b544'; ctx.strokeStyle = '#1b1b1f'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(8, -1); ctx.lineTo(5, -1); ctx.lineTo(5, 7); ctx.lineTo(-5, 7); ctx.lineTo(-5, -1); ctx.lineTo(-8, -1); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
     if (s.waypoint) { const dx = (s.waypoint.x - s.x) * scale, dz = (s.waypoint.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
     for (const m of s.markers) { const dx = (m.x - s.x) * scale, dz = (m.z - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; const mx = size / 2 + dx * k, mz = size / 2 + dz * k; ctx.fillStyle = m.active ? '#f4a261' : 'rgba(244,162,97,0.45)'; ctx.beginPath(); ctx.arc(mx, mz, 8, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#1b1b1f'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m.letter, mx, mz + 0.5); }
     if (s.objective?.x !== undefined) { const dx = (s.objective.x - s.x) * scale, dz = ((s.objective.z ?? 0) - s.z) * scale; const d = Math.hypot(dx, dz); const k = d > size / 2 - 14 ? (size / 2 - 14) / d : 1; ctx.fillStyle = '#4cc9f0'; ctx.beginPath(); ctx.arc(dx * k, dz * k, 8, 0, Math.PI * 2); ctx.fill(); }

@@ -13,6 +13,8 @@ export interface PlacedBuilding {
   /** half extents in the building's local frame */ hw: number; hd: number;
   locationId?: string; name: string;
   /** set by Terrain: lot terrace height (ground level of the building) */ y: number;
+  /** set by Terrain: how far the ground falls away below the terrace around the footprint (a hillside building gets a foundation this deep) */ foundation?: number;
+  /** room in front of the facade before the nearest kerb or track: porches and porticos are scaled to fit inside it (see Buildings.ts) */ apron?: number;
   enterable: boolean;
 }
 
@@ -121,17 +123,17 @@ export function buildCityPlan(): CityPlanData {
   }
   // every road and railway is a corridor nothing may be built on (grid streets of a neighbouring district included);
   // segments are bucketed in 100 m cells so the thousands of lot candidates stay cheap to test
-  const CELL = 100; const corridorCells = new Map<string, { ax: number; az: number; bx: number; bz: number; half: number }[]>();
-  const addCorridor = (pts: [number, number][], half: number) => {
+  const CELL = 100; const corridorCells = new Map<string, { ax: number; az: number; bx: number; bz: number; half: number; margin: number }[]>();
+  const addCorridor = (pts: [number, number][], half: number, margin = 2.5) => {
     for (let i = 0; i + 1 < pts.length; i++) {
-      const seg = { ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], half };
+      const seg = { ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], half, margin };
       const x0 = Math.floor((Math.min(seg.ax, seg.bx) - half - 40) / CELL), x1 = Math.floor((Math.max(seg.ax, seg.bx) + half + 40) / CELL);
       const z0 = Math.floor((Math.min(seg.az, seg.bz) - half - 40) / CELL), z1 = Math.floor((Math.max(seg.az, seg.bz) + half + 40) / CELL);
       for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const k = `${cx},${cz}`; const arr = corridorCells.get(k); if (arr) arr.push(seg); else corridorCells.set(k, [seg]); }
     }
   };
   for (const r of allRoadsList) addCorridor(r.points, ROAD_WIDTH[r.cls] / 2 + (r.cls === 'runway' || r.cls === 'taxiway' || r.cls === 'airstrip' ? 6 : 2.5));
-  for (const r of RAILS) addCorridor(r.points, 5.5);
+  for (const r of RAILS) addCorridor(r.points, 5.5, 2.5);
   const pointOnCorridor = (x: number, z: number) => {
     const segs = corridorCells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`); if (!segs) return false;
     for (const c of segs) {
@@ -253,6 +255,20 @@ export function buildCityPlan(): CityPlanData {
   linear('sunset-airport', [[[-2100, 160], [-1900, 160]]], 12, 60, ['warehouse-small'], 0.9, 'air-cargo');
   linear('rail-yard', [[[700, 300], [850, 300]]], 12, 40, ['warehouse-small'], 0.7, 'yard');
 
+  // how far a porch or portico may reach beyond the front face before it meets a kerb or a track: the station houses straddle their
+  // track on purpose, and the civic halls stand close to their streets, so Buildings.ts scales the steps and columns to this apron
+  const frontClear = (x: number, z: number) => {
+    let best = 40; const segs = corridorCells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? [];
+    for (const c of segs) {
+      const dx = c.bx - c.ax, dz = c.bz - c.az; const l2 = dx * dx + dz * dz || 1; const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / l2));
+      best = Math.min(best, Math.hypot(x - c.ax - dx * t, z - c.az - dz * t) - (c.half - c.margin));
+    }
+    return best;
+  };
+  for (const b of buildings) {
+    if (b.type.look !== 'civic' && b.type.look !== 'house') continue;
+    const s = Math.sin(b.rot), c = Math.cos(b.rot); b.apron = Math.round(Math.max(0.4, Math.min(8, frontClear(b.x + s * b.hd, b.z + c * b.hd) - 0.3)) * 10) / 10;
+  }
   return { buildings, lots, plazas };
 }
 

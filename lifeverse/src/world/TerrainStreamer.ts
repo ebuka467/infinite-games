@@ -185,22 +185,41 @@ export class TerrainStreamer {
     s.collider = s.tri ? this.physics.trimesh(s.tri.positions, s.tri.indices) : this.physics.heightfield(ox, oz, CHUNK, s.heights, 64);
     this.attachObstacles(s);
   }
-  /** Road decks that float above the heightfield (dips, bridges, viaducts) get box colliders per segment. */
+  /**
+   * Every road segment gets a deck collider whose top is exactly the drawn asphalt (lattice ground + roadLift), and urban
+   * streets get kerb/pavement slabs one step higher — so shoes and tyres rest on the surface they appear to touch.
+   * Bridges and viaducts (decks well above the ground) additionally get side kerbs.
+   */
   private attachRoadDecks(s: ChunkSlot) {
     const [ox, oz] = chunkOrigin(s.cx, s.cz); const x0 = ox, x1 = ox + CHUNK, z0 = oz, z1 = oz + CHUNK;
-    for (const p of this.terrain.roadProfiles) {
+    const t = this.terrain;
+    for (const p of [...t.roadProfiles, ...t.railProfiles]) {
       const n = p.nodes; if (n.length < 2) continue;
+      const rail = t.railProfiles.includes(p); const roadLift = rail ? 0 : t.roadLift(p);
       for (let i = 1; i < n.length; i++) {
         const a = n[i - 1], b = n[i]; const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
         if (mx < x0 || mx >= x1 || mz < z0 || mz >= z1) continue;
-        const ga = this.terrain.heightAt(a.x, a.z), gb = this.terrain.heightAt(b.x, b.z);
-        const lift = Math.max(a.y - ga, b.y - gb); if (lift < 0.3) continue; // embedded in the heightfield already
+        const ga = t.heightAt(a.x, a.z), gb = t.heightAt(b.x, b.z);
+        const lift = Math.max(a.y - ga, b.y - gb);
+        if (rail && lift < 0.3) continue; // rails only need decks where they float (the ballast is part of the ground)
         const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z; const len = Math.hypot(dx, dy, dz); if (len < 0.01) continue;
         const yaw = Math.atan2(dx, dz), pitch = -Math.asin(dy / len);
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
-        const thick = 0.3;
-        const desc = RAPIER.ColliderDesc.cuboid(p.halfWidth + 0.4, thick, len / 2 + 0.15).setTranslation(mx, (a.y + b.y) / 2 - thick, mz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL));
+        const thick = 0.3; const midY = (a.y + b.y) / 2 + roadLift;
+        const desc = RAPIER.ColliderDesc.cuboid(p.halfWidth + (lift >= 0.3 ? 0.4 : 0.05), thick, len / 2 + 0.15).setTranslation(mx, midY - thick, mz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL));
         const c = this.physics.world.createCollider(desc); this.physics.tag(c, { road: p.road.id, deck: true }); s.obstacleColliders.push(c);
+        // kerb + pavement slabs (urban streets), broken where the pavement line would cross another carriageway
+        const pv = rail ? null : t.pavementOf(p, mx, mz);
+        if (pv) {
+          const half = (pv.kerb + pv.width) / 2, off = p.halfWidth + half - 0.05; const cy = Math.cos(yaw), sy = Math.sin(yaw);
+          for (const side of [-1, 1]) {
+            const px = mx + cy * side * off, pz = mz - sy * side * off; // perpendicular offset (same convention as Roads.offset)
+            const ex = cy * side * off, ez = -sy * side * off;
+            if (t.onOtherRoad(p, px, pz) || t.onOtherRoad(p, a.x + ex, a.z + ez) || t.onOtherRoad(p, b.x + ex, b.z + ez)) continue;
+            const pd = RAPIER.ColliderDesc.cuboid(half, thick, len / 2 + 0.15).setTranslation(px, midY + (pv.lift - roadLift) - thick, pz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.95).setCollisionGroups(groups(GROUP_WORLD, ALL));
+            const pc = this.physics.world.createCollider(pd); this.physics.tag(pc, { road: p.road.id, deck: true }); s.obstacleColliders.push(pc);
+          }
+        }
         if (lift > 1.5) { // bridge kerbs so cars don't drift off the side (skipped at junctions so turning traffic is not blocked)
           const junction = this.terrain.roadProfiles.some((o) => o !== p && o.nodes.some((n) => Math.abs(n.x - mx) < 12 && Math.abs(n.z - mz) < 12 && Math.abs(n.y - (a.y + b.y) / 2) < 2));
           if (!junction) for (const side of [-1, 1]) {

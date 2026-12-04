@@ -43,6 +43,8 @@ export function buildBuilding(b: PlacedBuilding): BuildingParts {
   const rng = new Rng(b.seed);
   const pal = PALETTES[b.district] ?? PALETTES.default;
   const parts: BuildingParts = { solid: [], emissive: [], glass: [], colliders: [], door: { halfWidth: 0.9, height: 2.3, sill: 0, z: 0, color: '#5a4030', leaf: false }, height: 0, animated: [] };
+  // hillside foundation: a dark base down to where the ground falls away (so no house hangs over the bank towards a steep street)
+  if (b.foundation && b.foundation > 0.05 && b.type.id !== 'pier' && b.type.id !== 'pier-small') { const d = b.foundation; parts.solid.push(box(b.hw * 2 + 0.3, d, b.hd * 2 + 0.3, '#78736a', 0, -d / 2 + 0.02, 0)); if (d > 0.6) parts.colliders.push({ x: 0, y: -d / 2, z: 0, hx: b.hw + 0.15, hy: d / 2, hz: b.hd + 0.15 }); }
   switch (b.type.look) {
     case 'house': genHouse(b, rng, pal, parts); break;
     case 'civic': genCivic(b, rng, pal, parts); break;
@@ -160,16 +162,17 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   roofFor(parts, b.type.roof ?? 'gable', hw, hd, top, roof, rng);
   // chimney
   if (rng.chance(0.6)) parts.solid.push(box(0.8, 2.2, 0.8, '#7a6a60', hw * 0.5, top + 1.2, -hd * 0.3));
-  // porch
+  // porch — squeezed to the apron in front of the facade so the steps never reach into the street
   if (b.type.roof !== 'flat') {
-    parts.solid.push(box(4.2, 0.2, 2.2, '#b79b7a', 0, 0.3, hd + 1.1));
-    parts.colliders.push({ x: 0, y: 0.15, z: hd + 1.1, hx: 2.1, hy: 0.15, hz: 1.1 });
-    parts.solid.push(cylinder(0.12, 0.12, 2.6, 5, trim, -1.8, 1.6, hd + 2.0), cylinder(0.12, 0.12, 2.6, 5, trim, 1.8, 1.6, hd + 2.0));
-    parts.solid.push(place(withColor(new THREE.BoxGeometry(4.8, 0.18, 2.8), roof), 0, 3.05, hd + 1.1, 0, 1, 1, 1, 0.18));
-    steps(parts, hw, hd + 2.2, 2.4, 2, '#a89a86');
+    const k = Math.max(0.4, Math.min(1, (b.apron ?? 2.9) / 2.9)); const nSteps = k >= 0.75 ? 2 : 1;
+    parts.solid.push(box(4.2, 0.2, 2.2 * k, '#b79b7a', 0, 0.3, hd + 1.1 * k));
+    parts.colliders.push({ x: 0, y: 0.15, z: hd + 1.1 * k, hx: 2.1, hy: 0.15, hz: 1.1 * k });
+    parts.solid.push(cylinder(0.12, 0.12, 2.6, 5, trim, -1.8, 1.6, hd + 2.0 * k), cylinder(0.12, 0.12, 2.6, 5, trim, 1.8, 1.6, hd + 2.0 * k));
+    parts.solid.push(place(withColor(new THREE.BoxGeometry(4.8, 0.18, 2.2 * k + 0.6), roof), 0, 3.05, hd + 1.1 * k, 0, 1, 1, 1, 0.18));
+    steps(parts, hw, hd + 2.2 * k, 2.4, nSteps, '#a89a86');
     // porch light
     parts.emissive.push(quad(0.25, 0.25, WINDOW_LIT, 1.2, 2.3, hd + 0.05));
-  } else steps(parts, hw, hd, 2.4, 2, '#a89a86');
+  } else steps(parts, hw, hd, 2.4, Math.min(2, Math.max(1, Math.floor((b.apron ?? 0.7) / 0.35))), '#a89a86');
   // fence + mailbox + yard tree for detached homes
   if (b.type.id.startsWith('house') || b.type.id === 'village-cottage' || b.type.id === 'farmhouse') {
     const fx = hw + 2.2, fz = hd + 4.5; const fc = rng.chance(0.5) ? '#f4f0e6' : '#8a6a4a';
@@ -202,21 +205,23 @@ function genCivic(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
     windowsRow(parts, rng, hw, hd, y, 2.4, 1.3, 3.8, 3, 0.4, trim, 0, true);
     parts.solid.push(box(hw * 2 + 0.5, 0.3, hd * 2 + 0.5, trim, 0, 0.9 + (f + 1) * fh, 0));
   }
-  // portico
+  // portico — its depth (columns, entablature and the flight of steps: 6.3 m at full size) is squeezed to the apron in front of the
+  // facade, so a hall built hard against its street still gets a shallow colonnade instead of steps that reach into the traffic
   const porticoW = Math.min(hw * 2 - 4, id === 'capitol' ? 30 : id === 'school' ? 14 : 12);
   const cols = Math.max(2, Math.floor(porticoW / 4));
-  for (let i = 0; i < cols; i++) { const x = -porticoW / 2 + (i / (cols - 1)) * porticoW; parts.solid.push(cylinder(0.45, 0.5, fh + 0.6, 8, trim, x, 0.9 + (fh + 0.6) / 2, hd + 3.2)); parts.colliders.push({ x, y: 0.9 + fh / 2, z: hd + 3.2, hx: 0.5, hy: fh / 2, hz: 0.5 }); }
-  parts.solid.push(box(porticoW + 2, 0.9, 4.6, trim, 0, 0.9 + fh + 0.9, hd + 2.2));
+  const k = Math.max(0.22, Math.min(1, (b.apron ?? 6.3) / 6.3)); const colZ = hd + 3.2 * k, colR = Math.min(0.45, 0.45 * k + 0.2), nSteps = Math.max(1, Math.round(5 * k));
+  for (let i = 0; i < cols; i++) { const x = -porticoW / 2 + (i / (cols - 1)) * porticoW; parts.solid.push(cylinder(colR, colR + 0.05, fh + 0.6, 8, trim, x, 0.9 + (fh + 0.6) / 2, colZ)); parts.colliders.push({ x, y: 0.9 + fh / 2, z: colZ, hx: colR + 0.05, hy: fh / 2, hz: colR + 0.05 }); }
+  parts.solid.push(box(porticoW + 2, 0.9, 4.6 * k, trim, 0, 0.9 + fh + 0.9, hd + 2.2 * k));
   if (id === 'capitol' || id === 'courthouse' || id === 'bank') {
-    const g = withColor(facet(new THREE.CylinderGeometry(0, (porticoW + 2) / 2, 2.6, 3)), trim); g.rotateY(Math.PI / 6); g.scale(1, 1, 0.4); place(g, 0, 0.9 + fh + 1.35 + 1.3, hd + 2.2);
+    const g = withColor(facet(new THREE.CylinderGeometry(0, (porticoW + 2) / 2, 2.6, 3)), trim); g.rotateY(Math.PI / 6); g.scale(1, 1, 0.4 * k); place(g, 0, 0.9 + fh + 1.35 + 1.3, hd + 2.2 * k);
     parts.solid.push(g);
   }
-  steps(parts, hw, hd + 4.5, porticoW + 2, 5, '#b8b1a4');
+  steps(parts, hw, hd + 4.5 * k, porticoW + 2, nSteps, '#b8b1a4');
   // sign / crest
   parts.emissive.push(quad(Math.min(10, hw), 0.9, rng.pick(['#f6e7b4', '#dfe9ff']), 0, 0.9 + fh - 0.4, hd + 0.06));
   roofFor(parts, b.type.roof === 'dome' ? 'dome' : b.type.roof === 'gable' ? 'gable' : 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
   if (id === 'hospital') { parts.emissive.push(quad(3, 3, '#ff5a5a', 0, top - 2, hd + 0.08)); parts.solid.push(box(4, 0.3, 4, '#8c9aa6', hw - 6, top + 0.15, -hd + 6)); parts.emissive.push(quad(3.2, 3.2, '#ffd166', hw - 6, top + 0.32, -hd + 6, 0)); parts.emissive[parts.emissive.length - 1].rotateX(-Math.PI / 2); parts.emissive[parts.emissive.length - 1].translate(hw - 6, top + 0.32, -hd + 6); }
-  if (id === 'police') parts.emissive.push(quad(6, 1.2, '#4c8dff', 0, 0.9 + fh + 1.8, hd + 2.5 + 2.3));
+  if (id === 'police') parts.emissive.push(quad(6, 1.2, '#4c8dff', 0, 0.9 + fh + 1.8, hd + 4.6 * k + 0.2));
   if (id === 'church') { parts.solid.push(box(3, 9, 3, wall, 0, top + 4.5, -hd + 2)); parts.solid.push(cone(2.2, 5, 4, rng.pick(pal.roofs), 0, top + 11.5, -hd + 2)); parts.solid.push(box(0.3, 1.8, 0.3, '#d8c27a', 0, top + 15, -hd + 2), box(1.1, 0.3, 0.3, '#d8c27a', 0, top + 15.2, -hd + 2)); }
   if (id === 'station') parts.emissive.push(quad(5, 1.4, '#ffdd55', 0, 0.9 + fh - 0.6, hd + 0.06));
   if (id === 'studio') { parts.solid.push(cylinder(0.15, 0.2, 14, 4, '#c8ccd0', hw - 3, top + 7, -hd + 3)); parts.animated.push({ kind: 'radar', x: -hw + 4, y: top + 1.2, z: -hd + 4 }); }

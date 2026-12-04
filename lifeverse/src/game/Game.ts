@@ -15,6 +15,7 @@ import { BuildingStreamer } from '../world/BuildingStreamer';
 import { RoadNetwork } from '../render/Roads';
 import { Sky } from '../render/Sky';
 import { Water } from '../render/Water';
+import { Beacons } from '../render/Beacons';
 import { setNightFactor, applyColorMode } from '../render/Materials';
 import { Player } from '../player/Player';
 import { GameCamera } from '../player/Camera';
@@ -42,7 +43,7 @@ export class Game {
   readonly clock = new Clock();
   readonly input = new Input();
   settings: Settings;
-  plan!: CityPlanData; terrain!: Terrain; terrainStreamer!: TerrainStreamer; buildings!: BuildingStreamer; roads!: RoadNetwork; sky!: Sky; water!: Water;
+  plan!: CityPlanData; terrain!: Terrain; terrainStreamer!: TerrainStreamer; buildings!: BuildingStreamer; roads!: RoadNetwork; sky!: Sky; water!: Water; beacons!: Beacons;
   player!: Player; camera!: GameCamera; hud!: Hud; touch!: TouchControls;
   systems: GameSystem[] = [];
   /** shared interactable registry (set by registerSystems) */
@@ -65,7 +66,7 @@ export class Game {
   readonly focus = new THREE.Vector3();
   /** HUD state provided by systems */
   /** duration of the last rendered frame in seconds (clamped) */ lastDt = 1 / 60;
-  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, markers: [] };
+  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, home: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, markers: [] };
   onFrame: ((dt: number) => void)[] = [];
   private bootStatus: (text: string, pct: number) => void;
   private resizeObs?: () => void;
@@ -123,6 +124,7 @@ export class Game {
     this.scene.add(this.terrainStreamer.group);
     this.sky = new Sky(this.scene);
     this.water = new Water(); this.scene.add(this.water.group);
+    this.beacons = new Beacons(); this.scene.add(this.beacons.group);
     this.input.attach(this.canvas);
     this.camera = new GameCamera(this.physics, window.innerWidth / window.innerHeight);
     const startY = this.terrain.groundAt(PLAYER_START.x, PLAYER_START.z) + 0.2;
@@ -206,6 +208,7 @@ export class Game {
       const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
       this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
       this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
+      this.beacons.update(dt, this.hudState, (x, z) => this.terrain.groundAt(x, z));
       setNightFactor(this.sky.nightFactor);
     });
     this.guarded('camera', () => this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize));

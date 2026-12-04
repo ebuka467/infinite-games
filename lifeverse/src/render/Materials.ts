@@ -10,6 +10,8 @@ export const MAT = {
   /** emissive vertex-coloured surfaces (windows at night, neon, lamp heads). Intensity is driven per frame. */
   emissive: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })),
   glass: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.15, metalness: 0.6, transparent: true, opacity: 0.55 })),
+  /** opaque tinted panes for imported vehicle artwork that has no interior behind its windows */
+  window: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.22, metalness: 0.45 })),
   foliage: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0, side: THREE.DoubleSide })),
   character: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0.02 })),
   characterSmooth: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.8, metalness: 0.02 })),

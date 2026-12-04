@@ -14,7 +14,7 @@ import { LOCATIONS } from '../world/WorldMap';
 import { RoadGraph, type RoutePoint } from './RoadGraph';
 import type { Vehicle } from '../vehicles/Vehicle';
 import type { VehicleManager } from '../vehicles/VehicleManager';
-import { TRAFFIC_POOL, TRAFFIC_PAINTS } from '../vehicles/Fleet';
+import { FLEET_BY_ID, SERVICE_POOL, TRAFFIC_POOL, trafficPaint } from '../vehicles/Fleet';
 import type { NpcManager } from '../npc/NpcManager';
 import type { Economy } from '../game/Economy';
 import type { Activities } from '../game/Activities';
@@ -214,12 +214,12 @@ export class TrafficSystem implements GameSystem {
     this.spawnTimer -= dt; if (this.spawnTimer > 0) return; this.spawnTimer = 1.6;
     const vm = this.vm; if (!vm) return;
     let count = 0; for (const d of this.drivers.values()) if (d.kind === 'traffic') count++;
-    if (count >= this.maxTraffic || vm.vehicles.length >= vm.maxAmbient + this.maxTraffic + 6) return;
+    if (count >= this.maxTraffic || vm.vehicles.length >= vm.maxAmbient + vm.maxMoored + this.maxTraffic + 6) return;
     const pl = this.game.player.position; const n = this.graph.randomNodeNear(pl.x, pl.z, 150, 240); if (n < 0) return;
     const node = this.graph.nodes[n]; if (!node.profile || node.profile.road.cls === 'dirt' || node.profile.road.cls === 'highway' && Math.random() < 0.4) return;
-    const pick = Math.random() < 0.14 ? 'sunny-cab' : TRAFFIC_POOL[Math.floor(Math.random() * TRAFFIC_POOL.length)];
+    const pick = Math.random() < 0.12 ? 'sunny-cab' : Math.random() < 0.05 ? SERVICE_POOL[Math.floor(Math.random() * SERVICE_POOL.length)] : TRAFFIC_POOL[Math.floor(Math.random() * TRAFFIC_POOL.length)];
     const dest = this.graph.nodes[this.graph.randomNodeNear(node.x, node.z, 500, 1600)];
-    const sp = this.spawnDriven(pick, node.x, node.z, 'traffic', { paint: TRAFFIC_PAINTS[Math.floor(Math.random() * TRAFFIC_PAINTS.length)], minDistFromPlayer: 90, towards: dest }); if (!sp) return;
+    const sp = this.spawnDriven(pick, node.x, node.z, 'traffic', { paint: trafficPaint(FLEET_BY_ID[pick], Math.random() * 1000), minDistFromPlayer: 90, towards: dest }); if (!sp) return;
     this.wander(sp.driver, dest);
   }
   wander(d: Driver, dest?: { x: number; z: number }) {

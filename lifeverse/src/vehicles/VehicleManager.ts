@@ -16,7 +16,7 @@ import { clamp, hashString } from '../core/Random';
 import { groups, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC } from '../core/Physics';
 import { Panel } from '../ui/Panel';
 import { fmtMoney } from '../ui/dom';
-import { FLEET, FLEET_BY_ID, SHOWROOM, TRAFFIC_POOL, TRAFFIC_PAINTS, PAINT_SHOP, spec as specOf, type VehicleSpec } from './Fleet';
+import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, TRAFFIC_POOL, PAINT_SHOP, trafficPaint, spec as specOf, type VehicleSpec } from './Fleet';
 import { Vehicle, noControls } from './Vehicle';
 import { loadProto, protoSync, instantiate } from './VehicleModel';
 
@@ -38,12 +38,13 @@ export class VehicleManager implements GameSystem {
   private enterCooldown = 0; private transition: { kind: 'enter' | 'exit'; t: number; v: Vehicle; seat: number } | null = null;
   private npcHitCooldown = new Map<string, number>();
   private lastSpeedLog = 0;
-  maxAmbient = 14;
+  maxAmbient = 14; /** moored marina boats + anchored ships kept around the player */ maxMoored = 6;
 
   constructor(private game: Game, private registry: Interactables) { game.scene.add(this.group); }
 
   start() {
     this.maxAmbient = this.game.settings.quality === 'high' ? 18 : this.game.settings.quality === 'medium' ? 14 : 8;
+    this.maxMoored = this.game.settings.quality === 'high' ? 8 : this.game.settings.quality === 'medium' ? 6 : 4;
     this.offs.push(events.on('player:wasted', () => { if (this.current) this.exit(true); }));
     // pre-build the procedural prototypes used most (cheap) so first spawns don't hitch
     for (const id of ['harbor-pickup', 'sunny-cab', 'delivery-van', 'city-bicycle']) protoSync(specOf(id));
@@ -99,7 +100,7 @@ export class VehicleManager implements GameSystem {
   byId(id: string) { return this.vehicles.find((v) => v.id === id) ?? null; }
   get owned() { return this.vehicles.filter((v) => v.owned); }
   nearest(x: number, z: number, maxDist = 30, filter?: (v: Vehicle) => boolean): Vehicle | null { let best: Vehicle | null = null, bd = maxDist * maxDist; for (const v of this.vehicles) { if (filter && !filter(v)) continue; const d = (v.position.x - x) ** 2 + (v.position.z - z) ** 2; if (d < bd) { bd = d; best = v; } } return best; }
-  private enterLabel(v: Vehicle) { const n = v.label ?? v.spec.name; const k = v.spec.kind; return k === 'bicycle' || k === 'dirtbike' ? `Ride ${n}` : k === 'boat' || k === 'speedboat' || k === 'ferry' ? `Board ${n}` : k === 'plane' || k === 'helicopter' ? `Board ${n}` : `Enter ${n}${v.owned ? '' : v.ambient ? ' (not yours)' : ''}`; }
+  private enterLabel(v: Vehicle) { const n = v.label ?? v.spec.name; const k = v.spec.kind; return k === 'bicycle' || k === 'dirtbike' ? `Ride ${n}` : k === 'boat' || k === 'speedboat' || k === 'ship' || k === 'ferry' ? `Board ${n}${v.owned || !v.ambient ? '' : k === 'ship' ? ' (crew only)' : ' (marina rental)'}` : k === 'plane' || k === 'helicopter' ? `Board ${n}` : `Enter ${n}${v.owned ? '' : v.ambient ? ' (not yours)' : ''}`; }
 
   /** true when another road passes within 13 m (crossings, T-junctions) — no kerb parking there */
   private nearJunction(self: RoadProfile, x: number, z: number) {
@@ -126,16 +127,60 @@ export class VehicleManager implements GameSystem {
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
         if (g.terrain.isWater(x, z) || Math.hypot(x - g.player.position.x, z - g.player.position.z) < 12) continue;
         if (this.vehicles.some((v) => (v.position.x - x) ** 2 + (v.position.z - z) ** 2 < 36)) continue;
-        const specId = TRAFFIC_POOL[(h >>> 6) % TRAFFIC_POOL.length]; const paint = FLEET_BY_ID[specId].source === 'glb' ? TRAFFIC_PAINTS[(h >>> 10) % TRAFFIC_PAINTS.length] : FLEET_BY_ID[specId].color;
+        const specId = TRAFFIC_POOL[(h >>> 6) % TRAFFIC_POOL.length]; const paint = trafficPaint(FLEET_BY_ID[specId], h >>> 10);
         const id = `park-${key}`; this.parkedKeys.set(key, id); this.ambient.add(id);
         void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.controls.handbrake = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
       }
     }
+    this.scanMoorings(wanted);
     for (const v of [...this.vehicles]) {
       if (!v.ambient || v === this.current) continue;
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
       const key = [...this.parkedKeys.entries()].find(([, id]) => id === v.id)?.[0];
       if (d2 > 280 * 280 || (key && !wanted.has(key) && d2 > 120 * 120 && !v.stolen)) this.remove(v);
+    }
+  }
+
+  /* ───────────── moored boats (marina rentals at the piers) and ships off the port ───────────── */
+  private scanMoorings(wanted: Set<string>) {
+    const g = this.game; const f = g.focus; const t = g.terrain;
+    const local = (b: PlacedBuilding, lx: number, lz: number) => ({ x: b.x + lx * Math.cos(b.rot) + lz * Math.sin(b.rot), z: b.z - lx * Math.sin(b.rot) + lz * Math.cos(b.rot) });
+    const deep = (x: number, z: number, need: number) => t.isWater(x, z) && t.waterLevelAt(x, z) - t.heightAt(x, z) > need;
+    let moored = 0; for (const [, id] of this.parkedKeys) if (id.startsWith('moor-')) moored++;
+    for (const b of g.plan.buildings) {
+      const tid = b.type.id; if (tid !== 'pier' && tid !== 'pier-small') continue;
+      if (Math.abs(b.x - f.x) > 320 || Math.abs(b.z - f.z) > 320) continue;
+      const slots: { key: string; spec: VehicleSpec; x: number; z: number; heading: number }[] = [];
+      // boats lie alongside both faces of the pier, bows out to sea (local −Z); the outer 26 m stay free for the ferry
+      const zStart = tid === 'pier' ? -b.hd + 28 : -b.hd + 4, zEnd = b.hd - 10;
+      let i = 0;
+      for (let lz = zStart; lz < zEnd; lz += 9.5, i++) {
+        for (const side of [1, -1] as const) {
+          const key = `${b.id}:${side}:${i}`; const h = hashString(key) >>> 0; if ((h % 100) / 100 > (tid === 'pier' ? 0.62 : 0.5)) continue;
+          const sp = MARINA[(h >>> 7) % MARINA.length]; if (sp.length > 9.5) continue;
+          const p = local(b, side * (b.hw + sp.width / 2 + 1.2), lz); if (!deep(p.x, p.z, (sp.draft ?? 0.5) + 0.6)) continue;
+          slots.push({ key, spec: sp, x: p.x, z: p.z, heading: b.rot + Math.PI });
+        }
+      }
+      // ships ride at anchor beyond the port piers
+      if (tid === 'pier' && b.district === 'sunset-port') {
+        const ships = PORT_SHIPS; const h = hashString(b.id) >>> 0;
+        for (let k = 0; k < 2; k++) {
+          const sp = ships[(h + k * 7) % ships.length]; const side = k === 0 ? 1 : -1;
+          const p = local(b, side * (sp.width / 2 + b.hw + 36), -b.hd - 40 - sp.length / 2);
+          const bow = local(b, side * (sp.width / 2 + b.hw + 36), -b.hd - 40 - sp.length), stern = local(b, side * (sp.width / 2 + b.hw + 36), -b.hd - 40);
+          const need = (sp.draft ?? 1.5) + 1.5; if (!deep(p.x, p.z, need) || !deep(bow.x, bow.z, need) || !deep(stern.x, stern.z, need)) continue;
+          slots.push({ key: `${b.id}:ship:${k}`, spec: sp, x: p.x, z: p.z, heading: b.rot + Math.PI });
+        }
+      }
+      for (const sl of slots) {
+        if (Math.hypot(sl.x - f.x, sl.z - f.z) > 300) continue;
+        wanted.add(sl.key); if (this.parkedKeys.has(sl.key)) continue;
+        if (moored >= this.maxMoored) continue;
+        if (this.vehicles.some((v) => (v.position.x - sl.x) ** 2 + (v.position.z - sl.z) ** 2 < (sl.spec.length / 2) ** 2)) continue;
+        const id = `moor-${sl.key}`; this.parkedKeys.set(sl.key, id); moored++; // boats have their own budget, separate from parked cars
+        void this.spawn(sl.spec.id, sl.x, sl.z, sl.heading, { paint: sl.spec.color, id, fuel: sl.spec.fuelTank }).then((v) => { v.ambient = true; v.controls.handbrake = true; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
+      }
     }
   }
 
@@ -154,7 +199,7 @@ export class VehicleManager implements GameSystem {
   private completeEnter(v: Vehicle, seat: number) {
     const g = this.game; const p = g.player;
     this.current = v; this.seatIndex = seat; v.playerInside = true;
-    if (seat === 0) { v.driver = 'player'; v.engineOn = v.driveable; if (!v.owned && !v.ambient) { /* story vehicle */ } if (v.ambient && !v.owned) { v.stolen = true; this.witnessCheck(v); } }
+    if (seat === 0) { v.driver = 'player'; v.engineOn = v.driveable; if (!v.owned && !v.ambient) { /* story vehicle */ } if (v.ambient && !v.owned) { if (v.spec.drivetrain === 'hull') events.emit('ui:toast', { text: v.spec.kind === 'ship' ? `You take the helm of the ${v.spec.name}. The crew pretend not to notice.` : `You take the ${v.spec.name} out. Bring it back to a pier when you're done.` }); else { v.stolen = true; this.witnessCheck(v); } } }
     else v.passengers[seat - 1] = 'player';
     p.mode = 'driving'; p.collider.setCollisionGroups(groups(GROUP_PLAYER, 0));
     const s = seat === 0 ? v.spec.seat : v.spec.extraSeats[seat - 1] ?? v.spec.seat;
@@ -166,7 +211,7 @@ export class VehicleManager implements GameSystem {
     v.doorOpen = 0; this.enterCooldown = 0.6;
     events.emit('player:enteredVehicle', { vehicleId: v.id, kind: v.spec.kind });
     if (seat === 0 && !v.driveable) events.emit('ui:toast', { text: v.damage >= 100 ? 'The engine is wrecked. It needs a garage.' : 'Out of fuel.', kind: 'warn' });
-    if (seat === 0 && v.stolen && v.ambient) events.emit('ui:toast', { text: `You take the ${v.spec.name}. It's not yours — be careful who sees.`, kind: 'warn' });
+    if (seat === 0 && v.stolen && v.ambient && v.spec.drivetrain !== 'hull') events.emit('ui:toast', { text: `You take the ${v.spec.name}. It's not yours — be careful who sees.`, kind: 'warn' });
   }
   private driveAnim(v: Vehicle, seat: number) { if (v.spec.drivetrain === 'rail') return 'ride-train'; if (seat > 0) return 'ride-passenger'; const k = v.spec.kind; return k === 'bicycle' ? 'cycle' : k === 'dirtbike' ? 'ride-passenger' : v.spec.drivetrain === 'hull' ? 'steer-boat' : v.spec.drivetrain === 'air' ? 'pilot' : 'drive'; }
   exit(instant = false) {

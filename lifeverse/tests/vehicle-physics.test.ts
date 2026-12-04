@@ -78,7 +78,7 @@ describe('vehicle physics', () => {
     const h0 = boat.heading; boat.controls.steer = 1; run(boat, 3, terrain); const dh = Math.atan2(Math.sin(boat.heading - h0), Math.cos(boat.heading - h0)); expect(dh).toBeLessThan(-0.25);
     boat.dispose();
     const ground = flatGround(0); const wall = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(5, 3, 0.5).setTranslation(0, 3, 40).setCollisionGroups(groups(GROUP_WORLD, ALL)));
-    const car = make('azure-sedan'); run(car, 1); car.controls.throttle = 1; run(car, 6);
+    const car = make('meridian-sedan'); run(car, 1); car.controls.throttle = 1; run(car, 6);
     expect(car.damage).toBeGreaterThan(5); expect(Math.abs(car.forwardSpeed)).toBeLessThan(5);
     car.dispose(); physics.removeCollider(ground); physics.removeCollider(wall);
   });

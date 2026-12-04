@@ -18,6 +18,8 @@ export const noControls = (): VehicleControls => ({ throttle: 0, steer: 0, brake
 
 /** sign applied to raycast-wheel steering so that `controls.steer > 0` turns right (heading decreasing) */
 const STEER_SIGN = -1;
+/** speed (m/s) at which the steering lock reaches its floor fraction; see stepWheels */
+export const STEER_FADE = { speed: 34, floor: 0.22, power: 1.3 };
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
 
 export class Vehicle {
@@ -33,8 +35,10 @@ export class Vehicle {
   liftHeight = 0; doorOpen = 0; hornTimer = 0; beaconPhase = -1; wake = 0;
   lastImpact = 0; /** set by the manager when the player is inside */ playerInside = false;
   private prevVel = new THREE.Vector3(); private steerVisual = 0; private spinAngle: number[] = []; private time = 0; private farLod = false;
-  private wheelOffsets: { x: number; y: number; z: number; steer: boolean; drive: boolean; radius: number }[] = [];
+  private wheelOffsets: { x: number; y: number; z: number; steer: boolean; drive: boolean; radius: number; outrigger?: boolean }[] = [];
   private readonly halfExtents: { x: number; y: number; z: number };
+  /** body-space z of the collider / hull centre (the body origin sits at the rear axle or stern) */
+  private readonly centreZ: number;
 
   constructor(readonly id: string, readonly spec: VehicleSpec, readonly visual: VehicleVisual, readonly physics: Physics, x: number, y: number, z: number, heading: number, paint: string) {
     this.paint = paint; this.fuel = spec.fuelTank; this.passengers = new Array(Math.max(0, Math.min(spec.extraSeats.length, spec.seats - 1))).fill(null);
@@ -42,10 +46,10 @@ export class Vehicle {
     this.halfExtents = he;
     const w = physics.world;
     const dyn = spec.drivetrain !== 'rail' && !spec.tags.includes('kinematic'); // trains and the scheduled ferry are moved by their systems
-    const desc = (dyn ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased()).setTranslation(x, y + spec.chassisY, z).setRotation(yQuat(heading)).setLinearDamping(spec.drivetrain === 'hull' ? 0.6 : 0.05).setAngularDamping(spec.drivetrain === 'air' ? 2.5 : spec.drivetrain === 'hull' ? 1.6 : 0.8).setCcdEnabled(true);
+    const desc = (dyn ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased()).setTranslation(x, y + spec.chassisY, z).setRotation(yQuat(heading)).setCcdEnabled(dyn).setLinearDamping(spec.drivetrain === 'hull' ? 0.6 : 0.05).setAngularDamping(spec.drivetrain === 'air' ? 2.5 : spec.drivetrain === 'hull' ? 1.6 : 0.8).setCcdEnabled(true);
     this.body = w.createRigidBody(desc);
     // chassis box in body space (model centre z → +z after the π mount); centre of mass lowered for stability
-    const centreZ = -modelCentreZ(spec);
+    const centreZ = -modelCentreZ(spec); this.centreZ = centreZ;
     const bottom = spec.drivetrain === 'wheels' ? spec.wheelRadius * 1.0 : spec.drivetrain === 'air' ? spec.chassisY - he.y : 0; // underbody sits at axle height: forgiving on rough ground
     const cy = spec.halfExtents ? spec.chassisY : bottom + he.y; // model-space y of the collider centre
     const comY = (spec.drivetrain === 'wheels' ? spec.wheelRadius * 0.9 : spec.drivetrain === 'hull' ? cy * 0.6 : cy) - spec.chassisY;
@@ -74,12 +78,14 @@ export class Vehicle {
       c.setWheelFrictionSlip(i, s.grip * 1.9); c.setWheelSideFrictionStiffness(i, s.kind === 'bicycle' || s.kind === 'dirtbike' ? 0.5 : 1);
       this.wheelOffsets.push({ x: bx, y: by, z: bz, steer: w.def.steer, drive: w.def.drive, radius: w.def.radius }); this.spinAngle.push(0);
     }
-    // bikes have two wheels along the centre line; add two invisible outrigger wheels for roll stability
+    // bikes have two wheels along the centre line; add two invisible outrigger wheels (stabilisers) for roll stability,
+    // half-way between the axles (the model origin is the rear axle, so the mid-point is +wheelbase/2, not 0)
     if (this.visual.wheels.length === 2) {
+      const a = this.wheelOffsets[0], b2 = this.wheelOffsets[1]; const midZ = (a.z + b2.z) / 2, midY = (a.y + b2.y) / 2, radius = Math.min(a.radius, b2.radius) * 0.9;
       for (const sx of [-1, 1]) {
-        const mid = this.wheelOffsets[0]; c.addWheel({ x: sx * 0.32, y: mid.y, z: -s.wheelbase / 2 + 0.0 }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, rest, mid.radius * 0.9);
+        c.addWheel({ x: sx * 0.32, y: midY, z: midZ }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, rest, radius);
         const i = c.numWheels() - 1; c.setWheelSuspensionStiffness(i, 18); c.setWheelSuspensionCompression(i, 3); c.setWheelSuspensionRelaxation(i, 3); c.setWheelMaxSuspensionTravel(i, rest); c.setWheelFrictionSlip(i, 0.4); c.setWheelSideFrictionStiffness(i, 0.2);
-        this.wheelOffsets.push({ x: sx * 0.32, y: mid.y, z: -s.wheelbase / 2, steer: false, drive: false, radius: mid.radius * 0.9 }); this.spinAngle.push(0);
+        this.wheelOffsets.push({ x: sx * 0.32, y: midY, z: midZ, steer: false, drive: false, radius, outrigger: true }); this.spinAngle.push(0);
       }
     }
   }
@@ -109,14 +115,23 @@ export class Vehicle {
     if (dv > 2.5 && this.time > 1.5) { const dmg = (dv - 2.0) * (s.kind === 'bicycle' ? 1.2 : 2.6) * (s.mass > 5000 ? 0.5 : 1); this.damage = clamp(this.damage + dmg, 0, 100); this.lastImpact = dv; this.crashed = 1.5; }
     this.crashed = Math.max(0, this.crashed - dt);
     this.prevVel.set(vel.x, vel.y, vel.z);
-    // never let a vehicle sink through the world
+    // never let a vehicle sink through the world: the chassis origin rests `chassisY` above the surface, and the suspension
+    // can only compress by its rest length — anything deeper means the body has tunnelled through the (thin) ground mesh
+    if (s.drivetrain === 'wheels' && !b.isKinematic()) {
+      const t = b.translation(); const floor = terrain.groundAt(t.x, t.z);
+      if (t.y < floor + s.chassisY - 0.7 && t.y > floor - 40) { b.setTranslation({ x: t.x, y: floor + s.chassisY + 0.05, z: t.z }, true); if (vel.y < 0) b.setLinvel({ x: vel.x * 0.8, y: 0, z: vel.z * 0.8 }, true); }
+    }
     if (this.position.y < -30) { const t = b.translation(); b.setTranslation({ x: t.x, y: terrain.groundAt(t.x, t.z) + 3, z: t.z }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); }
     this.syncFromBody(false);
   }
 
   private stepWheels(dt: number, engineOk: boolean) {
     const s = this.spec, c = this.controls, ctl = this.controller; if (!ctl) return;
-    const steerMax = s.steerMax * (1 - clamp(Math.abs(this.forwardSpeed) / (s.maxSpeed * 1.3), 0, 0.72)); // less lock at speed
+    // steering lock shrinks with speed (full lock for parking, ~18° at 36 km/h, ~7° at 100 km/h) so a tap of the key at
+    // speed is a lane change, not a spin; the curve is tunable through STEER_FADE for the probes
+    // slow vehicles (bikes, tractor, forklift, bus) fade over their own speed range instead of a car's
+    const vs = clamp(Math.abs(this.forwardSpeed) / Math.min(STEER_FADE.speed, s.maxSpeed * 1.25), 0, 1);
+    const steerMax = s.steerMax * (STEER_FADE.floor + (1 - STEER_FADE.floor) * Math.pow(1 - vs, STEER_FADE.power));
     const steer = STEER_SIGN * c.steer * steerMax * (s.kind === 'forklift' ? -1 : 1);
     this.steerVisual += (steer - this.steerVisual) * Math.min(1, dt * 10);
     const reverseWanted = c.throttle < -0.05 && this.forwardSpeed < 1.5;
@@ -129,13 +144,20 @@ export class Vehicle {
       else if (reverseWanted && this.forwardSpeed > -limit * 0.35) force = s.engineForce * c.throttle * 0.6;
     }
     const driveWheels = this.wheelOffsets.filter((w) => w.drive).length || 1;
-    // the controller treats `brake` as a per-step friction impulse clamp, so convert the force to an impulse
-    const brake = ((braking ? s.brakeForce * Math.max(c.brake, 0.7) : 0) + (c.handbrake ? s.brakeForce * 1.4 : 0) + (!engineOk && Math.abs(c.throttle) < 0.05 ? s.brakeForce * 0.2 : 0) + (Math.abs(c.throttle) < 0.05 && !braking ? s.brakeForce * 0.04 : 0)) * dt;
+    // `brakeForce` is the whole vehicle's braking force (≈1 g for cars); the foot brake splits it 60/40 front/rear,
+    // the handbrake (Space at speed) mostly locks the rear axle so the tail steps out, coasting adds a touch of drag.
+    // The controller treats `brake` as a per-step friction impulse clamp, so the force becomes an impulse (× dt).
+    const pedal = braking ? Math.max(c.brake, (c.throttle < -0.05 && this.forwardSpeed > 1.5) || (c.throttle > 0.05 && this.forwardSpeed < -1.5) ? 1 : 0) : 0;
+    const foot = c.handbrake ? Math.min(pedal, 0.15) : pedal;
+    const coast = (Math.abs(c.throttle) < 0.05 && !braking && !c.handbrake ? 0.015 : 0) + (!engineOk && Math.abs(c.throttle) < 0.05 ? 0.05 : 0);
+    const axles = Math.max(1, this.wheelOffsets.filter((w) => !w.outrigger).length / 2);
     for (let i = 0; i < this.wheelOffsets.length; i++) {
       const w = this.wheelOffsets[i];
       ctl.setWheelSteering(i, w.steer ? steer : 0);
       ctl.setWheelEngineForce(i, w.drive ? force / driveWheels : 0);
-      ctl.setWheelBrake(i, c.handbrake && !w.steer ? brake : braking || !engineOk || Math.abs(c.throttle) < 0.05 ? brake * (w.steer ? 0.6 : 0.4) : 0);
+      if (w.outrigger) { ctl.setWheelBrake(i, 0); continue; }
+      const share = (w.steer ? 0.6 : 0.4) / axles; // per-wheel share of the total (two front + two rear wheels → 0.3 / 0.2)
+      ctl.setWheelBrake(i, ((foot * share + coast / (axles * 2)) + (c.handbrake ? (w.steer ? 0.03 : 0.6) : 0)) * s.brakeForce * dt);
     }
     const own = this.collider;
     ctl.updateVehicle(dt, undefined, groups(GROUP_VEHICLE, GROUP_WORLD | GROUP_PROP), (col) => col !== own);
@@ -144,8 +166,11 @@ export class Vehicle {
     // bikes: keep upright (lean into turns) with a corrective torque; everything: mild self-righting when flipped
     const rollErr = this.rollAngle; const upright = _u.y;
     if (s.kind === 'bicycle' || s.kind === 'dirtbike') {
-      const lean = -c.steer * clamp(Math.abs(this.forwardSpeed) / 8, 0, 1) * 0.35;
-      const tq = (lean - rollErr) * s.mass * 14 - this.body.angvel().z * s.mass * 2.5;
+      // rollAngle > 0 = leaning left (right side up); a positive torque about the forward axis lifts the left side, i.e.
+      // rolls the bike to the right, so the restoring torque has the sign of the roll error; damping is measured about
+      // the same (body) axis so it works at every heading, not just when the bike faces +z
+      const lean = -c.steer * clamp(Math.abs(this.forwardSpeed) / 8, 0, 1) * 0.35; // steer < 0 is a left turn → lean left (rollAngle > 0)
+      const tq = (rollErr - lean) * s.mass * 14 - angAbout(this.body, _f) * s.mass * 2.5;
       this.body.applyTorqueImpulse({ x: _f.x * tq * dt, y: _f.y * tq * dt, z: _f.z * tq * dt }, true);
     } else if (upright < 0.2 && this.wheelsOnGround === 0 && this.speed < 1 && this.spec.drivetrain === 'wheels') {
       // flipped and stopped → right the vehicle gently
@@ -158,8 +183,9 @@ export class Vehicle {
   private stepHull(dt: number, terrain: Terrain, engineOk: boolean) {
     const s = this.spec, b = this.body, c = this.controls; const he = this.halfExtents; const t = b.translation();
     // buoyancy at 4 corners + centre
-    const pts: [number, number][] = [[-he.x * 0.7, -he.z * 0.75], [he.x * 0.7, -he.z * 0.75], [-he.x * 0.7, he.z * 0.75], [he.x * 0.7, he.z * 0.75], [0, 0]];
-    const draft = s.kind === 'ferry' ? 1.6 : s.kind === 'boat' ? 0.3 : 0.5; const perPoint = (s.mass * 9.81) / pts.length;
+    const cz = this.centreZ; // buoyancy acts on the hull, which sits ahead of the body origin (the stern)
+    const pts: [number, number][] = [[-he.x * 0.7, cz - he.z * 0.75], [he.x * 0.7, cz - he.z * 0.75], [-he.x * 0.7, cz + he.z * 0.75], [he.x * 0.7, cz + he.z * 0.75], [0, cz]];
+    const draft = s.draft ?? (s.kind === 'ferry' ? 1.6 : s.kind === 'boat' ? 0.3 : 0.5); const perPoint = (s.mass * 9.81) / pts.length;
     let submerged = 0;
     for (const [lx, lz] of pts) {
       _v.set(lx, -he.y * 0.4, lz).applyQuaternion(this.quaternion).add(new THREE.Vector3(t.x, t.y, t.z));
@@ -176,11 +202,12 @@ export class Vehicle {
       // propulsion / reverse, rudder torque (needs way on), lateral drag, forward drag
       const thrust = engineOk ? (c.throttle > 0 ? s.engineForce * c.throttle * clamp(1.1 - Math.abs(fwdV) / s.maxSpeed, 0, 1) : s.engineForce * c.throttle * 0.4) : 0;
       const brakeF = c.brake > 0 ? -fwdV * s.mass * 0.8 : 0;
-      const fx = _f.x * (thrust + brakeF) - _r.x * sideV * s.mass * 1.8 - _f.x * fwdV * Math.abs(fwdV) * s.mass * 0.03;
-      const fz = _f.z * (thrust + brakeF) - _r.z * sideV * s.mass * 1.8 - _f.z * fwdV * Math.abs(fwdV) * s.mass * 0.03;
+      const dragK = s.kind === 'speedboat' || s.kind === 'ship' ? 0.012 : 0.03; // planing hulls and long ships run cleaner than dinghies
+      const fx = _f.x * (thrust + brakeF) - _r.x * sideV * s.mass * 1.8 - _f.x * fwdV * Math.abs(fwdV) * s.mass * dragK;
+      const fz = _f.z * (thrust + brakeF) - _r.z * sideV * s.mass * 1.8 - _f.z * fwdV * Math.abs(fwdV) * s.mass * dragK;
       b.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);
       const steerAuthority = clamp(Math.abs(fwdV) / 3, 0.15, 1) * Math.sign(fwdV || 1);
-      const yawT = -c.steer * s.mass * (s.kind === 'ferry' ? 0.9 : 2.4) * steerAuthority - b.angvel().y * s.mass * 0.9;
+      const yawT = -c.steer * s.mass * (s.kind === 'ferry' || s.kind === 'ship' ? 0.9 : 2.4) * steerAuthority - b.angvel().y * s.mass * 0.9;
       b.applyTorqueImpulse({ x: 0, y: yawT * dt, z: 0 }, true);
       // bank into turns, level roll/pitch
       const roll = -c.steer * 0.12 * clamp(Math.abs(fwdV) / 10, 0, 1);
@@ -247,7 +274,7 @@ export class Vehicle {
       if (ctl && off) {
         const len = ctl.wheelSuspensionLength(i) ?? 0.25; const rest = ctl.wheelSuspensionRestLength(i) ?? 0.25;
         w.steer.position.y = w.restY + (rest - len); // compressed suspension raises the wheel relative to the body
-        w.steer.rotation.y = off.steer ? -this.steerVisual : 0;
+        w.steer.rotation.y = off.steer ? this.steerVisual : 0; // yaw about Y is the same in model and body space; steerVisual is already signed for the physics turn direction
         const radius = off.radius; this.spinAngle[i] += (this.forwardSpeed / radius) * dt; w.spin.rotation.x = -this.spinAngle[i];
       } else if (!ctl) { w.spin.rotation.x -= (this.forwardSpeed / Math.max(0.1, w.def.radius)) * dt; }
     }
@@ -289,7 +316,7 @@ export class Vehicle {
 }
 
 /** model-space z of the vehicle's geometric centre (origin is the rear axle) */
-export function modelCentreZ(s: VehicleSpec): number { return s.kind === 'plane' ? -s.wheelbase / 2 - s.length * 0.15 : s.kind === 'helicopter' ? -s.wheelbase / 2 - 1.0 : -s.wheelbase / 2; }
+export function modelCentreZ(s: VehicleSpec): number { return s.centreZ ?? (s.kind === 'plane' ? -s.wheelbase / 2 - s.length * 0.15 : s.kind === 'helicopter' ? -s.wheelbase / 2 - 1.0 : -s.wheelbase / 2); }
 function yQuat(h: number) { _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h); return { x: _q.x, y: _q.y, z: _q.z, w: _q.w }; }
 function angAbout(b: RAPIER.RigidBody, axis: THREE.Vector3) { const a = b.angvel(); return a.x * axis.x + a.y * axis.y + a.z * axis.z; }
 export const headingDelta = (a: number, b: number) => wrapAngle(b - a);

@@ -388,7 +388,11 @@ export function buildParts(s: VehicleSpec): Parts {
     case 'metro-car': return metroCar(s);
     case 'freight-loco': return locomotive(s);
     case 'freight-boxcar': return boxcar(s);
-    default: { const p = P(); sedanBody(p, s); return p; }
+    default: { // stand-ins for imported artwork while its GLB loads
+      if (s.drivetrain === 'hull') return s.length > 14 ? ferry(s) : s.kind === 'speedboat' ? speedboat(s, false) : skiff(s);
+      if (s.kind === 'tractor') return tractor(s); if (s.kind === 'van' || s.kind === 'ambulance') return van(s, s.kind === 'ambulance'); if (s.kind === 'truck') return truck(s); if (s.kind === 'pickup') return pickup(s); if (s.kind === 'taxi') return taxi(s); if (s.kind === 'police') return police(s); if (s.kind === 'supercar') return supercar(s);
+      const p = P(); sedanBody(p, s); return p;
+    }
   }
 }
 

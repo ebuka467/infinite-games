@@ -22,6 +22,19 @@ function buildInfo(buildId: string): Plugin {
     // dev server: give the stylesheet link a per-build query so no cache can pair an old stylesheet with new scripts
     transformIndexHtml: { order: 'pre', handler(html, ctx) { return ctx.server ? html.replace('href="/src/ui/styles.css"', `href="/src/ui/styles.css?v=${encodeURIComponent(buildId).replace(/%20/g, '+')}"`) : html; } },
     transform(code, id) { if (id.replace(/\?.*$/, '').endsWith('/src/ui/styles.css')) return { code: `${code}\n:root { --lv-build: "${buildId}"; }\n`, map: null }; return null; },
+    // production preview: the page and version.json must never be stored by any cache; hashed assets may be cached for a year
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? '/').split('?')[0];
+        if (path.startsWith('/assets/')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        else { // Vite's HTML handler sets its own Cache-Control later — pin ours
+          const orig = res.setHeader.bind(res);
+          res.setHeader = ((name: string, value: number | string | readonly string[]) => orig(name, /^cache-control$/i.test(name) ? 'no-store' : value)) as typeof res.setHeader;
+          orig('Cache-Control', 'no-store');
+        }
+        next();
+      });
+    },
     // (vite preview serves the emitted dist/version.json instead — it must describe the bundle, not the preview process)
     configureServer(server) { server.middlewares.use('/version.json', (_req, res) => { res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(body()); }); },
     generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: body() }); }
@@ -36,7 +49,7 @@ export default defineConfig(({ command }) => {
     plugins: [buildInfo(buildId)],
     server: { host: '0.0.0.0', allowedHosts: true, strictPort: true, headers: { 'Cache-Control': 'no-cache' } },
     // production preview: the HTML must always be revalidated; hashed assets are safe to cache for a year
-    preview: { host: '0.0.0.0', allowedHosts: true, strictPort: true, headers: { 'Cache-Control': 'no-cache' } },
+    preview: { host: '0.0.0.0', allowedHosts: true, strictPort: true, headers: {} }, // (empty: otherwise server.headers would override the per-path middleware above)
     build: {
       target: 'es2022',
       sourcemap: false,

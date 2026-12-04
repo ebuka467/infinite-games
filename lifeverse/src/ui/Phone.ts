@@ -6,7 +6,8 @@
  */
 import type { Game, GameSystem } from '../game/Game';
 import type { Session } from '../game/Session';
-import { el, clear, fmtMoney, fmtTime } from './dom';
+import { el, clear, fmtMoney, fmtTime, keyLabel } from './dom';
+import { effectText, type Activities } from '../game/Activities';
 import { events } from '../core/Events';
 import { DISTRICTS, LOCATIONS, type Location } from '../world/WorldMap';
 import type { Economy } from '../game/Economy';
@@ -25,7 +26,7 @@ const hh2 = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
 const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
-type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats';
+type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
 
 export class PhoneSystem implements GameSystem {
@@ -62,7 +63,7 @@ export class PhoneSystem implements GameSystem {
 
   go(app: App) {
     this.app = app; const s = this.screen; if (!s) return; clear(s); s.classList.toggle('home', app === 'home'); s.scrollTop = 0;
-    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats' };
+    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats', bag: 'Your bag' };
     if (this.title) this.title.textContent = titles[app];
     try {
       switch (app) {
@@ -77,6 +78,7 @@ export class PhoneSystem implements GameSystem {
         case 'transit': return this.renderTransit(s);
         case 'save': return this.renderSave(s);
         case 'stats': return this.renderStats(s);
+        case 'bag': return this.renderBag(s);
       }
     } catch (e) {
       // an app that trips over odd save data shows a readable error instead of leaving a dead, blank phone
@@ -90,8 +92,9 @@ export class PhoneSystem implements GameSystem {
   private renderHome(s: HTMLElement) {
     const g = this.game; const eco = g.getSystem<Economy>('economy');
     s.append(el('div', { class: 'pgreet' }, [el('div', {}, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)])]));
+    const act = g.getSystem<Activities>('activities'); const carrying = act ? act.edibles().reduce((n, [, k]) => n + k, 0) : 0;
     const apps: [App | 'map' | 'settings', string, string, string?][] = [
-      ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
+      ['bag', '🎒', 'Bag', carrying ? String(carrying) : undefined], ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
       ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
     ];
     s.append(el('div', { class: 'apps' }, apps.map(([id, icon, label, badge]) => el('button', { class: 'app', onclick: () => {
@@ -99,6 +102,17 @@ export class PhoneSystem implements GameSystem {
       if (id === 'settings') { this.close(); g.getSystem<PauseMenu>('menu')?.show('settings'); return; }
       if (id === 'inbox') this.unread = 0; this.go(id);
     } }, [el('i', {}, [icon]), label, badge ? el('span', { class: 'badge' }, [badge]) : null]))));
+  }
+  private renderBag(s: HTMLElement) {
+    const g = this.game; const act = g.getSystem<Activities>('activities'); const eco = g.getSystem<Economy>('economy'); const p = g.player;
+    const bar = (label: string, v: number, cls: string) => el('div', { class: 'pneed' }, [el('span', {}, [label]), el('div', { class: 'ptrack' }, [el('div', { class: `pfill ${cls}`, style: `width:${Math.round(v)}%` })]), el('b', {}, [String(Math.round(v))])]);
+    s.append(el('div', { class: 'pneeds' }, [bar('Hunger', p.hunger, 'hunger'), bar('Energy', p.energy, 'energy'), bar('Health', p.health, 'health')]));
+    const food = act?.edibles() ?? [];
+    if (!food.length) s.append(el('p', { class: 'muted' }, ['Nothing edible in your bag. Shops, bakeries and supermarkets sell food you can carry; cafés and restaurants serve it on the spot. Cooking at home is free.']));
+    else s.append(el('p', { class: 'muted' }, [`Tap something to eat it now. Press ${keyLabel(g.input.bindings.inventory?.[0] ?? 'KeyI')} in the world to open the bag without the phone.`]));
+    for (const [c, n] of food) s.append(el('button', { class: 'prow', onclick: () => { act?.eatFromBag(c.id); this.go('bag'); } }, [el('i', { style: `background:${c.hunger ? '#f2b544' : c.health ? '#e63946' : '#4cc9f0'}` }), el('span', { class: 'nm' }, [`${c.label} ×${n}`, el('small', { class: 'muted' }, [effectText(c)])]), el('span', { class: 'muted' }, ['Eat'])]));
+    const other = [...(eco?.inventory.entries() ?? [])].filter(([id]) => !food.some(([c]) => c.id === id));
+    if (other.length) s.append(el('div', { class: 'kv', style: 'margin-top:10px' }, other.flatMap(([id, n]) => [el('span', { class: 'muted' }, [id]), el('b', {}, [`×${n}`])])));
   }
   private renderTaxi(s: HTMLElement) {
     const tr = this.game.getSystem<TrafficSystem>('traffic');

@@ -224,17 +224,25 @@ export class Activities implements GameSystem {
         if (eatIn && (c.hunger || c.energy)) { panel.close(); const seat = o.seat; this.timed(`Enjoying ${c.label.toLowerCase()}`, 'eat', 3.5, 20, () => this.consume(c), seat?.pos, seat ? seat.rot : undefined); return; }
         eco.addItem(c.id, 1); render(); return 'keep';
       } })), eco.money);
-      panel.text(eatIn ? 'Pick something and it is served right away.' : 'Items go to your bag — use them from the phone (Bag).', 'muted');
+      panel.text(eatIn ? 'Pick something and it is served right away.' : `Items go to your bag — press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} (or open Bag on the phone) to eat them wherever you are.`, 'muted');
     };
     render();
   }
+  private bagPanel: Panel | null = null;
+  /** Food you are carrying (anything with a hunger/energy/health effect). */
+  edibles(): [Consumable, number][] { return [...this.economy.inventory.entries()].filter(([id]) => FOOD[id] && (FOOD[id].hunger || FOOD[id].energy || FOOD[id].health)).map(([id, n]) => [FOOD[id], n]); }
+  /** Eats one item from the bag (used by the bag panel and the phone's Bag app). */
+  eatFromBag(id: string): boolean { const c = FOOD[id]; if (!c || !this.economy.useItem(id, 1)) return false; this.consume(c); this.toast(`${c.label}: ${effectText(c)}`, 'good'); return true; }
+  /** The bag (I / Tab): toggles the "Your bag" panel. */
+  toggleBag() { if (this.bagPanel && !this.bagPanel.closed) { this.bagPanel.close(); return; } this.openInventoryMenu(); }
   openInventoryMenu() {
-    const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, 'Your bag', `Cash ${fmtMoney(eco.money)}`);
+    const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, 'Your bag', `Cash ${fmtMoney(eco.money)}`); this.bagPanel = panel;
     const render = () => {
       panel.clearBody();
       const entries = [...eco.inventory.entries()].filter(([id]) => FOOD[id]);
-      if (!entries.length) panel.text('Nothing edible in here.', 'muted');
-      panel.list(entries.map(([id, n]) => { const c = FOOD[id]; return { id, label: `${c.label} ×${n}`, sub: effectText(c), onPick: () => { if (eco.useItem(id, 1)) { this.consume(c); this.toast(`${c.label}: ${effectText(c)}`); } render(); return 'keep'; } }; }));
+      if (!entries.length) panel.text('Nothing edible in here. Shops, bakeries and supermarkets sell food you can carry; cafés and restaurants serve it on the spot.', 'muted');
+      else panel.text(`Press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} any time to open this bag. Pick something to eat it now.`, 'muted');
+      panel.list(entries.map(([id, n]) => { const c = FOOD[id]; return { id, label: `${c.label} ×${n}`, sub: effectText(c), onPick: () => { this.eatFromBag(id); render(); return 'keep'; } }; }));
       const other = [...eco.inventory.entries()].filter(([id]) => !FOOD[id]);
       if (other.length) panel.kv(other.map(([id, n]) => [id, `×${n}`] as [string, string]));
     };
@@ -325,7 +333,7 @@ export class Activities implements GameSystem {
       const hosp = g.plan.buildings.filter((b) => b.type.interior === 'hospital' || b.type.interior === 'clinic').sort((a, b) => Math.hypot(a.x - p.position.x, a.z - p.position.z) - Math.hypot(b.x - p.position.x, b.z - p.position.z))[0];
       const fee = Math.min(eco.money, Math.round(60 + eco.money * 0.08));
       if (hosp) { const dx = Math.sin(hosp.rot), dz = Math.cos(hosp.rot); p.teleport(hosp.x + dx * (hosp.hd + 3), hosp.y + 0.2, hosp.z + dz * (hosp.hd + 3), hosp.rot + Math.PI); }
-      p.health = 100; p.stamina = 100; p.energy = Math.max(p.energy, 50); p.mode = 'walk';
+      p.health = 100; p.stamina = 100; p.energy = Math.max(p.energy, 50); p.hunger = Math.max(p.hunger, 60); p.mode = 'walk'; // they feed you on the ward
       g.clock.advanceMinutes(240); if (fee > 0) eco.pay(fee, 'Hospital fees', { silent: true });
       g.hud.banner('wasted', 'WASTED', fee > 0 ? `Hospital fees ${fmtMoney(fee)}` : 'You wake up in hospital');
       setTimeout(() => g.hud.setFade(false), 400);
@@ -346,6 +354,12 @@ export class Activities implements GameSystem {
   private warnTimers = { hunger: 0, energy: 0 };
   update(dt: number) {
     const g = this.game; const p = g.player;
+    // I / Tab: the bag. Works while walking, while the bag itself is open (closes it) and from the phone (swaps to the bag).
+    if (g.input.consume('inventory')) {
+      const bagOpen = !!this.bagPanel && !this.bagPanel.closed; const phone = g.getSystem<{ open: boolean; close(): void } & GameSystem>('phone');
+      if (bagOpen) this.bagPanel!.close();
+      else if (!g.input.blocked || phone?.open) { phone?.close(); this.openInventoryMenu(); }
+    }
     // busy time-lapse
     if (this.busy) {
       const b = this.busy; b.t += dt; const frac = Math.min(1, b.t / b.realSec);
@@ -366,7 +380,11 @@ export class Activities implements GameSystem {
     }
     // need warnings
     this.warnTimers.hunger -= dt; this.warnTimers.energy -= dt;
-    if (p.hunger < 15 && this.warnTimers.hunger <= 0) { this.warnTimers.hunger = 90; this.toast(p.hunger <= 0 ? 'You are starving — eat something!' : 'You are getting hungry.', 'warn'); }
+    if (p.hunger < 15 && this.warnTimers.hunger <= 0) {
+      this.warnTimers.hunger = p.hunger <= 0 ? 45 : 90; const food = this.edibles().filter(([c]) => c.hunger); const key = keyLabel(g.input.bindings.inventory?.[0] ?? 'KeyI');
+      const how = food.length ? `press ${key} to open your bag and eat the ${food[0][0].label.toLowerCase()} you are carrying` : 'buy something at a shop, bakery or café (food icons on the map) — or cook at home';
+      this.toast(p.hunger <= 0 ? `You are starving and losing health — ${how}.` : `You are getting hungry — ${how}.`, 'warn');
+    }
     if (p.energy < 12 && this.warnTimers.energy <= 0) { this.warnTimers.energy = 90; this.toast('You are exhausted. Find a bed.', 'warn'); }
   }
   serialize() { return { homeId: this.homeId, hotelNight: this.hotelNight, fun: this.fun, hygiene: this.hygiene, stats: this.stats }; }
@@ -384,5 +402,5 @@ export class Activities implements GameSystem {
   dispose() { for (const o of this.offs) o(); }
 }
 
-function effectText(c: Consumable) { const parts: string[] = []; if (c.hunger) parts.push(`hunger +${c.hunger}`); if (c.energy) parts.push(`energy ${c.energy > 0 ? '+' : ''}${c.energy}`); if (c.health) parts.push(`health ${c.health > 0 ? '+' : ''}${c.health}`); if (c.fun) parts.push(`fun +${c.fun}`); return parts.join(' · ') || (c.sub ?? ''); }
+export function effectText(c: Consumable) { const parts: string[] = []; if (c.hunger) parts.push(`hunger +${c.hunger}`); if (c.energy) parts.push(`energy ${c.energy > 0 ? '+' : ''}${c.energy}`); if (c.health) parts.push(`health ${c.health > 0 ? '+' : ''}${c.health}`); if (c.fun) parts.push(`fun +${c.fun}`); return parts.join(' · ') || (c.sub ?? ''); }
 function keyFor(g: Game, action: Action) { const code = g.settings.bindings?.[action]?.[0] ?? DEFAULT_BINDINGS[action]?.[0]; return keyLabel(code); }

@@ -173,6 +173,10 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .phone .msg .from { color: var(--accent); font-weight: 700; font-size: 11px; }
 .phone .txn { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
 .phone .prow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 13px; }
+.phone .pneeds { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.phone .pneed { display: grid; grid-template-columns: 56px 1fr 28px; align-items: center; gap: 8px; font-size: 12px; } .phone .pneed b { text-align: right; font-variant-numeric: tabular-nums; }
+.phone .ptrack { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: hidden; } .phone .pfill { height: 100%; border-radius: 4px; background: #4cc9f0; }
+.phone .pfill.hunger { background: #f2b544; } .phone .pfill.energy { background: #4cc9f0; } .phone .pfill.health { background: #e63946; }
 .phone .prow i, .atlas .place i, .atlas .kinds i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .phone .prow .nm { flex: 1; display: flex; flex-direction: column; } .phone .prow small { font-size: 11px; }
 .phone .pwanted { font-size: 26px; letter-spacing: 3px; text-align: center; margin: 6px 0; } .phone .pwanted span { opacity: 0.2; } .phone .pwanted span.on { opacity: 1; color: #ffd166; }

@@ -4,3 +4,5 @@ dist/
 .vite/
 coverage/
 artifacts/
+# Mint 3D models are vendored by `npm run fetch:mint` (522 MB of CC0 GLBs) — keep them out of git; index.json stays tracked
+public/assets/mint/*.glb

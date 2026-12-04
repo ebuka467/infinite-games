@@ -15,10 +15,33 @@ import { LOCATIONS, districtAt } from './WorldMap';
 import { box, cone, cylinder, sphere, merge, place } from '../render/Geo';
 import { events } from '../core/Events';
 import { frontDoor } from './CityPlan';
+import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitLength, type MintModel } from '../assets/Mint';
 
-export type AnimalKind = 'gull' | 'pigeon' | 'dog' | 'cat' | 'cow' | 'sheep' | 'chicken' | 'duck' | 'deer';
+export type AnimalKind = 'gull' | 'pigeon' | 'dog' | 'cat' | 'cow' | 'sheep' | 'chicken' | 'duck' | 'deer' | 'horse' | 'goat' | 'pig' | 'fox' | 'rabbit' | 'heron';
 type Part = 'body' | 'legA' | 'legB' | 'wingL' | 'wingR';
 interface KindDef { parts: Partial<Record<Part, THREE.BufferGeometry>>; flier: boolean; swims?: boolean; speed: number; tints: string[]; cap: number; fleeR: number; idle: [number, number]; roam: number }
+/**
+ * Textured artwork from the Mint library (CC0, see assets/Mint.ts) that dresses the animals once it has loaded: each
+ * kind lists a few breeds and the nose-to-tail length they are scaled to. The low-poly bodies below stay as the
+ * stand-in (and the only version in the tests, where no GLB is loaded).
+ */
+export const MINT_SKINS: Partial<Record<AnimalKind, { slugs: string[]; length: number }>> = {
+  dog: { slugs: ['beagle-dog', 'golden-retriever-dog', 'german-shepherd-dog', 'corgi-dog'], length: 0.95 },
+  cat: { slugs: ['tabby-house-cat', 'black-cat', 'siamese-cat'], length: 0.62 },
+  cow: { slugs: ['dairy-cow', 'hereford-cow', 'highland-cow'], length: 2.4 },
+  sheep: { slugs: ['woolly-sheep', 'black-faced-sheep'], length: 1.3 },
+  chicken: { slugs: ['farm-chicken', 'farm-chicken', 'rooster'], length: 0.48 },
+  duck: { slugs: ['mallard-duck', 'mallard-duck', 'farm-goose'], length: 0.55 },
+  deer: { slugs: ['white-tailed-deer-buck'], length: 1.9 },
+  gull: { slugs: ['seagull'], length: 0.55 },
+  pigeon: { slugs: ['city-pigeon'], length: 0.34 },
+  horse: { slugs: ['brown-horse', 'donkey'], length: 2.3 },
+  goat: { slugs: ['farm-goat'], length: 1.2 },
+  pig: { slugs: ['pink-pig'], length: 1.4 },
+  fox: { slugs: ['red-fox'], length: 1.0 },
+  rabbit: { slugs: ['cottontail-rabbit', 'gray-squirrel'], length: 0.42 },
+  heron: { slugs: ['grey-heron', 'brown-pelican'], length: 1.1 }
+};
 interface Spot { kind: AnimalKind; x: number; z: number; r: number; n: number; alt?: number; spawned: boolean; near: boolean }
 interface Animal {
   kind: AnimalKind; i: number; spot: Spot; x: number; y: number; z: number; heading: number; targetHeading: number;
@@ -26,7 +49,7 @@ interface Animal {
   /** fliers: orbit parameters */ orbitR: number; orbitW: number; orbitH: number; bob: number; glide: number;
   followUntil: number;
 }
-interface Flock { def: KindDef; meshes: Partial<Record<Part, THREE.InstancedMesh>>; animals: Animal[] }
+interface Flock { def: KindDef; meshes: Partial<Record<Part, THREE.InstancedMesh>>; animals: Animal[]; /** Mint breeds, one instanced mesh each (null until loaded; undefined = failed / not requested) */ skins: (THREE.InstancedMesh | null | undefined)[]; skinRequested: boolean }
 
 const FAR = 230, NEAR_SPOT = 320;
 const WHITE = '#ffffff', DARK = '#2a2622', BEAK = '#e7a33b';
@@ -85,7 +108,20 @@ function defs(): Record<AnimalKind, KindDef> {
     return { parts: { body, wingL, wingR }, flier: true, speed: big ? 9 : 6, tints: big ? ['#ffffff', '#f4f4f4', '#e9edf0'] : ['#8a8f99', '#6f7480', '#a7a9ad', '#b7a9a0'], cap: big ? 60 : 48, fleeR: big ? 0 : 3.5, idle: [2, 8], roam: 30 };
   };
   // beak/leg/eye details were coloured per part above; tint multiplies, so keep tintable areas white
-  return { dog: dog(), cat: cat(), cow: cow(), sheep: sheep(), chicken: chicken(), duck: duck(), deer: deer(), gull: bird(true), pigeon: bird(false) };
+  const scaled = (d: KindDef, sx: number, sy: number, sz: number, o: Partial<KindDef>): KindDef => {
+    const parts: KindDef['parts'] = {}; for (const [k, g] of Object.entries(d.parts) as [Part, THREE.BufferGeometry][]) { const c = g.clone(); c.scale(sx, sy, sz); parts[k] = c; }
+    return { ...d, parts, ...o };
+  };
+  const D = { dog: dog(), cat: cat(), cow: cow(), sheep: sheep(), chicken: chicken(), duck: duck(), deer: deer(), gull: bird(true), pigeon: bird(false) };
+  return {
+    ...D,
+    horse: scaled(D.deer, 1.2, 1.25, 1.25, { speed: 1.3, tints: ['#6b4a2b', '#2d2420', '#b0895e', '#d9cfc2'], cap: 10, fleeR: 0, idle: [5, 16], roam: 18 }),
+    goat: scaled(D.sheep, 0.85, 0.95, 0.95, { tints: ['#e7dccb', '#8c7355', '#3b312b', '#c9b28f'], cap: 16, fleeR: 3, idle: [3, 10], roam: 10 }),
+    pig: scaled(D.sheep, 1.05, 0.8, 1.1, { speed: 0.8, tints: ['#f1b7b0', '#e8a39a', '#d79a90'], cap: 16, fleeR: 2.5, idle: [4, 12], roam: 8 }),
+    fox: scaled(D.dog, 0.85, 0.85, 1.0, { speed: 2.2, tints: ['#d2662a', '#c45a22', '#b8521f'], cap: 8, fleeR: 16, idle: [3, 9], roam: 14 }),
+    rabbit: scaled(D.cat, 0.6, 0.7, 0.55, { speed: 2.6, tints: ['#9a8a74', '#6e5f4c', '#c9bda9'], cap: 16, fleeR: 7, idle: [2, 6], roam: 6 }),
+    heron: scaled(D.gull, 1.6, 1.6, 1.6, { speed: 7, tints: ['#9aa3a8', '#7d868c'], cap: 10, fleeR: 12, idle: [6, 16], roam: 20 })
+  };
 }
 
 export class Fauna implements GameSystem {
@@ -111,7 +147,7 @@ export class Fauna implements GameSystem {
         for (let i = 0; i < def.cap; i++) m.setMatrixAt(i, this.hidden); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.name = `fauna:${kind}:${part}`;
         meshes[part] = m; this.group.add(m);
       }
-      this.flocks.set(kind, { def, meshes, animals: [] });
+      this.flocks.set(kind, { def, meshes, animals: [], skins: [], skinRequested: false });
     }
     this.plant();
     game.scene.add(this.group);
@@ -146,17 +182,46 @@ export class Fauna implements GameSystem {
       if (cows <= sheep && cows < 4) { add('cow', x, z, 22, 5); cows++; } else if (sheep < 4) { add('sheep', x, z, 20, 8); sheep++; }
     }
     let hens = 0; for (const b of farmBld.filter((b) => b.type.id === 'farmhouse' || b.type.id === 'barn' || b.type.interior === 'farmhouse')) { if (hens >= 5) break; const fd = frontDoor(b); add('chicken', fd.outsideX, fd.outsideZ, 9, 6); hens++; }
+    // the rest of the farmyard: a paddock of horses, goats and pigs near the barn, more paddocks further out
+    const barn = named('barn') ?? named('farmstead');
+    if (barn) { for (const [kind, n, r] of [['horse', 3, 26], ['goat', 5, 16], ['pig', 4, 12]] as [AnimalKind, number, number][]) { for (let tries = 0; tries < 300; tries++) { const x = barn.x + rng.range(-90, 90), z = barn.z + rng.range(-90, 90); if (!farOpen(x, z, 24) || this.spots.some((s) => s !== undefined && Math.hypot(s.x - x, s.z - z) < 30 && s.kind !== 'chicken')) continue; add(kind, x, z, r, n); break; } } }
+    for (let tries = 0, horses = 0; tries < 2000 && horses < 2; tries++) { const x = -1900 + rng.range(-900, 900), z = -1500 + rng.range(-800, 800); if (!farOpen(x, z, 40) || this.spots.some((s) => s.kind !== 'chicken' && Math.hypot(s.x - x, s.z - z) < 110)) continue; add('horse', x, z, 24, 3); horses++; }
+    // foxes and rabbits in the pines; herons fishing the canals and the lake shore
+    for (let tries = 0, n = 0; tries < 2000 && n < 6; tries++) { const x = 600 + rng.range(-1300, 1300), z = -2500 + rng.range(-700, 700); if (!open(x, z) || districtAt(x, z).id !== 'pine-wilderness' || plan.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < 50)) continue; if (this.spots.some((s) => (s.kind === 'fox' || s.kind === 'rabbit') && Math.hypot(s.x - x, s.z - z) < 160)) continue; add(n % 3 === 0 ? 'fox' : 'rabbit', x, z, n % 3 === 0 ? 30 : 18, n % 3 === 0 ? 1 : 4); n++; }
+    for (let tries = 0, n = 0; tries < 1500 && n < 3; tries++) { const x = -400 + rng.range(-500, 500), z = 2450 + rng.range(-350, 350); if (!terrain.isWater(x, z) || districtAt(x, z).id !== 'venice-canals' || this.spots.some((s) => s.kind === 'heron' && Math.hypot(s.x - x, s.z - z) < 200)) continue; add('heron', x, z, 30, 2, 6 + rng.range(0, 4)); n++; }
     // ducks on the canals and the pine lake
     let ducks = 0;
     for (let tries = 0; tries < 3000 && ducks < 4; tries++) { const x = -400 + rng.range(-500, 500), z = 2450 + rng.range(-350, 350); if (!terrain.isWater(x, z) || districtAt(x, z).id !== 'venice-canals') continue; if (this.spots.some((s) => s.kind === 'duck' && Math.hypot(s.x - x, s.z - z) < 150)) continue; add('duck', x, z, 7, 5); ducks++; }
     const lake = LOCATIONS.find((l) => l.id === 'pine-lake'); if (lake) { for (let tries = 0; tries < 400; tries++) { const x = lake.x + rng.range(-120, 120), z = lake.z + rng.range(-120, 120); if (terrain.isWater(x, z)) { add('duck', x, z, 10, 6); break; } } }
+    if (lake) add('heron', lake.x + 40, lake.z - 30, 60, 3, 8);
     // deer in the pine forest, away from the campsite
     let deer = 0;
     for (let tries = 0; tries < 3000 && deer < 4; tries++) { const x = 600 + rng.range(-1300, 1300), z = -2500 + rng.range(-700, 700); if (!open(x, z) || districtAt(x, z).id !== 'pine-wilderness') continue; if (Math.hypot(x - 140, z + 1930) < 150 || plan.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < 60)) continue; if (this.spots.some((s) => s.kind === 'deer' && Math.hypot(s.x - x, s.z - z) < 250)) continue; add('deer', x, z, 30, 3); deer++; }
   }
 
+  /** Dress a kind in its Mint artwork (loaded on first spawn; silently keeps the low-poly body when unavailable). */
+  private requestSkins(kind: AnimalKind, flock: Flock) {
+    flock.skinRequested = true; const cfg = MINT_SKINS[kind]; if (!cfg || !mintAvailable() || mintSuspended()) return;
+    cfg.slugs.forEach((slug, si) => {
+      if (flock.skins[si] || mintFailed(slug)) return; // already dressed / broken for good
+      flock.skins[si] = null;
+      void loadMint(slug).then((m: MintModel | null) => {
+        if (!m || this.disposed) { flock.skins[si] = undefined; flock.skinRequested = false; return; } // not now: asked again later
+        const { geo, mat } = mintMerged(m, fitLength(m, cfg.length), 0);
+        const im = new THREE.InstancedMesh(geo, mat, flock.def.cap); im.castShadow = !flock.def.flier; im.receiveShadow = false; im.frustumCulled = false; im.count = flock.def.cap;
+        for (let i = 0; i < flock.def.cap; i++) im.setMatrixAt(i, this.hidden); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.name = `fauna:${kind}:mint:${slug}`;
+        flock.skins[si] = im; this.group.add(im);
+        for (const a of flock.animals) if (this.skinOf(flock, a) === si) for (const pm of Object.values(flock.meshes)) pm.setMatrixAt(a.i, this.hidden); // the body is now the artwork
+      });
+    });
+  }
+  /** which breed an animal wears: a stable pick per animal, or -1 while it still uses the low-poly body */
+  private skinOf(flock: Flock, a: Animal): number { const n = flock.skins.length; if (!n) return -1; const si = (a.i * 7 + a.spot.n) % n; return flock.skins[si] ? si : -1; }
+  private disposed = false;
+
   private spawn(spot: Spot) {
     const flock = this.flocks.get(spot.kind)!; const def = flock.def; const rng = new Rng(`${spot.kind}:${spot.x.toFixed(0)}:${spot.z.toFixed(0)}`);
+    if (!flock.skinRequested) this.requestSkins(spot.kind, flock);
     for (let k = 0; k < spot.n; k++) {
       if (flock.animals.length >= def.cap) return;
       const i = flock.animals.length; const a0 = rng.range(0, Math.PI * 2), r0 = rng.range(0, spot.r * 0.7);
@@ -184,12 +249,15 @@ export class Fauna implements GameSystem {
         if (d2 > FAR * FAR) { if (a.spot.near === false || d2 > FAR * FAR * 2) { this.hide(flock, a); continue; } }
         this.step(a, def, dt, p, terrain); this.pose(flock, a, def); dirty = true;
       }
-      if (dirty || flock.animals.length) for (const m of Object.values(flock.meshes)) m.instanceMatrix.needsUpdate = true;
+      if (dirty || flock.animals.length) { for (const m of Object.values(flock.meshes)) m.instanceMatrix.needsUpdate = true; for (const sk of flock.skins) if (sk) sk.instanceMatrix.needsUpdate = true; }
       void kind;
     }
     if (this.feedTimer > 0) this.feedTimer -= dt;
+    // artwork that did not arrive (offline, CDN suspended) is asked for again once a minute while the kind is on screen
+    this.skinRetry -= dt; if (this.skinRetry <= 0) { this.skinRetry = 60; for (const [kind, flock] of this.flocks) if (!flock.skinRequested && flock.animals.length) this.requestSkins(kind, flock); }
   }
-  private hide(flock: Flock, a: Animal) { for (const m of Object.values(flock.meshes)) m.setMatrixAt(a.i, this.hidden); }
+  private skinRetry = 60;
+  private hide(flock: Flock, a: Animal) { for (const m of Object.values(flock.meshes)) m.setMatrixAt(a.i, this.hidden); for (const sk of flock.skins) if (sk) sk.setMatrixAt(a.i, this.hidden); }
 
   private step(a: Animal, def: KindDef, dt: number, p: THREE.Vector3, terrain: Game['terrain']) {
     const toP = Math.hypot(p.x - a.x, p.z - a.z);
@@ -262,6 +330,11 @@ export class Fauna implements GameSystem {
     const pitch = def.flier && (a.state === 'fly' || a.state === 'land') ? clamp(-(a.y - (a.spot.alt ?? 0)) * 0 + 0.05, -0.4, 0.4) : 0;
     E.set(pitch, a.heading, def.flier && a.state === 'fly' ? Math.sin(this.t * 0.5 + a.bob) * 0.3 : 0, 'YXZ'); Q.setFromEuler(E); S.setScalar(a.scale);
     P.set(a.x, a.y + bodyBob, a.z); M.compose(P, Q, S);
+    const si = this.skinOf(flock, a);
+    if (si >= 0) { // rigid artwork: a trot is a little nod and bounce instead of swinging legs
+      const sk = flock.skins[si]!; if (moving && !def.flier) { E.set(pitch + gait * 0.05, a.heading, gait * 0.03, 'YXZ'); Q.setFromEuler(E); P.y += Math.abs(gait) * 0.025 * a.scale; M.compose(P, Q, S); }
+      sk.setMatrixAt(a.i, M); return;
+    }
     const body = flock.meshes.body; if (body) body.setMatrixAt(a.i, M);
     const base = M.clone();
     const legSwing = (sign: number, m: THREE.InstancedMesh) => { const L = new THREE.Matrix4().makeRotationX(gait * 0.55 * sign); m.setMatrixAt(a.i, base.clone().multiply(L)); };
@@ -302,5 +375,5 @@ export class Fauna implements GameSystem {
   census(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, f] of this.flocks) o[k] = f.animals.length; o.spots = this.spots.length; return o; }
   nearestAnimal(x: number, z: number): { kind: AnimalKind; x: number; z: number; d: number } | null { let best: Animal | null = null, bd = Infinity; for (const a of this.all) { const d = Math.hypot(a.x - x, a.z - z); if (d < bd) { bd = d; best = a; } } return best ? { kind: best.kind, x: best.x, z: best.z, d: bd } : null; }
   spotsNear(x: number, z: number, r: number) { return this.spots.filter((s) => Math.hypot(s.x - x, s.z - z) < r).map((s) => ({ kind: s.kind, x: s.x, z: s.z, n: s.n })); }
-  dispose() { this.registry.remove('fauna:feed'); this.group.removeFromParent(); for (const f of this.flocks.values()) for (const m of Object.values(f.meshes)) { m.geometry.dispose(); m.dispose(); } this.mat.dispose(); }
+  dispose() { this.disposed = true; this.registry.remove('fauna:feed'); this.group.removeFromParent(); for (const f of this.flocks.values()) { for (const m of Object.values(f.meshes)) { m.geometry.dispose(); m.dispose(); } for (const sk of f.skins) if (sk) { sk.geometry.dispose(); sk.dispose(); } } this.mat.dispose(); }
 }

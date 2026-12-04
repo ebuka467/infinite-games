@@ -13,6 +13,7 @@ import { RailSystem } from '../transit/Rail';
 import { FerrySystem } from '../transit/Ferry';
 import { AirTraffic } from '../transit/AirTraffic';
 import { Fauna } from '../world/Fauna';
+import { PropSystem } from '../world/Props';
 import { PoliceSystem } from './Police';
 import { JobsSystem } from './Jobs';
 import { HouseholdSystem } from './Household';
@@ -34,6 +35,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new FerrySystem(game));
   game.addSystem(new AirTraffic(game));
   game.addSystem(new Fauna(game, registry));
+  game.addSystem(new PropSystem(game));
   game.addSystem(new PoliceSystem(game));
   game.addSystem(new JobsSystem(game));
   game.addSystem(new HouseholdSystem(game));

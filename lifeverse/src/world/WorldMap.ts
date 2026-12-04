@@ -102,6 +102,8 @@ export const LOCATIONS: Location[] = [
   { id: 'capital-metro', name: 'Capital Central Station', district: 'capital', x: 600, z: 0, kind: 'transit', building: 'station' },
   { id: 'capital-alley', name: 'Capital back street', district: 'capital', x: 420, z: -340, kind: 'landmark' },
   { id: 'capital-depot', name: 'Community Food Depot', district: 'capital', x: -420, z: 440, kind: 'civic', building: 'warehouse-small' },
+  { id: 'fire-station', name: 'Capital Fire Station 1', district: 'capital', x: 140, z: 560, kind: 'civic', building: 'firehouse' },
+  { id: 'works-depot', name: 'City Works Depot', district: 'capital', x: 380, z: 560, kind: 'work', building: 'warehouse' },
   { id: 'fuel-capital', name: 'Capital Fuel', district: 'capital', x: -660, z: 300, kind: 'shop', building: 'fuel' },
   { id: 'cafe-capital', name: 'Square Café', district: 'capital', x: -80, z: -140, kind: 'shop', building: 'cafe' },
   { id: 'restaurant-capital', name: 'Bistro Meridian', district: 'capital', x: 120, z: -140, kind: 'shop', building: 'restaurant' },

@@ -8,6 +8,7 @@
  * Model space: Y up, forward −Z, origin on the road at the REAR axle (boats: keel at the stern).
  */
 import { MODEL_DIMS, type ModelDims } from './ModelDims';
+import { MINT } from '../assets/Mint';
 
 export type VehicleKind = 'car' | 'supercar' | 'pickup' | 'taxi' | 'police' | 'van' | 'ambulance' | 'bus' | 'truck' | 'tractor' | 'forklift'
   | 'bicycle' | 'dirtbike' | 'boat' | 'speedboat' | 'ship' | 'ferry' | 'plane' | 'helicopter' | 'metro' | 'locomotive' | 'railcar';
@@ -15,7 +16,9 @@ export type Drivetrain = 'wheels' | 'hull' | 'air' | 'rail';
 
 export interface VehicleSpec {
   id: string; name: string; kind: VehicleKind; drivetrain: Drivetrain;
-  source: 'glb' | 'procedural'; path?: string;
+  source: 'glb' | 'procedural' | 'mint'; path?: string;
+  /** Mint artwork (see assets/Mint.ts): one rigid textured mesh scaled to `length`; wheels are detected from the geometry */
+  mint?: { slug: string; /** which way the model's own front points ('auto' = read it off the roofline for cars) */ face: 'auto' | '+z' | '-z'; /** extra x scale when a model is too wide for its length */ widthScale: number; wheels: 2 | 4; /** spinning wheel overlays over the baked wheels while moving */ overlay: boolean };
   color: string; price: number; description: string;
   length: number; width: number; height: number; wheelbase: number; track: number; wheelRadius: number; mass: number;
   /** m/s */ maxSpeed: number; engineForce: number;
@@ -91,7 +94,195 @@ function proc(id: string, name: string, kind: VehicleKind, drivetrain: Drivetrai
   };
 }
 
+/** Class defaults for Mint artwork: real-world length (the models are normalised), wheel size, mass and handling. */
+type MintClass = 'city' | 'hatch' | 'sedan' | 'wagon' | 'suv' | 'crossover' | 'minivan' | 'coupe' | 'sports' | 'super' | 'hyper' | 'luxury' | 'limo' | 'classic' | 'pickup' | 'van' | 'boxvan' | 'truck' | 'heavy' | 'bus' | 'minibus' | 'tractor' | 'atv' | 'moto' | 'scooter' | 'bicycle';
+export const MINT_CLASS: Record<MintClass, { kind: VehicleKind; length: number; wheelRadius: number; mass: number; price: number; seats: number; cargo: number; maxSpeed: number; power: number; grip: number; wb: number; cab: Cab; wheels: 2 | 4 }> = {
+  city:      { kind: 'car', length: 3.4, wheelRadius: 0.29, mass: 1000, price: 8500, seats: 4, cargo: 2, maxSpeed: 42, power: 5.6, grip: 0.98, wb: 0.66, cab: 'mid', wheels: 4 },
+  hatch:     { kind: 'car', length: 4.15, wheelRadius: 0.31, mass: 1250, price: 11500, seats: 4, cargo: 3, maxSpeed: 48, power: 6.2, grip: 0.98, wb: 0.62, cab: 'mid', wheels: 4 },
+  sedan:     { kind: 'car', length: 4.75, wheelRadius: 0.33, mass: 1450, price: 14500, seats: 4, cargo: 4, maxSpeed: 50, power: 6.4, grip: 0.97, wb: 0.6, cab: 'mid', wheels: 4 },
+  wagon:     { kind: 'car', length: 4.9, wheelRadius: 0.33, mass: 1600, price: 17500, seats: 5, cargo: 8, maxSpeed: 50, power: 6.2, grip: 0.97, wb: 0.6, cab: 'mid', wheels: 4 },
+  crossover: { kind: 'car', length: 4.5, wheelRadius: 0.35, mass: 1600, price: 17800, seats: 5, cargo: 6, maxSpeed: 48, power: 6.0, grip: 1.0, wb: 0.6, cab: 'mid', wheels: 4 },
+  suv:       { kind: 'car', length: 4.95, wheelRadius: 0.38, mass: 2100, price: 24500, seats: 5, cargo: 8, maxSpeed: 48, power: 6.0, grip: 1.02, wb: 0.59, cab: 'mid', wheels: 4 },
+  minivan:   { kind: 'van', length: 5.0, wheelRadius: 0.34, mass: 1900, price: 19500, seats: 7, cargo: 8, maxSpeed: 46, power: 5.8, grip: 0.96, wb: 0.6, cab: 'front', wheels: 4 },
+  coupe:     { kind: 'car', length: 4.6, wheelRadius: 0.34, mass: 1550, price: 32000, seats: 2, cargo: 2, maxSpeed: 56, power: 7.5, grip: 1.05, wb: 0.6, cab: 'mid', wheels: 4 },
+  sports:    { kind: 'supercar', length: 4.5, wheelRadius: 0.34, mass: 1500, price: 78000, seats: 2, cargo: 1, maxSpeed: 68, power: 9.5, grip: 1.15, wb: 0.58, cab: 'mid', wheels: 4 },
+  super:     { kind: 'supercar', length: 4.6, wheelRadius: 0.35, mass: 1500, price: 320000, seats: 2, cargo: 1, maxSpeed: 82, power: 12.5, grip: 1.22, wb: 0.58, cab: 'mid', wheels: 4 },
+  hyper:     { kind: 'supercar', length: 4.7, wheelRadius: 0.35, mass: 1600, price: 1500000, seats: 2, cargo: 0, maxSpeed: 95, power: 15, grip: 1.3, wb: 0.58, cab: 'mid', wheels: 4 },
+  luxury:    { kind: 'car', length: 5.2, wheelRadius: 0.36, mass: 2100, price: 92000, seats: 5, cargo: 6, maxSpeed: 60, power: 7.8, grip: 1.02, wb: 0.6, cab: 'mid', wheels: 4 },
+  limo:      { kind: 'car', length: 8.5, wheelRadius: 0.36, mass: 3200, price: 160000, seats: 8, cargo: 6, maxSpeed: 44, power: 5.0, grip: 0.9, wb: 0.7, cab: 'front', wheels: 4 },
+  classic:   { kind: 'car', length: 4.7, wheelRadius: 0.36, mass: 1500, price: 42000, seats: 4, cargo: 3, maxSpeed: 40, power: 4.8, grip: 0.86, wb: 0.6, cab: 'mid', wheels: 4 },
+  pickup:    { kind: 'pickup', length: 5.5, wheelRadius: 0.4, mass: 2300, price: 16500, seats: 3, cargo: 12, maxSpeed: 46, power: 5.8, grip: 1.0, wb: 0.6, cab: 'front', wheels: 4 },
+  van:       { kind: 'van', length: 5.5, wheelRadius: 0.36, mass: 2400, price: 17500, seats: 2, cargo: 20, maxSpeed: 42, power: 5.4, grip: 0.94, wb: 0.6, cab: 'forward', wheels: 4 },
+  boxvan:    { kind: 'truck', length: 7.4, wheelRadius: 0.42, mass: 4200, price: 30000, seats: 2, cargo: 40, maxSpeed: 34, power: 4.6, grip: 0.92, wb: 0.58, cab: 'forward', wheels: 4 },
+  truck:     { kind: 'truck', length: 8.5, wheelRadius: 0.5, mass: 9000, price: 0, seats: 2, cargo: 30, maxSpeed: 28, power: 4.2, grip: 0.92, wb: 0.56, cab: 'forward', wheels: 4 },
+  heavy:     { kind: 'truck', length: 11, wheelRadius: 0.52, mass: 14000, price: 0, seats: 4, cargo: 20, maxSpeed: 26, power: 4.0, grip: 0.9, wb: 0.56, cab: 'forward', wheels: 4 },
+  bus:       { kind: 'bus', length: 10.5, wheelRadius: 0.5, mass: 11500, price: 0, seats: 24, cargo: 0, maxSpeed: 26, power: 3.4, grip: 0.9, wb: 0.55, cab: 'forward', wheels: 4 },
+  minibus:   { kind: 'bus', length: 7.5, wheelRadius: 0.4, mass: 5000, price: 0, seats: 14, cargo: 4, maxSpeed: 30, power: 4.0, grip: 0.92, wb: 0.56, cab: 'forward', wheels: 4 },
+  tractor:   { kind: 'tractor', length: 4.3, wheelRadius: 0.62, mass: 3800, price: 26000, seats: 1, cargo: 6, maxSpeed: 11, power: 5.0, grip: 1.3, wb: 0.55, cab: 'tractor', wheels: 4 },
+  atv:       { kind: 'dirtbike', length: 2.1, wheelRadius: 0.3, mass: 320, price: 7500, seats: 2, cargo: 2, maxSpeed: 24, power: 10, grip: 1.15, wb: 0.6, cab: 'open', wheels: 4 },
+  moto:      { kind: 'dirtbike', length: 2.2, wheelRadius: 0.32, mass: 220, price: 9500, seats: 2, cargo: 0, maxSpeed: 46, power: 16, grip: 1.1, wb: 0.66, cab: 'open', wheels: 2 },
+  scooter:   { kind: 'dirtbike', length: 1.85, wheelRadius: 0.24, mass: 120, price: 2800, seats: 2, cargo: 1, maxSpeed: 18, power: 9, grip: 1.05, wb: 0.68, cab: 'open', wheels: 2 },
+  bicycle:   { kind: 'bicycle', length: 1.8, wheelRadius: 0.34, mass: 95, price: 480, seats: 1, cargo: 1, maxSpeed: 9, power: 4.5, grip: 1.1, wb: 0.62, cab: 'open', wheels: 2 }
+};
+/** A road vehicle whose artwork is a Mint model (`slug` in src/assets/mint-manifest.json). Dimensions follow the catalog's proportions at the class's real-world length. */
+function mint(slug: string, name: string, cls: MintClass, description: string, o: { length?: number; widthScale?: number; face?: 'auto' | '+z' | '-z'; overlay?: boolean; cab?: Cab; seats?: number; cargo?: number; electric?: boolean; tags?: string[] } & Partial<VehicleSpec> = {}): VehicleSpec {
+  const m = MINT[slug]; if (!m) throw new Error(`${slug} is not in mint-manifest.json — add it to tools/mint-select.mjs`);
+  const c = MINT_CLASS[cls]; let { widthScale = 1 } = o; const { length = c.length, face = 'auto', overlay = true, cab = c.cab, seats = c.seats, cargo = c.cargo, electric = false, tags = ['road', 'owned-ok'], ...rest } = o;
+  const [dx, dy, dz] = m.d; const long = Math.max(dx, dz), wide = Math.min(dx, dz); const k = length / long;
+  // the artwork is often chunkier than the real thing: squeeze anything wider than its class allows (cars 2.05 m, vans 2.3 m, trucks and buses 2.6 m)
+  const maxW = c.wheels === 2 ? 1.2 : length < 5.4 && c.kind !== 'truck' && c.kind !== 'bus' ? 2.05 : length < 7 ? 2.35 : 2.6;
+  const rawW = wide * k * widthScale; const squeeze = rawW > maxW ? maxW / rawW : 1; widthScale *= squeeze;
+  const width = Math.round(rawW * squeeze * 100) / 100, height = Math.round(dy * k * 100) / 100, wheelbase = Math.round(c.wb * length * 100) / 100;
+  const dims: ModelDims = { length, width, height, wheelbase, track: Math.max(0.3, width - 0.34), wheelRadius: c.wheelRadius, seat: [0, 0, 0], paint: '#ffffff', bounds: { min: [-width / 2, 0, -length + (length - wheelbase) / 2], max: [width / 2, height, (length - wheelbase) / 2] } };
+  const mass = rest.mass ?? c.mass; const ro = (length - wheelbase) / 2; const kind = rest.kind ?? c.kind;
+  const carLike = kind === 'car' || kind === 'supercar' || kind === 'taxi' || kind === 'police'; // only cars have a roofline that tells the bonnet from the boot
+  return {
+    id: slug, name, kind, drivetrain: 'wheels', source: 'mint', mint: { slug, face: face === 'auto' && !carLike ? '+z' : face, widthScale, wheels: c.wheels, overlay }, color: '#ffffff', price: c.price, description,
+    length, width, height, wheelbase, track: dims.track, wheelRadius: c.wheelRadius, mass,
+    maxSpeed: c.maxSpeed, engineForce: mass * c.power * (electric ? 1.15 : 1), brakeForce: mass * (mass > 4000 ? 7.5 : 10), steerMax: mass > 4000 ? 0.5 : c.kind === 'supercar' ? 0.44 : 0.46, grip: c.grip,
+    fuelTank: electric ? 80 : mass > 4000 ? 200 : 55, consumption: electric ? 18 : mass > 4000 ? 24 : 8, electric,
+    seats, cargo, ...cabin(dims, cab, seats),
+    chassisY: clamp(c.wheelRadius + 0.22, 0.55, 1.1), centreZ: ro - length / 2, tags, ...rest
+  };
+}
+
 export const FLEET: VehicleSpec[] = [
+  // ── Mint cars (CC0, github.com/mintdotgg/free-3d-models): everyday → electric → luxury → sports & hyper → classics → vans & trucks → service → buses & taxis → two wheels ──
+  mint('beige-sedan-car', 'Meridian Sedan', 'sedan', 'A beige four-door that has never missed a service.', { color: '#d9c7a6' }),
+  mint('black-sedan-car', 'Executive Sedan', 'sedan', 'Black mid-size sedan with tinted glass. Every hire firm runs a few.', { color: '#1b1c1f', price: 16500 }),
+  mint('blue-sedan-car', 'Harbour Sedan', 'sedan', 'Metallic blue family sedan with alloy wheels.', { color: '#2c5aa0' }),
+  mint('burgundy-sedan-car', 'Bay Sedan', 'sedan', 'Burgundy sedan with a chrome grille — the island\'s commuter special.', { color: '#6b1f2b' }),
+  mint('1990s-family-sedan', 'Nineties Family Sedan', 'sedan', 'Rounded nineties sedan with a faded clear-coat. Cheap, roomy, unkillable.', { color: '#9aa3a8', price: 6500 }),
+  mint('beige-hatchback-car', 'Beige Hatch', 'hatch', 'Compact five-door hatchback. Parks anywhere.', { color: '#d8cbb0' }),
+  mint('blue-hatchback-car', 'Blue Hatch', 'hatch', 'Light blue hatchback with a glass roof.', { color: '#4e8cc9' }),
+  mint('burgundy-hatchback-car', 'Burgundy Hatch', 'hatch', 'Deep red hatchback with a roof spoiler.', { color: '#7a2634' }),
+  mint('2000s-sport-compact-car', 'Sport Compact', 'hatch', 'Lowered two-thousands compact with a body kit and a big exhaust.', { color: '#e8e2d2', price: 13500, maxSpeed: 54, engineForce: 1250 * 7.6, grip: 1.04 }),
+  mint('classic-mini-city-car', 'Classic Mini', 'city', 'The tiny classic city car: wheels at each corner and a grin on the grille.', { color: '#c8102e', price: 12500 }),
+  mint('black-city-car', 'City Car', 'city', 'Black two-door city runabout.', { color: '#202224', widthScale: 0.9 }),
+  mint('black-crossover-suv', 'Black Crossover', 'crossover', 'Compact black crossover on big wheels.', { color: '#17191c' }),
+  mint('blue-crossover-suv', 'Blue Crossover', 'crossover', 'Metallic blue crossover with roof rails.', { color: '#2f5f9e' }),
+  mint('black-suv', 'Black SUV', 'suv', 'Full-size black SUV with privacy glass.', { color: '#121416', price: 29500 }),
+  mint('blue-suv', 'Blue SUV', 'suv', 'Blue seven-seat family SUV.', { color: '#28467a', seats: 7 }),
+  mint('champagne-gold-suv', 'Champagne SUV', 'suv', 'Champagne-gold SUV with chrome trim.', { color: '#c9b48a', price: 27500 }),
+  mint('blue-minivan', 'Blue Minivan', 'minivan', 'Sliding-door family minivan.', { color: '#3b5b8f' }),
+  mint('1990s-minivan', 'Nineties Minivan', 'minivan', 'Egg-shaped nineties minivan with a two-tone paint job.', { color: '#a9b5ae', price: 5900 }),
+  mint('all-terrain-station-wagon', 'All-Terrain Wagon', 'wagon', 'Lifted estate car with cladding and roof bars.', { color: '#6d7b66', grip: 1.04, tags: ['road', 'offroad', 'owned-ok'] }),
+  // electric
+  mint('white-electric-car', 'Volt Sedan', 'sedan', 'White electric fastback with a glass roof and a frunk.', { color: '#f2f3f0', electric: true, price: 34000, maxSpeed: 58, grip: 1.02 }),
+  mint('blue-electric-suv', 'Volt SUV', 'suv', 'Blue electric SUV. Quiet, quick, heavy.', { color: '#3a6fb0', electric: true, price: 46000, mass: 2400, maxSpeed: 54 }),
+  mint('white-electric-suv', 'Volt SUV Pearl', 'suv', 'Pearl-white electric SUV with flush door handles.', { color: '#f4f4f1', electric: true, price: 47000, mass: 2400, maxSpeed: 54 }),
+  mint('black-electric-suv', 'Volt SUV Night', 'suv', 'Black electric SUV on twenty-two inch wheels.', { color: '#141618', electric: true, price: 49000, mass: 2400, maxSpeed: 54 }),
+  mint('green-electric-hatchback', 'Spark Hatch', 'hatch', 'Lime-green electric hatchback with a charging flap in the nose.', { color: '#7cc243', electric: true, price: 26500 }),
+  mint('orange-electric-hatchback', 'Spark Hatch Orange', 'hatch', 'Orange electric city hatchback.', { color: '#e7792b', electric: true, price: 26500 }),
+  mint('white-electric-hatchback', 'Spark Hatch White', 'hatch', 'White electric hatchback with aero wheels.', { color: '#f1f1ee', electric: true, price: 26000 }),
+  mint('electric-coupe', 'Volt Coupé', 'coupe', 'Low electric coupé with a light bar front and rear.', { color: '#8e9aa6', electric: true, price: 58000, maxSpeed: 64, engineForce: 1900 * 9 }),
+  mint('electric-convertible', 'Volt Roadster', 'coupe', 'Electric two-seat convertible. Silent until the tyres aren\'t.', { color: '#c7d3dc', electric: true, price: 62000, maxSpeed: 66, engineForce: 1800 * 9.5 }),
+  mint('electric-station-wagon', 'Volt Wagon', 'wagon', 'Sleek electric estate with a long glass roof.', { color: '#5c6670', electric: true, price: 41000 }),
+  mint('electric-minivan', 'Volt Van', 'minivan', 'Boxy electric people-carrier with pixel lamps.', { color: '#e9e4d8', electric: true, price: 38000 }),
+  mint('electric-delivery-van', 'Volt Courier', 'van', 'Electric delivery van with a tall cargo box and a step-in cab.', { color: '#f0efe9', electric: true, price: 36000, tags: ['road', 'owned-ok', 'cargo'] }),
+  mint('black-electric-pickup-truck', 'Volt Pickup', 'pickup', 'Black electric pickup with a covered bed.', { color: '#17181b', electric: true, price: 44000, mass: 2900, maxSpeed: 52, engineForce: 2900 * 7.5 }),
+  mint('futuristic-electric-pickup', 'Angular Pickup', 'pickup', 'Stainless wedge of an electric pickup. Draws a crowd at the fuel station it never visits.', { color: '#b8bcc0', electric: true, price: 68000, mass: 3000, maxSpeed: 56, engineForce: 3000 * 8 }),
+  mint('autonomous-robotaxi-pod', 'Robotaxi Pod', 'hatch', 'Driverless electric pod with sliding doors and a sensor crown. Someone still has to sit in it.', { color: '#eef1f4', electric: true, price: 52000, length: 4.0, kind: 'taxi', seats: 4, maxSpeed: 32, tags: ['road', 'service', 'livery', 'owned-ok'] }),
+  mint('electric-hypercar', 'Volt Hypercar', 'hyper', 'Quad-motor electric hypercar. Two thousand horsepower and no engine note.', { color: '#dfe3e8', electric: true, price: 1900000, mass: 2000, maxSpeed: 100, engineForce: 2000 * 17 }),
+  // luxury
+  mint('navy-blue-luxury-sedan', 'Sovereign Sedan', 'luxury', 'Navy long-wheelbase luxury sedan with a chrome waistline.', { color: '#17264a' }),
+  mint('champagne-luxury-sedan', 'Sovereign Champagne', 'luxury', 'Champagne luxury sedan with two-tone paint.', { color: '#d2c3a2', price: 98000 }),
+  mint('burgundy-luxury-sedan', 'Sovereign Burgundy', 'luxury', 'Burgundy luxury sedan — the ambassador\'s choice.', { color: '#5c1b27', price: 95000 }),
+  mint('luxury-coupe', 'Sovereign Coupé', 'coupe', 'Grand luxury two-door with a long bonnet.', { color: '#2a2b2e', price: 118000, mass: 1900, maxSpeed: 64, engineForce: 1900 * 8.5 }),
+  mint('luxury-convertible', 'Sovereign Drophead', 'coupe', 'Luxury convertible with a cream hood and wood dash.', { color: '#e9e1d2', price: 135000, mass: 2000, maxSpeed: 62, engineForce: 2000 * 8.2 }),
+  mint('silver-luxury-suv', 'Sovereign SUV', 'suv', 'Silver luxury SUV with a split tailgate.', { color: '#c4c8cc', price: 125000, mass: 2600, maxSpeed: 58, engineForce: 2600 * 7.5 }),
+  mint('white-luxury-suv', 'Sovereign SUV White', 'suv', 'White luxury SUV with blacked-out trim.', { color: '#f3f3f1', price: 128000, mass: 2600, maxSpeed: 58, engineForce: 2600 * 7.5 }),
+  mint('black-stretch-limousine', 'Stretch Limousine', 'limo', 'Black eight-door stretch limousine with a bar in the back.', { color: '#0e0f11', tags: ['road', 'owned-ok', 'livery'] }),
+  mint('armored-black-suv', 'Armoured SUV', 'suv', 'Armoured black SUV with run-flats and inch-thick glass.', { color: '#0d0e10', price: 240000, mass: 3600, maxSpeed: 50, engineForce: 3600 * 6.5, length: 5.3 }),
+  // sports, super & hyper
+  mint('red-sports-car', 'Scarlet Sports', 'sports', 'Front-engined red sports car with a long nose.', { color: '#c8102e' }),
+  mint('silver-sports-car', 'Silver Sports', 'sports', 'Silver two-seater with a ducktail spoiler.', { color: '#c9ccd0', price: 82000 }),
+  mint('green-sports-car', 'Racing Green Sports', 'sports', 'British-green sports coupé with a bonnet scoop.', { color: '#1f4d33', price: 86000 }),
+  mint('black-sports-car', 'Midnight Sports', 'sports', 'Black sports coupé with gold wheels.', { color: '#121214', price: 90000 }),
+  mint('grand-tourer-coupe', 'Grand Tourer', 'coupe', 'Big V12 grand tourer for crossing the island in one sitting.', { color: '#1d2f4f', price: 185000, mass: 1800, maxSpeed: 76, engineForce: 1800 * 11, grip: 1.12 }),
+  mint('drift-sedan', 'Drift Sedan', 'sports', 'Welded-diff drift sedan with stretched tyres and a cage.', { color: '#e4e4e0', price: 38000, grip: 0.92, steerMax: 0.6, engineForce: 1500 * 10 }),
+  mint('1980s-wedge-sports-car', 'Eighties Wedge', 'sports', 'Pop-up headlamps, a wedge profile and a cassette deck.', { color: '#e63946', price: 54000, maxSpeed: 60 }),
+  mint('1990s-supercar', 'Nineties Supercar', 'super', 'Mid-engined nineties icon with a big rear wing.', { color: '#f2c200', price: 260000 }),
+  mint('gullwing-door-supercar', 'Gullwing Supercar', 'super', 'Gullwing doors, a flat-plane V8 and no cupholders.', { color: '#c4c8cf', price: 410000, widthScale: 0.9 }),
+  mint('supercar-with-scissor-doors', 'Scissor-Door Supercar', 'super', 'V12 supercar with scissor doors and a carbon splitter.', { color: '#f26b1d', price: 450000 }),
+  mint('widebody-supercar', 'Widebody Supercar', 'super', 'Riveted widebody supercar sitting an inch off the road.', { color: '#1c1d20', price: 380000, maxSpeed: 86 }),
+  mint('cyberpunk-sports-car', 'Neon Sports', 'super', 'Angular neon-lit sports car straight off Tokyo Street.', { color: '#2b1b4f', price: 330000 }),
+  mint('track-only-hypercar', 'Track Hypercar', 'hyper', 'Track-only hypercar with a swan-neck wing and a thousand kilos of downforce.', { color: '#e6e8eb', price: 1500000 }),
+  mint('hot-rod-roadster', 'Hot Rod', 'sports', 'Chopped thirties hot rod with an exposed V8 and fat rear slicks.', { color: '#b11226', price: 72000, length: 4.2, maxSpeed: 62, grip: 1.0 }),
+  // classics
+  mint('1920s-roadster-car', 'Twenties Roadster', 'classic', 'Brass-era open roadster with wire wheels and a rumble seat.', { color: '#3b2a1e', length: 4.0, price: 38000, seats: 2, maxSpeed: 30 }),
+  mint('1930s-black-sedan', 'Thirties Sedan', 'classic', 'Upright black thirties sedan with running boards.', { color: '#141414', length: 4.6, price: 44000, maxSpeed: 34 }),
+  mint('1950s-classic-sedan', 'Fifties Sedan', 'classic', 'Chrome-laden fifties sedan in two-tone paint.', { color: '#79b6c8', length: 5.2, price: 48000, mass: 1700 }),
+  mint('1950s-tailfin-convertible', 'Tailfin Convertible', 'classic', 'Pink fifties convertible with tailfins you could land a plane on.', { color: '#e9a0b4', length: 5.5, price: 72000, mass: 1900, seats: 5 }),
+  mint('1960s-classic-convertible', 'Sixties Convertible', 'classic', 'Sixties muscle convertible with a 390 under the bonnet.', { color: '#2d6b3f', length: 4.8, price: 64000, maxSpeed: 52, engineForce: 1500 * 7 }),
+  mint('1960s-luxury-sedan', 'Sixties Limousine', 'classic', 'Long sixties luxury sedan with suicide doors.', { color: '#1a1a1c', length: 5.5, price: 69000, mass: 2200 }),
+  mint('1970s-custom-van', 'Seventies Custom Van', 'van', 'Shag-carpeted seventies van with a sunset mural down the side.', { color: '#c9731f', length: 5.2, price: 21000, seats: 4, maxSpeed: 40 }),
+  mint('1980s-boxy-sedan', 'Eighties Sedan', 'classic', 'Square eighties sedan with velour seats and a cassette deck.', { color: '#9c8f7e', price: 6800, maxSpeed: 44 }),
+  mint('1980s-hot-hatch', 'Eighties Hot Hatch', 'hatch', 'Boxy eighties hot hatch with red pinstripes.', { color: '#e5e5e0', length: 3.95, price: 16500, maxSpeed: 54, engineForce: 1250 * 7.4, grip: 1.03 }),
+  mint('1980s-square-body-pickup', 'Square-Body Pickup', 'pickup', 'Two-tone eighties pickup with a bench seat.', { color: '#8f5b3a', length: 5.4, price: 11500, maxSpeed: 42 }),
+  mint('rusty-old-pickup-truck', 'Rusty Pickup', 'pickup', 'A farm pickup more rust than paint. Runs on hope.', { color: '#8a5a3b', length: 5.0, price: 2900, maxSpeed: 36, tags: ['road', 'offroad', 'owned-ok', 'farm'] }),
+  // vans & trucks
+  mint('white-delivery-van', 'Courier Van', 'van', 'High-roof white delivery van with sliding doors.', { color: '#f1f1ee', tags: ['road', 'owned-ok', 'cargo'] }),
+  mint('compact-cargo-van', 'Compact Cargo Van', 'van', 'Small cargo van for city deliveries.', { color: '#dfe0dc', length: 4.4, price: 14500, mass: 1700, cargo: 10, tags: ['road', 'owned-ok', 'cargo'] }),
+  mint('camper-van-with-awning', 'Camper Van', 'van', 'Camper van with a pop top and an awning. Home is where you park it.', { color: '#e7dcc6', length: 5.9, price: 48000, seats: 4, cargo: 10, widthScale: 0.9, tags: ['road', 'owned-ok', 'home'] }),
+  mint('white-box-truck', 'Box Truck', 'boxvan', 'Cab-over box truck with a roll-up rear door.', { color: '#f2f2ef', tags: ['road', 'owned-ok', 'cargo'] }),
+  mint('blue-pickup-truck', 'Blue Pickup', 'pickup', 'Blue double-cab pickup with a tow bar.', { color: '#2d5a9a', tags: ['road', 'offroad', 'owned-ok', 'cargo'] }),
+  mint('single-cab-pickup-truck', 'Work Pickup', 'pickup', 'Single-cab work pickup with a long bed.', { color: '#e9e8e2', length: 5.3, price: 15500, tags: ['road', 'offroad', 'owned-ok', 'cargo'] }),
+  mint('semi-truck-tractor', 'Semi Tractor', 'truck', 'Long-nose semi tractor unit. Bobtailing until the port finds it a trailer.', { color: '#9b1b1f', length: 7.2, price: 64000, mass: 8500, maxSpeed: 32, tags: ['road', 'owned-ok', 'cargo', 'port'] }),
+  mint('armored-security-van', 'Security Van', 'boxvan', 'Armoured cash-in-transit van with a slot of a windscreen.', { color: '#dadbd8', length: 6.5, price: 0, mass: 5500, tags: ['road', 'service', 'livery'] }),
+  // service fleets
+  mint('black-and-white-police-car', 'Patrol Car', 'sedan', 'Island Police black-and-white patrol sedan with a lightbar and push bar.', { color: '#eef1f3', kind: 'police', length: 5.0, price: 0, mass: 1900, maxSpeed: 60, engineForce: 1900 * 9, grip: 1.08, tags: ['road', 'police', 'livery'] }),
+  mint('police-suv', 'Patrol SUV', 'suv', 'Island Police pursuit SUV.', { color: '#eef1f3', kind: 'police', price: 0, mass: 2300, maxSpeed: 58, engineForce: 2300 * 8.5, grip: 1.06, tags: ['road', 'police', 'livery'] }),
+  mint('unmarked-police-sedan', 'Unmarked Cruiser', 'sedan', 'Plain grey sedan with too many aerials and a dash light.', { color: '#4a4f55', kind: 'police', length: 5.0, price: 0, mass: 1850, maxSpeed: 62, engineForce: 1850 * 9.2, grip: 1.08, widthScale: 0.82, tags: ['road', 'police', 'livery', 'unmarked'] }),
+  mint('sheriff-patrol-car', 'Ranger Patrol Car', 'sedan', 'Tan-and-white ranger patrol car for the wilderness roads.', { color: '#d8c8a2', kind: 'police', length: 5.1, price: 0, mass: 1900, maxSpeed: 58, engineForce: 1900 * 8.8, grip: 1.08, tags: ['road', 'police', 'livery', 'ranger'] }),
+  mint('police-motorcycle', 'Police Motorcycle', 'moto', 'White police motorcycle with panniers and a blue beacon.', { color: '#eef1f3', kind: 'police', price: 0, mass: 280, maxSpeed: 56, tags: ['road', 'police', 'livery'] }),
+  mint('police-van', 'Police Van', 'van', 'Riot-screened police transport van.', { color: '#1f3b73', kind: 'police', length: 5.8, price: 0, mass: 2900, maxSpeed: 46, seats: 8, tags: ['road', 'police', 'livery'] }),
+  mint('swat-armored-truck', 'Tactical Truck', 'boxvan', 'Black armoured tactical truck. Comes out when the wanted stars run out.', { color: '#121416', kind: 'police', length: 6.4, price: 0, mass: 7000, maxSpeed: 36, seats: 6, widthScale: 0.9, tags: ['road', 'police', 'livery', 'tactical'] }),
+  mint('white-ambulance', 'Ambulance', 'van', 'Island Health box ambulance with a lightbar and a stretcher bay.', { color: '#f6f6f2', kind: 'ambulance', length: 5.8, price: 0, mass: 3200, maxSpeed: 46, seats: 3, cargo: 4, widthScale: 0.85, tags: ['road', 'emergency', 'livery'] }),
+  mint('box-ambulance-truck', 'Heavy Ambulance', 'boxvan', 'Truck-chassis ambulance for the long run from the wilderness.', { color: '#f4f4f0', kind: 'ambulance', length: 6.6, price: 0, mass: 4200, maxSpeed: 42, seats: 3, cargo: 4, tags: ['road', 'emergency', 'livery'] }),
+  mint('paramedic-response-suv', 'Paramedic SUV', 'suv', 'Fast-response paramedic SUV.', { color: '#f2d21c', kind: 'ambulance', price: 0, mass: 2200, maxSpeed: 56, seats: 2, tags: ['road', 'emergency', 'livery'] }),
+  mint('aerial-ladder-fire-truck', 'Ladder Truck', 'heavy', 'Island Fire & Rescue aerial ladder truck.', { color: '#d8262c', length: 11.5, mass: 18000, seats: 4, tags: ['road', 'emergency', 'livery', 'fire'] }),
+  mint('red-fire-truck', 'Fire Engine', 'heavy', 'Red pumper with hose reels and a roof ladder.', { color: '#d8262c', length: 9.2, mass: 13000, seats: 4, tags: ['road', 'emergency', 'livery', 'fire'] }),
+  mint('wildland-fire-truck', 'Wildland Fire Truck', 'truck', 'High-clearance brush truck for the pine forest.', { color: '#c9b22a', length: 7.4, mass: 8000, maxSpeed: 32, seats: 3, tags: ['road', 'offroad', 'emergency', 'livery', 'fire'] }),
+  mint('airport-fire-truck', 'Airport Crash Tender', 'heavy', 'Lime-yellow airport crash tender with a roof turret.', { color: '#c9d62a', length: 11, mass: 26000, maxSpeed: 34, seats: 3, widthScale: 0.9, tags: ['road', 'emergency', 'livery', 'fire', 'airport'] }),
+  mint('white-garbage-truck', 'Refuse Truck', 'truck', 'Rear-loading refuse truck on its endless rounds.', { color: '#eeeeea', length: 9.0, mass: 11000, maxSpeed: 24, tags: ['road', 'service', 'livery', 'refuse'] }),
+  mint('green-garbage-truck', 'Green Refuse Truck', 'truck', 'Side-loading refuse truck with a grabber arm.', { color: '#2b8a6e', length: 9.0, mass: 11000, maxSpeed: 24, tags: ['road', 'service', 'livery', 'refuse'] }),
+  mint('blue-recycling-truck', 'Recycling Truck', 'truck', 'Blue split-body recycling truck.', { color: '#2a63b8', length: 8.6, mass: 10000, maxSpeed: 24, widthScale: 0.65, tags: ['road', 'service', 'livery', 'refuse'] }),
+  mint('street-sweeper-truck', 'Street Sweeper', 'boxvan', 'Compact street sweeper with spinning brushes.', { color: '#f0a020', length: 5.4, mass: 4500, maxSpeed: 16, price: 0, seats: 1, tags: ['road', 'service', 'livery', 'refuse'] }),
+  mint('yellow-tow-truck', 'Tow Truck', 'boxvan', 'Yellow wrecker with a boom and wheel-lift.', { color: '#f2b418', length: 6.6, mass: 5000, price: 0, maxSpeed: 36, tags: ['road', 'service', 'livery', 'garage'] }),
+  mint('flatbed-tow-truck', 'Flatbed Recovery', 'boxvan', 'Tilting flatbed recovery truck.', { color: '#dadbd8', length: 7.6, mass: 5600, price: 0, maxSpeed: 34, tags: ['road', 'service', 'livery', 'garage'] }),
+  mint('utility-service-truck', 'Utility Truck', 'boxvan', 'City utility truck with tool lockers on both sides.', { color: '#f4f4f0', length: 6.6, mass: 4800, price: 0, maxSpeed: 36, tags: ['road', 'service', 'livery', 'utility'] }),
+  mint('bucket-lift-truck', 'Bucket Truck', 'truck', 'Power-company bucket truck for the overhead lines.', { color: '#f4f4f0', length: 8.0, mass: 8000, maxSpeed: 30, widthScale: 0.85, tags: ['road', 'service', 'livery', 'utility'] }),
+  mint('cement-mixer-truck', 'Cement Mixer', 'truck', 'Six-wheel mixer truck with a turning drum.', { color: '#e6e3dc', length: 8.6, mass: 14000, maxSpeed: 26, tags: ['road', 'service', 'livery', 'construction'] }),
+  mint('dump-truck', 'Dump Truck', 'truck', 'Yellow tipper truck for the quarry and the port.', { color: '#f0a020', length: 8.0, mass: 13000, maxSpeed: 28, tags: ['road', 'service', 'livery', 'construction', 'port'] }),
+  mint('blue-farm-tractor', 'Blue Tractor', 'tractor', 'Blue farm tractor with a front weight block.', { color: '#2857a4', widthScale: 0.6, tags: ['offroad', 'farm', 'owned-ok'] }),
+  mint('green-farm-tractor', 'Green Tractor', 'tractor', 'Green row-crop tractor with a cab.', { color: '#2e7d32', tags: ['offroad', 'farm', 'owned-ok'] }),
+  mint('tractor-with-front-loader', 'Loader Tractor', 'tractor', 'Tractor with a front loader bucket for the yard.', { color: '#c8102e', length: 4.8, price: 31000, mass: 4200, tags: ['offroad', 'farm', 'owned-ok'] }),
+  mint('green-utility-atv', 'Utility ATV', 'atv', 'Green farm quad with racks front and back.', { color: '#3b6b2a', tags: ['road', 'offroad', 'farm', 'owned-ok'] }),
+  // buses & taxis
+  mint('yellow-taxi-cab', 'Yellow Cab', 'sedan', 'Yellow taxi sedan with a roof sign.', { color: '#f2b418', kind: 'taxi', length: 4.9, price: 12500, mass: 1550, tags: ['road', 'service', 'livery', 'taxi', 'owned-ok'] }),
+  mint('yellow-taxi-van', 'Taxi Van', 'minivan', 'Yellow taxi minivan — the airport run.', { color: '#f2b418', kind: 'taxi', price: 0, tags: ['road', 'service', 'livery', 'taxi'] }),
+  mint('white-taxi-sedan', 'White Taxi', 'sedan', 'White taxi sedan with a green roof light.', { color: '#f1f1ee', kind: 'taxi', length: 4.8, price: 0, tags: ['road', 'service', 'livery', 'taxi'] }),
+  mint('black-city-taxi', 'Black Cab', 'city', 'Tall black city cab with a tight turning circle.', { color: '#111214', kind: 'taxi', length: 4.6, price: 0, mass: 1800, seats: 5, steerMax: 0.6, tags: ['road', 'service', 'livery', 'taxi'] }),
+  mint('city-transit-bus', 'Transit Bus', 'bus', 'Low-floor city transit bus.', { color: '#2b8a6e', length: 9.5, widthScale: 0.85, tags: ['road', 'transit', 'livery'] }),
+  mint('coach-tour-bus', 'Tour Coach', 'bus', 'High-deck tour coach with tinted windows.', { color: '#e9e4d8', length: 12, mass: 14000, seats: 30, tags: ['road', 'transit', 'livery'] }),
+  mint('airport-shuttle-bus', 'Airport Shuttle', 'minibus', 'Airport shuttle minibus with a luggage rack.', { color: '#f1f1ee', tags: ['road', 'transit', 'livery', 'airport'] }),
+  mint('yellow-school-bus', 'School Bus', 'bus', 'Yellow school bus with a stop arm.', { color: '#f2b418', length: 10.5, tags: ['road', 'transit', 'livery', 'school'] }),
+  mint('red-double-decker-bus', 'Double-Decker', 'bus', 'Red double-decker on the tourist loop.', { color: '#c8102e', length: 10.5, mass: 12500, seats: 40, tags: ['road', 'transit', 'livery'] }),
+  // two wheels
+  mint('black-cruiser-motorcycle', 'Cruiser Motorcycle', 'moto', 'Low black cruiser with a V-twin and lots of chrome.', { color: '#141414', price: 14500, mass: 300 }),
+  mint('red-sport-bike-motorcycle', 'Sport Bike', 'moto', 'Red litre sport bike. Wheelies optional, likely.', { color: '#c8102e', price: 16500, maxSpeed: 70, engineForce: 220 * 22 }),
+  mint('cafe-racer-motorcycle', 'Café Racer', 'moto', 'Stripped café racer with clip-ons and a humped seat.', { color: '#6b4a2b', price: 9800 }),
+  mint('electric-motorcycle', 'Electric Motorcycle', 'moto', 'Silent electric motorcycle with a belt drive.', { color: '#2f3237', price: 13500, electric: true }),
+  mint('black-moped', 'Moped', 'scooter', 'Little black moped. Top speed: optimistic.', { color: '#1c1c1e' }),
+  mint('mint-green-retro-scooter', 'Retro Scooter', 'scooter', 'Mint-green retro scooter with a chrome mirror.', { color: '#8fd3b6', price: 3400 }),
+  mint('orange-dirt-bike', 'Dirt Bike', 'moto', 'Orange enduro bike with knobbly tyres.', { color: '#e7792b', length: 2.15, price: 6400, grip: 1.1, tags: ['road', 'offroad', 'owned-ok'] }),
+  mint('city-commuter-bicycle', 'Commuter Bicycle', 'bicycle', 'Upright city bicycle with mudguards and a rack.', { color: '#4fa3c7', fuelTank: 0, consumption: 0, tags: ['road', 'pedal', 'owned-ok'] }),
+  mint('mountain-bike', 'Mountain Bike', 'bicycle', 'Full-suspension mountain bike for the pine trails.', { color: '#d85a1e', price: 780, maxSpeed: 10.5, fuelTank: 0, consumption: 0, tags: ['road', 'offroad', 'pedal', 'owned-ok'] }),
+  mint('beach-cruiser-bicycle', 'Beach Cruiser', 'bicycle', 'Fat-tyred beach cruiser with a basket.', { color: '#f2c200', price: 420, maxSpeed: 8, fuelTank: 0, consumption: 0, tags: ['road', 'pedal', 'owned-ok'] }),
+  mint('cargo-bike', 'Cargo Bike', 'bicycle', 'Long-john cargo bike with a box up front.', { color: '#2d6e3f', length: 2.4, price: 1900, cargo: 6, maxSpeed: 8, fuelTank: 0, consumption: 0, tags: ['road', 'pedal', 'owned-ok', 'cargo'] }),
+  mint('electric-bike', 'E-Bike', 'bicycle', 'Pedal-assist e-bike. The hills stop mattering.', { color: '#5c6670', price: 2400, maxSpeed: 11.5, electric: true, fuelTank: 0, consumption: 0, tags: ['road', 'pedal', 'owned-ok'] }),
+
   // ── cars (Kenney car kit via OmniMod) ──
   glb('meridian-sedan', 'Meridian Sedan', 'car', '#184e87', 9800, 1400, 'Honest four-door family sedan. Nothing fancy, starts every morning.'),
   glb('sport-sedan', 'Sport Sedan', 'car', '#d51f28', 14500, 1380, 'Low, wide sports sedan with a rear wing and side skirts.'),
@@ -188,19 +379,81 @@ export const LEGACY_SPECS: Record<string, string> = {
   'sand-offroader': 'trail-suv', 'olive-square': 'trail-suv', 'scarlet-hatch': 'hot-hatch', 'grey-grand-suv': 'luxury-suv', 'black-electric': 'luxury-suv'
 };
 export const spec = (id: string): VehicleSpec => { const s = FLEET_BY_ID[id] ?? FLEET_BY_ID[LEGACY_SPECS[id]]; if (!s) throw new Error(`unknown vehicle ${id}`); return s; };
-/** cars the dealership sells */
-export const SHOWROOM = FLEET.filter((v) => v.price > 0 && v.tags.includes('owned-ok') && v.drivetrain === 'wheels');
+/** cars the dealership sells (cheapest first) */
+export const SHOWROOM = FLEET.filter((v) => v.price > 0 && v.tags.includes('owned-ok') && v.drivetrain === 'wheels').sort((a, b) => a.price - b.price);
 /** boats the marina rents out (moored at the piers) */
 export const MARINA = FLEET.filter((v) => v.drivetrain === 'hull' && v.kind !== 'ship' && v.kind !== 'ferry' && !v.tags.includes('story') && !v.tags.includes('police') && !v.tags.includes('port'));
 /** ships anchored off the port */
 export const PORT_SHIPS = FLEET.filter((v) => v.kind === 'ship');
-/** everyday traffic (repeats weight the common cars) */
-export const TRAFFIC_POOL = ['meridian-sedan', 'meridian-sedan', 'sport-sedan', 'hot-hatch', 'hot-hatch', 'trail-suv', 'trail-suv', 'luxury-suv', 'harbor-pickup', 'harbor-pickup', 'flatbed-truck', 'delivery-van', 'delivery-van', 'box-truck', 'sunny-cab'];
+const weighted = (groups: [string[], number][]): string[] => groups.flatMap(([ids, w]) => Array.from({ length: w }, () => ids).flat());
+/** everyday traffic (repeats weight the common cars): modern family cars first, then electric, vans, a little luxury and sport, and the odd classic */
+export const TRAFFIC_POOL = weighted([
+  [['beige-sedan-car', 'black-sedan-car', 'blue-sedan-car', 'burgundy-sedan-car', 'beige-hatchback-car', 'blue-hatchback-car', 'burgundy-hatchback-car', 'black-crossover-suv', 'blue-crossover-suv', 'black-suv', 'blue-suv', 'champagne-gold-suv', 'blue-minivan', 'all-terrain-station-wagon', 'classic-mini-city-car', 'black-city-car'], 3],
+  [['white-electric-car', 'blue-electric-suv', 'white-electric-suv', 'black-electric-suv', 'green-electric-hatchback', 'orange-electric-hatchback', 'white-electric-hatchback', 'electric-coupe', 'electric-station-wagon', 'electric-minivan', 'black-electric-pickup-truck', 'futuristic-electric-pickup', 'autonomous-robotaxi-pod'], 2],
+  [['white-delivery-van', 'compact-cargo-van', 'electric-delivery-van', 'blue-pickup-truck', 'single-cab-pickup-truck', 'white-box-truck', '1990s-family-sedan', '1990s-minivan', '2000s-sport-compact-car'], 2],
+  [['navy-blue-luxury-sedan', 'champagne-luxury-sedan', 'burgundy-luxury-sedan', 'luxury-coupe', 'silver-luxury-suv', 'white-luxury-suv', 'red-sports-car', 'silver-sports-car', 'green-sports-car', 'black-sports-car', 'grand-tourer-coupe', 'electric-convertible'], 1],
+  [['1980s-boxy-sedan', '1980s-hot-hatch', '1980s-square-body-pickup', 'rusty-old-pickup-truck', '1960s-classic-convertible', '1950s-classic-sedan', '1980s-wedge-sports-car', 'camper-van-with-awning', '1970s-custom-van'], 1]
+]);
 /** the occasional working vehicle among the traffic */
-export const SERVICE_POOL = ['refuse-truck', 'flatbed-lorry', 'medic-van', 'fire-engine', 'box-truck'];
+export const SERVICE_POOL = ['white-garbage-truck', 'green-garbage-truck', 'blue-recycling-truck', 'street-sweeper-truck', 'white-ambulance', 'paramedic-response-suv', 'red-fire-truck', 'yellow-tow-truck', 'utility-service-truck', 'bucket-lift-truck', 'cement-mixer-truck', 'dump-truck', 'semi-truck-tractor', 'armored-security-van', 'white-box-truck', 'police-van'];
+/** taxis on the street (district flavour: black cabs downtown, pods on Tokyo Street) */
+export const TAXI_POOL = ['yellow-taxi-cab', 'yellow-taxi-cab', 'yellow-taxi-cab', 'white-taxi-sedan', 'black-city-taxi', 'yellow-taxi-van'];
+/** district flavour mixed into the everyday pool (≈ a third of the spawns there) */
+export const DISTRICT_FLAVOUR: Record<string, string[]> = {
+  'ny-quarter': ['black-sedan-car', 'black-sedan-car', 'yellow-taxi-cab', 'yellow-taxi-cab', 'black-city-taxi', 'black-stretch-limousine', 'navy-blue-luxury-sedan', 'luxury-coupe', 'armored-black-suv', 'silver-luxury-suv', 'white-delivery-van'],
+  'tokyo-street': ['cyberpunk-sports-car', 'drift-sedan', 'widebody-supercar', '2000s-sport-compact-car', 'classic-mini-city-car', 'black-city-car', 'autonomous-robotaxi-pod', 'white-electric-hatchback', 'orange-electric-hatchback', 'compact-cargo-van'],
+  'capital': ['black-sedan-car', 'white-electric-car', 'navy-blue-luxury-sedan', 'unmarked-police-sedan', 'armored-security-van', 'yellow-taxi-cab', 'electric-delivery-van', 'city-transit-bus'],
+  'sunset-bay': ['blue-minivan', 'blue-suv', 'beige-hatchback-car', 'camper-van-with-awning', 'white-electric-car', 'green-electric-hatchback', 'blue-pickup-truck', 'all-terrain-station-wagon', '1990s-minivan'],
+  'village-farm': ['rusty-old-pickup-truck', 'single-cab-pickup-truck', '1980s-square-body-pickup', 'blue-pickup-truck', 'blue-farm-tractor', 'green-farm-tractor', 'green-utility-atv', '1980s-boxy-sedan', 'compact-cargo-van'],
+  'venice-canals': ['classic-mini-city-car', 'black-city-car', 'mint-green-retro-scooter', 'black-moped', 'compact-cargo-van', 'beige-hatchback-car', '1960s-classic-convertible'],
+  'pine-wilderness': ['all-terrain-station-wagon', 'blue-pickup-truck', 'sheriff-patrol-car', 'wildland-fire-truck', 'camper-van-with-awning', 'black-suv', 'rusty-old-pickup-truck'],
+  'sunset-port': ['semi-truck-tractor', 'dump-truck', 'white-box-truck', 'flatbed-tow-truck', 'single-cab-pickup-truck', 'utility-service-truck', 'rusty-old-pickup-truck'],
+  'sunset-airport': ['airport-shuttle-bus', 'yellow-taxi-van', 'yellow-taxi-cab', 'black-sedan-car', 'white-delivery-van', 'airport-fire-truck'],
+  'rail-yard': ['utility-service-truck', 'dump-truck', 'single-cab-pickup-truck', 'white-box-truck'],
+  'highway': ['semi-truck-tractor', 'white-box-truck', 'coach-tour-bus', 'black-sedan-car', 'blue-suv', 'white-electric-car']
+};
+/** an everyday-traffic pick for a district; `r` in [0,1) decides between the shared pool and the district flavour */
+export function trafficPick(district: string | null, r: number, r2 = r): string {
+  const flavour = district ? DISTRICT_FLAVOUR[district] : undefined;
+  const pool = flavour && r < 0.34 ? flavour : TRAFFIC_POOL;
+  return pool[Math.min(pool.length - 1, Math.floor(((r2 * 7919) % 1) * pool.length))];
+}
+/** Parked fleets by place: a location (by id, kind or building type) within `radius` of a kerb slot fills it from its own pool. */
+export interface PlaceFleet { ids?: string[]; kinds?: string[]; buildings?: string[]; radius: number; pool: string[]; /** how many of the slots in range belong to the fleet (the rest stay everyday cars) */ share: number }
+export const PLACE_FLEETS: PlaceFleet[] = [
+  { ids: ['police-hq'], radius: 95, pool: ['black-and-white-police-car', 'black-and-white-police-car', 'police-suv', 'unmarked-police-sedan', 'police-motorcycle', 'police-van', 'swat-armored-truck'], share: 0.85 },
+  { ids: ['ranger-station'], radius: 70, pool: ['sheriff-patrol-car', 'sheriff-patrol-car', 'police-suv', 'wildland-fire-truck', 'green-utility-atv'], share: 0.9 },
+  { ids: ['capital-hospital', 'bay-clinic'], radius: 90, pool: ['white-ambulance', 'white-ambulance', 'box-ambulance-truck', 'paramedic-response-suv'], share: 0.6 },
+  { ids: ['fire-station'], radius: 80, pool: ['red-fire-truck', 'aerial-ladder-fire-truck', 'wildland-fire-truck', 'paramedic-response-suv'], share: 0.9 },
+  { ids: ['works-depot'], radius: 90, pool: ['white-garbage-truck', 'green-garbage-truck', 'blue-recycling-truck', 'street-sweeper-truck', 'utility-service-truck', 'bucket-lift-truck', 'dump-truck', 'cement-mixer-truck'], share: 0.9 },
+  { ids: ['tomas-garage', 'chop-shop', 'ny-chopshop'], radius: 60, pool: ['yellow-tow-truck', 'flatbed-tow-truck', 'rusty-old-pickup-truck', '1980s-boxy-sedan', 'drift-sedan', '1990s-family-sedan'], share: 0.7 },
+  { ids: ['capital-school', 'bay-school-bus'], radius: 70, pool: ['yellow-school-bus', 'yellow-school-bus', 'blue-minivan'], share: 0.5 },
+  { ids: ['airport-terminal'], radius: 120, pool: ['airport-shuttle-bus', 'yellow-taxi-van', 'yellow-taxi-cab', 'airport-fire-truck', 'black-sedan-car'], share: 0.7 },
+  { buildings: ['station'], radius: 70, pool: ['yellow-taxi-cab', 'yellow-taxi-cab', 'white-taxi-sedan', 'black-city-taxi', 'yellow-taxi-van'], share: 0.6 },
+  { ids: ['car-dealer'], radius: 70, pool: ['electric-hypercar', 'gullwing-door-supercar', 'luxury-coupe', 'white-electric-car', 'red-sports-car', 'silver-luxury-suv', 'navy-blue-luxury-sedan', 'electric-convertible', 'supercar-with-scissor-doors', 'track-only-hypercar', '1990s-supercar'], share: 0.9 },
+  { ids: ['capital-bank'], radius: 50, pool: ['armored-security-van', 'black-sedan-car'], share: 0.5 },
+  { ids: ['barn', 'farmstead', 'fields', 'hacienda'], radius: 110, pool: ['blue-farm-tractor', 'green-farm-tractor', 'tractor-with-front-loader', 'rusty-old-pickup-truck', 'green-utility-atv', '1980s-square-body-pickup'], share: 0.8 },
+  { ids: ['container-yard', 'port-warehouse', 'port-office', 'dockhouse'], radius: 120, pool: ['semi-truck-tractor', 'dump-truck', 'white-box-truck', 'flatbed-tow-truck', 'utility-service-truck'], share: 0.7 },
+  { ids: ['workplace', 'furniture-store', 'supermarket', 'capital-depot', 'harbour-grocer', 'bay-market'], radius: 60, pool: ['white-delivery-van', 'white-box-truck', 'electric-delivery-van', 'compact-cargo-van'], share: 0.5 },
+  { ids: ['hotel-capital', 'venice-hotel', 'capital-club', 'club-row', 'vip-garage', 'voss-tower'], radius: 70, pool: ['black-stretch-limousine', 'black-sedan-car', 'navy-blue-luxury-sedan', 'luxury-coupe', 'armored-black-suv', 'champagne-luxury-sedan', 'grand-tourer-coupe'], share: 0.7 },
+  { ids: ['power-office', 'substation', 'water-office'], radius: 60, pool: ['bucket-lift-truck', 'utility-service-truck', 'single-cab-pickup-truck'], share: 0.6 },
+  { ids: ['sunset-beach', 'sunset-pier', 'campsite', 'lake-pier'], radius: 110, pool: ['camper-van-with-awning', '1970s-custom-van', 'beach-cruiser-bicycle', 'all-terrain-station-wagon', 'blue-minivan'], share: 0.6 },
+  { ids: ['tv-studio', 'counting-hall', 'capitol', 'courthouse'], radius: 60, pool: ['black-sedan-car', 'navy-blue-luxury-sedan', 'white-delivery-van', 'unmarked-police-sedan'], share: 0.5 }
+];
+/** The parked-fleet pool for a kerb slot near (x, z), or null for an everyday car. */
+export function placeFleetAt(x: number, z: number, locations: { id: string; kind: string; building?: string; x: number; z: number }[], pick: number): string | null {
+  let best: { f: PlaceFleet; d: number } | null = null;
+  for (const l of locations) {
+    const dx = l.x - x, dz = l.z - z; if (Math.abs(dx) > 130 || Math.abs(dz) > 130) continue; const d = Math.hypot(dx, dz);
+    for (const f of PLACE_FLEETS) { if (d > f.radius) continue; if (!(f.ids?.includes(l.id) || f.kinds?.includes(l.kind) || (l.building && f.buildings?.includes(l.building)))) continue; if (!best || d < best.d) best = { f, d }; }
+  }
+  if (!best) return null;
+  const r = ((pick >>> 0) % 1000) / 1000; if (r > best.f.share) return null;
+  return best.f.pool[(pick >>> 10) % best.f.pool.length];
+}
 /** traffic paint palette for repaintable cars (per-instance recolour) */
 export const TRAFFIC_PAINTS = ['#184e87', '#f2f3ee', '#b7bdc0', '#555d61', '#131f39', '#b32229', '#55704d', '#bc8f70', '#798080', '#168b99', '#c6ae88', '#d51f28', '#2d2d30', '#e8d8a8', '#6b3fa0', '#1f7a4d'];
-/** paint for an ambient instance: liveried vehicles (taxis, police, ambulances…) keep their colours */
+/** paint for an ambient instance: liveried vehicles (taxis, police, ambulances…) and textured Mint artwork keep their colours */
 export function trafficPaint(s: VehicleSpec, pick: number): string { return s.tags.includes('livery') || s.source !== 'glb' ? s.color : TRAFFIC_PAINTS[Math.abs(Math.floor(pick)) % TRAFFIC_PAINTS.length]; }
 export const PAINT_SHOP = [
   { id: 'azure', name: 'Azure', hex: '#184e87' }, { id: 'pearl', name: 'Pearl', hex: '#f2f3ee' }, { id: 'graphite', name: 'Graphite', hex: '#3a3f44' }, { id: 'scarlet', name: 'Scarlet', hex: '#d51f28' },

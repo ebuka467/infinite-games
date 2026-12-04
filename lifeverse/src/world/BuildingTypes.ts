@@ -41,6 +41,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   t('capitol', 'Capitol', 70, 40, [4, 4], 'capitol', 'civic', 'dome'),
   t('courthouse', 'Courthouse', 50, 34, [3, 3], 'courthouse', 'civic', 'flat'),
   t('police', 'Police HQ', 40, 30, [3, 3], 'police', 'civic', 'flat'),
+  t('firehouse', 'Fire station', 36, 24, [1, 1], 'garage', 'industrial', 'flat'),
   t('hospital', 'Hospital', 70, 44, [4, 4], 'hospital', 'civic', 'flat'),
   t('clinic', 'Clinic', 20, 16, [1, 1], 'clinic', 'civic', 'flat'),
   t('school', 'School', 76, 40, [3, 3], 'school', 'civic', 'flat'),

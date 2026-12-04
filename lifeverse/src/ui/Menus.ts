@@ -122,7 +122,7 @@ export class PauseMenu implements GameSystem {
   }
   private renderAbout(body: HTMLElement) {
     body.append(el('p', {}, ['Lifeverse is an original open-world life simulation with an optional crime-drama story. The island, buildings, characters, animals, aircraft, trains, ferries and animations are generated procedurally from original code.']),
-      el('p', { class: 'muted' }, ['Cars, trucks, boats and ships are CC0 (public domain) models by Kenney, imported from the OmniMod 3D Library. Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md for licences.']),
+      el('p', { class: 'muted' }, ['Vehicles, animals, houses and street furniture are CC0 (public domain) models: textured artwork from Mint (mint.gg) and low-poly kits by Kenney via the OmniMod 3D Library. Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md for licences.']),
       el('p', { class: 'muted', style: 'font-size:12px' }, [`Version 1.0.0 · build ${__BUILD_ID__}`]),
       el('button', { onclick: () => events.emit('ui:toast', { text: `Version 1.0.0 — build ${__BUILD_ID__}`, kind: 'info' }) }, ['Version info']));
     // Diagnostics: what this browser is running, the live state flags and every fault the game isolated — copyable, so a bug report needs no guesswork.

@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+/** Round 10: the Mint library — textured vehicles with place/district fleets, animals, street furniture and back yards. */
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { createHeadlessGame, settle } from './harness';
+import { FLEET, FLEET_BY_ID, MINT_CLASS, SHOWROOM, TRAFFIC_POOL, SERVICE_POOL, TAXI_POOL, DISTRICT_FLAVOUR, PLACE_FLEETS, trafficPick, placeFleetAt, trafficPaint, spec } from '../src/vehicles/Fleet';
+import { MINT, mintEntry, mintSlugs, bakeScene, fitLength, mintMerged, setMintSceneLoader, loadMint, mintAvailable } from '../src/assets/Mint';
+import { detectAxles, protoFromMint, loadProto, instantiate } from '../src/vehicles/VehicleModel';
+import { MINT_SKINS, type Fauna } from '../src/world/Fauna';
+import { PROPS, type PropSystem } from '../src/world/Props';
+import { LOCATIONS, districtAt } from '../src/world/WorldMap';
+import type { PoliceSystem } from '../src/game/Police';
+import type { VehicleManager } from '../src/vehicles/VehicleManager';
+import type { TrafficSystem } from '../src/transit/Traffic';
+
+/** a toy car: a box body on four wheel cylinders, the cabin set back like a real one (front = +Z, glTF convention) */
+function toyCar(L = 1.9, W = 0.8, R = 0.17, cabinBack = true): THREE.Group {
+  const g = new THREE.Group(); const mat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.3, L, 2, 1, 12), mat); floor.position.y = R + 0.15; g.add(floor);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(W * 0.9, 0.35, L * 0.42, 2, 2, 6), mat); cab.position.set(0, R + 0.3 + 0.17, cabinBack ? -L * 0.12 : L * 0.12); g.add(cab);
+  for (const z of [L * 0.33, -L * 0.33]) for (const x of [-W / 2, W / 2]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.12, 24), mat); w.rotation.z = Math.PI / 2; w.position.set(x, R, z); g.add(w); }
+  return g;
+}
+
+describe('round 10 · Mint library', () => {
+  it('manifest and fleet agree: every mint spec exists, is sized to its class and tagged for the pools', () => {
+    const mint = FLEET.filter((v) => v.source === 'mint');
+    expect(mint.length).toBeGreaterThanOrEqual(120);
+    for (const v of mint) {
+      const e = mintEntry(v.mint!.slug); expect(e, v.id).toBeTruthy(); expect(e!.g).toBe('vehicles');
+      expect(v.length).toBeGreaterThan(1.2); expect(v.length).toBeLessThan(20); expect(v.width).toBeGreaterThan(0.4); expect(v.width).toBeLessThan(3.2);
+      expect(v.wheelbase).toBeLessThan(v.length); expect(v.wheelRadius).toBeGreaterThan(0.2); expect(v.wheelRadius).toBeLessThan(0.75);
+      expect(v.mass).toBeGreaterThan(50); expect(v.brakeForce).toBeGreaterThan(0); expect(v.seats).toBeGreaterThanOrEqual(1);
+      if (v.price > 0) expect(v.tags).toContain('owned-ok');
+    }
+    expect(Object.keys(MINT_CLASS).length).toBeGreaterThanOrEqual(20);
+    expect(mintSlugs('vehicles').length).toBe(mint.length); // the whole vehicle selection is in the fleet
+    // every pool id resolves, taxis are taxis, liveried fleets keep their paint
+    for (const id of [...TRAFFIC_POOL, ...SERVICE_POOL, ...TAXI_POOL, ...Object.values(DISTRICT_FLAVOUR).flat(), ...PLACE_FLEETS.flatMap((f) => f.pool)]) expect(FLEET_BY_ID[id], id).toBeTruthy();
+    for (const id of TAXI_POOL) expect(FLEET_BY_ID[id].kind).toBe('taxi');
+    for (const id of ['black-and-white-police-car', 'sheriff-patrol-car', 'police-suv', 'swat-armored-truck']) { expect(FLEET_BY_ID[id].kind).toBe('police'); expect(FLEET_BY_ID[id].tags).toContain('police'); }
+    expect(trafficPaint(spec('yellow-taxi-cab'), 3)).toBe(spec('yellow-taxi-cab').color); // Mint artwork is never recoloured
+    expect(trafficPaint(spec('harbor-pickup'), 3)).not.toBe(spec('harbor-pickup').color); // Kenney models still are
+    // the dealer sells the new metal, cheapest first, nothing liveried
+    expect(SHOWROOM.length).toBeGreaterThan(40); for (let i = 1; i < SHOWROOM.length; i++) expect(SHOWROOM[i].price).toBeGreaterThanOrEqual(SHOWROOM[i - 1].price);
+    expect(SHOWROOM.some((v) => v.id === 'electric-hypercar')).toBe(true); expect(SHOWROOM.some((v) => v.tags.includes('police'))).toBe(false);
+    // legacy ids the systems still reference
+    for (const id of ['patrol-cruiser', 'sunny-cab', 'city-bus', 'medic-van', 'fire-engine', 'nightfall-gt', 'dock-forklift']) expect(FLEET_BY_ID[id], id).toBeTruthy();
+  });
+
+  it('district flavour and place fleets pick the right cars in the right places', () => {
+    // flavour: a third of NY Quarter traffic comes from its own list, the rest from the shared pool
+    let flavoured = 0; for (let i = 0; i < 300; i++) { const id = trafficPick('ny-quarter', i / 300, (i * 0.37) % 1); if (DISTRICT_FLAVOUR['ny-quarter'].includes(id) && !TRAFFIC_POOL.includes(id)) flavoured++; expect(FLEET_BY_ID[id]).toBeTruthy(); }
+    expect(flavoured).toBeGreaterThan(20);
+    expect(FLEET_BY_ID[trafficPick(null, 0.9, 0.5)]).toBeTruthy();
+    // the police HQ kerb is police cars, the hospital's ambulances, a plain street is nobody's
+    const hq = LOCATIONS.find((l) => l.id === 'police-hq')!; const hosp = LOCATIONS.find((l) => l.id === 'capital-hospital')!;
+    const counts: Record<string, number> = {}; for (let h = 1; h < 400; h++) { const id = placeFleetAt(hq.x + 20, hq.z + 10, LOCATIONS, h * 2654435761) ?? 'everyday'; counts[id] = (counts[id] ?? 0) + 1; }
+    expect(counts['black-and-white-police-car']).toBeGreaterThan(40); expect(counts.everyday).toBeGreaterThan(20); expect(counts.everyday).toBeLessThan(120);
+    expect(['white-ambulance', 'box-ambulance-truck', 'paramedic-response-suv', null]).toContain(placeFleetAt(hosp.x + 15, hosp.z, LOCATIONS, 12345));
+    expect(placeFleetAt(-1000, 900, LOCATIONS, 7)).toBeNull();
+    // the new locations exist and were placed
+    for (const id of ['fire-station', 'works-depot']) expect(LOCATIONS.find((l) => l.id === id), id).toBeTruthy();
+  });
+
+  it('finds the axles of a rigid car mesh, orients it and builds a drivable proto with overlay wheels', () => {
+    const s = spec('beige-sedan-car');
+    for (const cabinBack of [true, false]) {
+      const m = bakeScene(toyCar(1.9, 0.8, 0.17, cabinBack), 'toy', { g: 'vehicles', sha: '', d: [0.8, 0.6, 1.9], tris: 0, bytes: 0, name: 'toy' });
+      expect(m.parts.length).toBe(1); expect(m.size.z).toBeCloseTo(1.9, 1);
+      const p = protoFromMint(m, s);
+      expect(p.skins?.length).toBe(1); expect(p.wheels.length).toBe(4); expect(p.overlay).toBe(true); expect(p.opaqueGlass).toBe(true);
+      // the body spans the spec length, sits on the ground, and the rear axle is at the origin with the front towards −Z
+      const box = new THREE.Box3().setFromBufferAttribute(p.skins![0].geo.attributes.position as THREE.BufferAttribute);
+      expect(box.max.z - box.min.z).toBeCloseTo(s.length, 1); expect(box.min.y).toBeCloseTo(0, 2);
+      const front = p.wheels.filter((w) => w.def.steer), rear = p.wheels.filter((w) => !w.def.steer); expect(front.length).toBe(2); expect(rear.length).toBe(2);
+      expect(front[0].def.z).toBeLessThan(rear[0].def.z); expect(Math.abs(rear[0].def.z)).toBeLessThan(0.35); // the detected rear axle lands near the spec's
+      expect(rear[0].def.z - front[0].def.z).toBeCloseTo(0.66 * s.length, 0); // the toy's wheelbase (0.66 L) was read off the mesh
+      // cabin position decides the facing: the cabin must end up behind the centre (towards +Z) either way
+      const pos = p.skins![0].geo.attributes.position; let roofZ = 0, n = 0; for (let i = 0; i < pos.count; i++) if (pos.getY(i) > box.max.y - 0.05) { roofZ += pos.getZ(i); n++; }
+      expect(roofZ / n).toBeGreaterThan((box.min.z + box.max.z) / 2);
+      expect(p.wheels[0].geo.attributes.position.count).toBeGreaterThan(0); // overlay tyres have geometry
+    }
+    // the detector gives up on a featureless slab rather than inventing axles
+    const slab = new THREE.BoxGeometry(0.8, 0.4, 1.9, 2, 2, 12); slab.translate(0, 0.2, 0);
+    expect(detectAxles(slab.attributes.position.array, -0.95, 0.95, 0.17, false)).toBeNull();
+    // and without a mint model the loader keeps the procedural stand-in (no GLB in jsdom)
+    expect(mintAvailable()).toBe(false);
+  });
+
+  it('instantiates a mint proto with its own textured material and wheels that only show when rolling', async () => {
+    const s = spec('red-sports-car');
+    const m = bakeScene(toyCar(), 'toy2', { g: 'vehicles', sha: '', d: [0.8, 0.6, 1.9], tris: 0, bytes: 0, name: 'toy' });
+    const p = protoFromMint(m, s); const v = instantiate(s, p, '#123456');
+    expect(v.overlay).toBe(true); expect(v.wheels.length).toBe(4); for (const w of v.wheels) expect(w.steer.visible).toBe(false);
+    const skinMeshes: THREE.Mesh[] = []; v.near.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === p.skins![0].mat) skinMeshes.push(o as THREE.Mesh); });
+    expect(skinMeshes.length).toBe(1); expect(((skinMeshes[0].material as THREE.MeshStandardMaterial).color.getHex())).toBe(0xff0000); // the paint pick does not touch the artwork
+    // a test-only loader stands in for the network: loadProto routes mint specs through it
+    setMintSceneLoader(async () => toyCar());
+    try {
+      const mm = await loadMint('red-sports-car'); expect(mm?.slug).toBe('red-sports-car');
+      const proto = await loadProto(s); expect(proto.skins?.length ?? 0).toBe(mintAvailable() ? 1 : 0);
+    } finally { setMintSceneLoader(null); }
+  });
+
+  it('the world gets a fire station, a works depot, farm paddocks, foxes and herons, and street furniture off the roads', async () => {
+    const h = await createHeadlessGame(); const g = h.game; await settle(h, 100, 6);
+    for (const id of ['fire-station', 'works-depot']) { const b = g.plan.buildings.find((x) => x.locationId === id); expect(b, id).toBeTruthy(); expect(b!.type.id).toBe(id === 'fire-station' ? 'firehouse' : 'warehouse'); }
+    const fauna = g.getSystem<Fauna>('fauna')!; const c = fauna.census();
+    for (const k of ['horse', 'goat', 'pig', 'fox', 'rabbit', 'heron']) expect(Object.keys(MINT_SKINS)).toContain(k);
+    expect(c.spots).toBeGreaterThan(60);
+    const props = g.getSystem<PropSystem>('props')!; const pc = props.census();
+    expect(pc.total).toBeGreaterThan(800); expect(pc.bench).toBeGreaterThan(60); expect(pc.shelter).toBeGreaterThanOrEqual(1); expect(pc.shed + pc.garage + pc.trampoline).toBeGreaterThan(200);
+    for (const k of Object.keys(pc)) if (k !== 'total') expect(PROPS[k], k).toBeTruthy();
+    // nothing on the asphalt or in the water; back-yard pieces sit near their house's terrace
+    let onRoad = 0, wet = 0; const all = props.near(0, 0, 1e9);
+    for (const s of all) { if (g.terrain.roadAt(s.x, s.z) && g.terrain.roadAt(s.x, s.z)!.dist < g.terrain.roadAt(s.x, s.z)!.profile.halfWidth) onRoad++; if (g.terrain.isWater(s.x, s.z)) wet++; }
+    expect(onRoad).toBe(0); expect(wet).toBe(0);
+    const home = props.near(-1960, 1393, 40); expect(home.length).toBeGreaterThan(0);
+    // the police answer with the new cars, by district and heat
+    const police = g.getSystem<PoliceSystem>('police')!;
+    expect(FLEET_BY_ID[police.unitSpec(300, -200)].kind).toBe('police'); expect(police.unitSpec(600, -2500)).toMatch(/sheriff|police-suv/);
+    // taxis and buses still spawn with the new specs (procedural stand-ins here)
+    const tr = g.getSystem<TrafficSystem>('traffic')!; const vm = g.getSystem<VehicleManager>('vehicles')!;
+    expect(tr.callTaxi()).toBe(true); await settle(h, 50, 30);
+    expect(vm.vehicles.some((v) => v.spec.kind === 'taxi')).toBe(true);
+    h.dispose();
+  }, 120000);
+});

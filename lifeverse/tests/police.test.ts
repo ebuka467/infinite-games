@@ -22,7 +22,7 @@ describe('police', () => {
     // a patrol cruiser is dispatched from the roads nearby and closes in
     h.tick(6);
     expect(police.units.length).toBeGreaterThanOrEqual(1);
-    const unit = police.units[0]; expect(unit.v.spec.id).toBe('patrol-cruiser'); expect(unit.v.sirenOn).toBe(true);
+    const unit = police.units[0]; expect(unit.v.spec.kind).toBe('police'); expect(unit.v.spec.tags).toContain('police'); expect(unit.v.sirenOn).toBe(true);
     const d0 = Math.hypot(unit.v.position.x - g.player.position.x, unit.v.position.z - g.player.position.z);
     let deployedAt = -1;
     for (let t = 0; t < 90 && !unit.deployed; t++) { h.tick(1); if (unit.deployed) deployedAt = t; }

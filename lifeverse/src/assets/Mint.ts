@@ -1,0 +1,208 @@
+/**
+ * Mint model library. The island borrows CC0 artwork from Mint's free model catalog
+ * (https://github.com/mintdotgg/free-3d-models — 3,900 GLBs made with the Mint Modeler, CC0 1.0):
+ * cars from pre-war roadsters to electric hypercars, the service fleets, animals, houses, street
+ * furniture and tools. `tools/mint-select.mjs` picks the ones we use into `mint-manifest.json`.
+ *
+ * Every Mint GLB is one textured mesh (base colour + ORM + normal map, 2048² JPEGs, ~19k triangles)
+ * normalised to about 1.9 m on its longest axis and centred on the origin. This module resolves a
+ * slug to a file — the vendored copy under `public/assets/mint/` when `tools/fetch-mint.mjs` has run
+ * (production builds), otherwise straight from Mint's CDN — loads it, shrinks the textures to a
+ * sane game size, re-bases the mesh (feet on y = 0, centred in x/z) and hands out geometry +
+ * material pairs that the vehicle, fauna, house and prop systems scale into place. Anything that
+ * fails to load resolves to `null` and the caller keeps its procedural stand-in.
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import manifest from './mint-manifest.json';
+
+export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools';
+export interface MintEntry { g: MintGroup; sha: string; d: [number, number, number]; tris: number; bytes: number; name: string }
+export const MINT: Record<string, MintEntry> = manifest.models as unknown as Record<string, MintEntry>;
+export const MINT_INFO = { source: manifest.source, license: manifest.license, cdn: manifest.cdn, generated: manifest.generated, count: manifest.count, bytes: manifest.bytes };
+export const mintEntry = (slug: string): MintEntry | undefined => MINT[slug];
+export const mintSlugs = (g: MintGroup): string[] => Object.keys(MINT).filter((s) => MINT[s].g === g);
+
+/* ───────── where the files come from ───────── */
+let base = 'assets/mint/';
+export function setMintBase(b: string) { base = b; }
+export const cdnUrl = (slug: string) => { const e = MINT[slug]; return e ? `${manifest.cdn}${e.sha}` : null; };
+let vendored: Promise<Set<string>> | null = null;
+/** slugs vendored under public/assets/mint/ (index.json written by tools/fetch-mint.mjs); empty when the folder is absent */
+export function vendoredIndex(): Promise<Set<string>> {
+  return vendored ??= (typeof fetch === 'function' && typeof document !== 'undefined'
+    ? fetch(`${base}index.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((j) => new Set<string>(Array.isArray(j?.models) ? j.models : [])).catch(() => new Set<string>())
+    : Promise.resolve(new Set<string>()));
+}
+export async function mintUrl(slug: string): Promise<string | null> {
+  if (!MINT[slug]) return null;
+  const local = await vendoredIndex();
+  return local.has(slug) ? `${base}${slug}.glb` : cdnUrl(slug);
+}
+
+/* ───────── loading ───────── */
+export interface MintPart { geo: THREE.BufferGeometry; mat: THREE.Material }
+export interface MintModel {
+  slug: string; entry: MintEntry;
+  /** mesh parts in model space: centred on x/z, feet on y = 0, unit (catalog) scale */
+  parts: MintPart[];
+  size: THREE.Vector3; triangles: number;
+  dispose(): void;
+}
+export type MintQuality = 'low' | 'medium' | 'high';
+let quality: MintQuality = 'medium';
+export function setMintQuality(q: MintQuality) { quality = q; }
+/** texture edge (px) per map at each quality: Mint ships 2048² JPEGs, far more than a car needs at game distances */
+const TEX_SIZE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 256, orm: 0, normal: 0 }, medium: { color: 512, orm: 256, normal: 0 }, high: { color: 1024, orm: 512, normal: 512 } };
+/** how many Mint models may stay resident; vehicles beyond it are evicted least-recently-used (see VehicleModel.evictMint) */
+export const MINT_BUDGET: Record<MintQuality, number> = { low: 60, medium: 110, high: 180 };
+export const mintQuality = () => quality;
+
+type SceneLoader = (url: string) => Promise<THREE.Object3D>;
+let override: SceneLoader | null = null;
+/** tests: supply scenes without a network or a WebGL context */
+export function setMintSceneLoader(fn: SceneLoader | null) { override = fn; cache.clear(); }
+const inBrowser = () => typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
+export const mintAvailable = () => !!override || inBrowser();
+
+let loader: GLTFLoader | null = null;
+function gltf(): GLTFLoader {
+  if (loader) return loader;
+  loader = new GLTFLoader();
+  const draco = new DRACOLoader(); draco.setDecoderPath(`${base.replace(/mint\/$/, '')}draco/`); loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader;
+}
+const loadScene: SceneLoader = (url) => override ? override(url) : new Promise((resolve, reject) => gltf().load(url, (g) => resolve(g.scene), undefined, (e) => reject(e)));
+
+const cache = new Map<string, Promise<MintModel | null>>();
+const live = new Map<string, MintModel>();
+let inflight = 0; const queue: (() => void)[] = []; const MAX_INFLIGHT = 3;
+const gate = () => new Promise<void>((r) => { if (inflight < MAX_INFLIGHT) { inflight++; r(); } else queue.push(() => { inflight++; r(); }); });
+const release = () => { inflight--; const n = queue.shift(); if (n) n(); };
+const failed = new Set<string>();
+/** circuit breaker: when the first requests all die on the network (offline, CDN blocked) stop asking for a while instead of flooding the console */
+let netFails = 0, netOk = 0, retryAt = 0;
+const cdnDown = () => netOk === 0 && netFails >= 6 && Date.now() < retryAt;
+const noteNet = (ok: boolean) => { if (ok) { netOk++; netFails = 0; } else { netFails++; if (netOk === 0 && netFails >= 6) retryAt = Date.now() + 90_000; } };
+/** true while Mint loads are suspended because the network has failed every time so far */
+export const mintSuspended = () => cdnDown();
+
+/** Downscale a texture to `px` on the longest edge (0 = drop it). Works on ImageBitmap / HTMLImageElement sources. */
+function shrink(tex: THREE.Texture | null, px: number, done: Set<THREE.Texture>): THREE.Texture | null {
+  if (!tex) return null; if (px <= 0) return null; if (done.has(tex)) return tex; done.add(tex);
+  const img = tex.image as { width?: number; height?: number; close?: () => void } | undefined; if (!img || !img.width || !img.height) return tex;
+  if (Math.max(img.width, img.height) <= px || typeof document === 'undefined') return tex;
+  try {
+    const k = px / Math.max(img.width, img.height); const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d'); if (!ctx) return tex;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+    tex.image = c; tex.needsUpdate = true; img.close?.();
+  } catch { /* keep the original */ }
+  return tex;
+}
+function tidyMaterial(m: THREE.Material, done: Set<THREE.Texture>) {
+  const s = m as THREE.MeshStandardMaterial; const t = TEX_SIZE[quality];
+  if (s.map) s.map = shrink(s.map, t.color, done);
+  // without its roughness/metalness maps a glTF material would fall back to the factors (usually 1 / 1 = chrome): pick plain paint instead
+  if (t.orm <= 0 && (s.roughnessMap || s.metalnessMap)) { s.roughness = 0.75; s.metalness = 0.08; }
+  if (s.roughnessMap) s.roughnessMap = shrink(s.roughnessMap, t.orm, done);
+  if (s.metalnessMap) s.metalnessMap = shrink(s.metalnessMap, t.orm, done);
+  if (s.aoMap) s.aoMap = shrink(s.aoMap, t.orm, done);
+  if (s.normalMap) s.normalMap = shrink(s.normalMap, t.normal, done);
+  if (s.emissiveMap) s.emissiveMap = shrink(s.emissiveMap, t.color, done);
+  if ('flatShading' in s) s.flatShading = false;
+  s.side = THREE.FrontSide; s.needsUpdate = true;
+}
+
+/** Bake every mesh of `scene` into world-space parts with the model centred on x/z and its feet on y = 0. */
+export function bakeScene(scene: THREE.Object3D, slug: string, entry: MintEntry): MintModel {
+  scene.updateMatrixWorld(true);
+  const raw: MintPart[] = []; let triangles = 0;
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh || !m.geometry) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+    raw.push({ geo: g, mat: mats[0] ?? new THREE.MeshStandardMaterial() });
+  });
+  // meshes that share a material become one part (one draw call per material per instance)
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>(); for (const p of raw) { let a = byMat.get(p.mat); if (!a) { a = []; byMat.set(p.mat, a); } a.push(p.geo); }
+  raw.length = 0;
+  for (const [mat, geos] of byMat) {
+    if (geos.length === 1) { raw.push({ geo: geos[0], mat }); continue; }
+    const keys = Object.keys(geos[0].attributes).sort().join(); const same = geos.every((g) => Object.keys(g.attributes).sort().join() === keys && !!g.index === !!geos[0].index);
+    const merged = same ? mergeGeometries(geos, false) : null;
+    if (merged) { for (const g of geos) g.dispose(); raw.push({ geo: merged, mat }); } else for (const g of geos) raw.push({ geo: g, mat });
+  }
+  const box = new THREE.Box3(); for (const p of raw) { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox!); }
+  const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
+  for (const p of raw) { p.geo.translate(-c.x, -box.min.y, -c.z); p.geo.computeBoundingBox(); p.geo.computeBoundingSphere(); }
+  const done = new Set<THREE.Texture>(); for (const p of raw) tidyMaterial(p.mat, done);
+  const model: MintModel = {
+    slug, entry, parts: raw, size, triangles,
+    dispose() { for (const p of raw) { p.geo.dispose(); const s = p.mat as THREE.MeshStandardMaterial; for (const t of [s.map, s.normalMap, s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap]) t?.dispose(); p.mat.dispose(); } live.delete(slug); cache.delete(slug); }
+  };
+  return model;
+}
+
+/** Load a Mint model by slug (cached). Resolves `null` when Mint art is unavailable here (headless, offline, unknown slug, broken file). */
+export function loadMint(slug: string): Promise<MintModel | null> {
+  const have = cache.get(slug); if (have) return have;
+  const entry = MINT[slug];
+  if (!entry || !mintAvailable() || failed.has(slug)) return Promise.resolve(null);
+  if (cdnDown() && !override) return Promise.resolve(null); // not cached: asked again once the breaker resets
+  const p = (async () => {
+    const url = override ? slug : await mintUrl(slug); if (!url) return null;
+    await gate();
+    if (cdnDown() && !override) { release(); cache.delete(slug); return null; }
+    try {
+      const scene = await loadScene(url);
+      const m = bakeScene(scene, slug, entry); live.set(slug, m); noteNet(true); return m;
+    } catch (e) {
+      const network = /fetch|network|load|HTTP|40\d|50\d/i.test(String((e as Error)?.message ?? e)); if (network && !override) noteNet(false);
+      if (!network || override) failed.add(slug); // a broken file is final; a network error is retried once the breaker allows
+      cache.delete(slug);
+      if (failed.size <= 3 || failed.size % 20 === 0) console.warn(`[mint] ${slug}: ${(e as Error)?.message ?? e} — keeping the procedural stand-in (${failed.size} failed so far)`);
+      return null;
+    } finally { release(); }
+  })();
+  cache.set(slug, p); return p;
+}
+/** the model when it is already loaded (and kicks off the load otherwise) */
+export function mintSync(slug: string): MintModel | null { const m = live.get(slug); if (!m && !cache.has(slug)) void loadMint(slug); return m ?? null; }
+export const mintLoaded = (slug: string) => live.has(slug);
+export const mintFailed = (slug: string) => failed.has(slug);
+export function mintStats() { return { loaded: live.size, failed: failed.size, pending: cache.size - live.size, triangles: [...live.values()].reduce((s, m) => s + m.triangles, 0) }; }
+export function disposeAllMint() { for (const m of [...live.values()]) m.dispose(); cache.clear(); failed.clear(); }
+
+/* ───────── fitting helpers ───────── */
+/** Scale factor that fits the model's longest horizontal axis to `length` (metres). */
+export const fitLength = (m: MintModel, length: number) => length / Math.max(1e-3, Math.max(m.size.x, m.size.z));
+export const fitHeight = (m: MintModel, height: number) => height / Math.max(1e-3, m.size.y);
+/** Clone of the parts as a Group (shared geometry + material), optionally scaled and yawed. */
+export function mintGroup(m: MintModel, scale = 1, yaw = 0): THREE.Group {
+  const g = new THREE.Group(); g.name = `mint:${m.slug}`;
+  for (const p of m.parts) { const mesh = new THREE.Mesh(p.geo, p.mat); mesh.castShadow = true; mesh.receiveShadow = false; g.add(mesh); }
+  g.scale.setScalar(scale); g.rotation.y = yaw; return g;
+}
+/** Merge the parts into one geometry (for instancing); world transform baked in. Keeps the first material. */
+export function mintMerged(m: MintModel, scale = 1, yaw = 0): { geo: THREE.BufferGeometry; mat: THREE.Material } {
+  const mat4 = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
+  const list = m.parts.map((p) => { const g = p.geo.clone(); g.applyMatrix4(mat4); return g.index ? g.toNonIndexed() : g; });
+  let geo: THREE.BufferGeometry;
+  if (list.length === 1) geo = list[0];
+  else { // hand-rolled merge: Mint files are single meshes, this is only a safety net
+    let count = 0; for (const g of list) count += g.attributes.position.count;
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2); let o = 0;
+    for (const g of list) { const n = g.attributes.position.count; pos.set(g.attributes.position.array as Float32Array, o * 3); if (g.attributes.normal) nor.set(g.attributes.normal.array as Float32Array, o * 3); if (g.attributes.uv) uv.set(g.attributes.uv.array as Float32Array, o * 2); o += n; }
+    geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
+  geo.computeBoundingBox(); geo.computeBoundingSphere();
+  return { geo, mat: m.parts[0].mat };
+}

@@ -16,9 +16,11 @@ import { clamp, hashString } from '../core/Random';
 import { groups, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC } from '../core/Physics';
 import { Panel } from '../ui/Panel';
 import { fmtMoney } from '../ui/dom';
-import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, TRAFFIC_POOL, PAINT_SHOP, trafficPaint, spec as specOf, type VehicleSpec } from './Fleet';
+import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, PAINT_SHOP, trafficPaint, trafficPick, placeFleetAt, spec as specOf, type VehicleSpec } from './Fleet';
+import { LOCATIONS, districtAt } from '../world/WorldMap';
 import { Vehicle, noControls } from './Vehicle';
-import { loadProto, protoSync, instantiate } from './VehicleModel';
+import { loadProto, protoSync, instantiate, evictMint } from './VehicleModel';
+import { setMintQuality } from '../assets/Mint';
 
 export interface OwnedRecord { id: string; spec: string; paint: string; x: number; y: number; z: number; heading: number; fuel: number; damage: number; odometer: number; name?: string }
 
@@ -45,9 +47,10 @@ export class VehicleManager implements GameSystem {
   start() {
     this.maxAmbient = this.game.settings.quality === 'high' ? 18 : this.game.settings.quality === 'medium' ? 14 : 8;
     this.maxMoored = this.game.settings.quality === 'high' ? 8 : this.game.settings.quality === 'medium' ? 6 : 4;
+    setMintQuality(this.game.settings.quality);
     this.offs.push(events.on('player:wasted', () => { if (this.current) this.exit(true); }));
     // pre-build the procedural prototypes used most (cheap) so first spawns don't hitch
-    for (const id of ['harbor-pickup', 'sunny-cab', 'delivery-van', 'city-bicycle']) protoSync(specOf(id));
+    for (const id of ['beige-sedan-car', 'yellow-taxi-cab', 'white-delivery-van', 'city-commuter-bicycle']) protoSync(specOf(id));
     // and start fetching the GLB artwork of the traffic pool so moving cars are the real models, not stand-ins
     for (const s of FLEET) if (s.source === 'glb') void loadProto(s);
   }
@@ -127,7 +130,7 @@ export class VehicleManager implements GameSystem {
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
         if (g.terrain.isWater(x, z) || Math.hypot(x - g.player.position.x, z - g.player.position.z) < 12) continue;
         if (this.vehicles.some((v) => (v.position.x - x) ** 2 + (v.position.z - z) ** 2 < 36)) continue;
-        const specId = TRAFFIC_POOL[(h >>> 6) % TRAFFIC_POOL.length]; const paint = trafficPaint(FLEET_BY_ID[specId], h >>> 10);
+        const specId = placeFleetAt(x, z, LOCATIONS, h) ?? trafficPick(districtAt(x, z).id, ((h >>> 6) % 1000) / 1000, ((h >>> 16) % 1000) / 1000); const paint = trafficPaint(FLEET_BY_ID[specId], h >>> 10);
         const id = `park-${key}`; this.parkedKeys.set(key, id); this.ambient.add(id);
         void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.controls.handbrake = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
       }
@@ -308,7 +311,10 @@ export class VehicleManager implements GameSystem {
     }
   }
 
+  private evictTimer = 0;
   update(dt: number) {
+    // Mint texture memory: every few seconds drop vehicle artwork nothing on the road is using any more
+    this.evictTimer += dt; if (this.evictTimer > 4) { this.evictTimer = 0; evictMint(new Set(this.vehicles.map((v) => v.spec.id))); }
     const g = this.game; const cur = this.current; const night = g.sky.nightFactor > 0.45;
     this.parkScan -= dt; if (this.parkScan <= 0) { this.parkScan = 1.5; this.scanParking(); }
     const cam = g.camera.camera.position;

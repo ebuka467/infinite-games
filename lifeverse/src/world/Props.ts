@@ -1,0 +1,306 @@
+/**
+ * Street furniture and garden clutter from the Mint library (CC0 textured artwork, see assets/Mint.ts): benches, bins,
+ * hydrants and parking meters along the pavements, shelters at the bus stops, kiosks, carts and planters on the plazas,
+ * dumpsters and pallets around the port and the depots, cones and barriers at the works, and in the back yards of
+ * Sunset Bay the sheds, garages, playhouses, grills, trampolines and dog houses that make a suburb look lived in.
+ *
+ * Placement is decided once from the city plan with a seeded generator, so every visit finds the same bench in the
+ * same place. Each kind of prop is one instanced mesh per 512 m sector (frustum culled), big pieces get a static
+ * collider. The artwork streams in after the world is up; until it has loaded (and in the headless tests, where no
+ * GLB is fetched) the spots simply stay empty.
+ */
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { Game, GameSystem } from '../game/Game';
+import type { PlacedBuilding } from './CityPlan';
+import { frontDoor } from './CityPlan';
+import { LOCATIONS, districtAt, rotateLocal } from './WorldMap';
+import { Rng } from '../core/Random';
+import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
+import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, type MintModel } from '../assets/Mint';
+
+/** one prop kind: the Mint slug, how it is sized (height or length in metres), its collider footprint, and how it faces */
+interface PropDef { slug: string; height?: number; length?: number; /** collider half extents (x, y, z) in metres, none = walk-through */ solid?: [number, number, number]; /** the model's front is +Z; a bench faces the road, a shelter turns its back on it */ facing: 'road' | 'away' | 'along' | 'any' }
+const P = (slug: string, size: { height?: number; length?: number }, facing: PropDef['facing'], solid?: [number, number, number]): PropDef => ({ slug, ...size, facing, solid });
+export const PROPS: Record<string, PropDef> = {
+  bench: P('wooden-park-bench', { length: 1.8 }, 'road', [0.9, 0.45, 0.35]),
+  'bench-concrete': P('concrete-block-bench', { length: 1.9 }, 'road', [0.95, 0.25, 0.3]),
+  bin: P('metal-street-trash-can', { height: 1.0 }, 'any', [0.3, 0.5, 0.3]),
+  'bin-wheeled': P('wheeled-trash-bin', { height: 1.1 }, 'any'),
+  recycling: P('public-recycling-bin-station', { length: 1.9 }, 'road', [0.95, 0.6, 0.45]),
+  hydrant: P('red-fire-hydrant', { height: 0.8 }, 'road'),
+  meter: P('coin-parking-meter', { height: 1.4 }, 'road'),
+  'pay-station': P('parking-pay-station', { height: 1.6 }, 'road', [0.3, 0.8, 0.3]),
+  mailbox: P('curbside-collection-mailbox', { height: 1.3 }, 'road', [0.4, 0.65, 0.35]),
+  bollard: P('steel-street-bollard', { height: 0.95 }, 'any'),
+  planter: P('concrete-street-planter', { height: 1.3 }, 'any', [0.5, 0.5, 0.5]),
+  'bike-rack': P('steel-bike-rack', { length: 1.9 }, 'along', [0.95, 0.4, 0.25]),
+  shelter: P('bus-stop-shelter', { length: 3.6 }, 'away', [1.8, 1.3, 0.7]),
+  clock: P('post-street-clock', { height: 3.6 }, 'road'),
+  'ad-column': P('round-advertising-column', { height: 3.2 }, 'any', [0.65, 1.6, 0.65]),
+  newsstand: P('street-newsstand-kiosk', { length: 2.6 }, 'road', [1.3, 1.3, 1.3]),
+  'news-box': P('newspaper-vending-box', { height: 1.1 }, 'road'),
+  'food-cart': P('street-food-cart', { length: 2.2 }, 'road', [0.6, 1.0, 1.1]),
+  'market-stall': P('wooden-market-stall', { length: 2.6 }, 'road', [1.3, 1.2, 1.3]),
+  fountain: P('outdoor-drinking-fountain', { height: 1.0 }, 'any'),
+  phone: P('telephone-kiosk', { height: 2.4 }, 'road', [0.5, 1.2, 0.5]),
+  atm: P('atm-machine', { height: 1.8 }, 'road', [0.4, 0.9, 0.4]),
+  vending: P('outdoor-vending-machine', { height: 1.9 }, 'road', [0.55, 0.95, 0.5]),
+  'ev-charger': P('ev-charging-station', { height: 1.6 }, 'road', [0.3, 0.8, 0.3]),
+  dumpster: P('green-metal-dumpster', { length: 1.9 }, 'any', [0.95, 0.8, 0.6]),
+  pallet: P('wooden-shipping-pallet', { length: 1.2 }, 'any'),
+  'jersey-barrier': P('concrete-jersey-barrier', { length: 3.0 }, 'along', [1.5, 0.45, 0.35]),
+  cone: P('orange-traffic-cone', { height: 0.7 }, 'any'),
+  barricade: P('striped-road-barricade', { length: 1.8 }, 'along', [0.9, 0.5, 0.2]),
+  scaffold: P('steel-scaffolding-section', { height: 4.0 }, 'along', [1.0, 2.0, 0.8]),
+  mixer: P('portable-cement-mixer', { height: 1.5 }, 'any', [0.6, 0.7, 0.6]),
+  wheelbarrow: P('metal-wheelbarrow', { length: 1.4 }, 'any'),
+  'boom-gate': P('parking-boom-barrier-gate', { length: 4.0 }, 'along'),
+  cart: P('shopping-cart', { height: 1.0 }, 'any'),
+  // gardens
+  shed: P('wooden-garden-shed', { length: 3.0 }, 'road', [1.5, 1.3, 1.3]),
+  garage: P('detached-two-car-garage', { length: 7.0 }, 'road', [3.5, 1.8, 3.2]),
+  playhouse: P('kids-wooden-playhouse', { height: 2.0 }, 'road', [1.0, 1.0, 1.0]),
+  'dog-house': P('wooden-dog-house', { height: 1.0 }, 'road', [0.5, 0.5, 0.6]),
+  gazebo: P('white-wooden-gazebo', { length: 3.6 }, 'any'),
+  treehouse: P('wooden-treehouse', { height: 6.0 }, 'any', [1.2, 3.0, 1.2]),
+  trampoline: P('backyard-trampoline', { length: 3.6 }, 'any', [1.8, 0.45, 1.8]),
+  grill: P('charcoal-kettle-grill', { height: 1.0 }, 'any'),
+  'patio-table': P('teak-patio-dining-table', { length: 1.9 }, 'any', [0.95, 0.4, 0.8]),
+  umbrella: P('patio-umbrella', { height: 2.5 }, 'any'),
+  lounger: P('wooden-sun-lounger', { length: 1.9 }, 'any'),
+  adirondack: P('wooden-adirondack-chair', { height: 0.95 }, 'any'),
+  swing: P('wooden-garden-swing', { length: 2.6 }, 'any', [1.3, 1.0, 0.7]),
+  'flower-pot': P('terracotta-flower-pot', { height: 0.7 }, 'any'),
+  gnome: P('garden-gnome', { height: 0.45 }, 'any'),
+  'bird-bath': P('stone-bird-bath', { height: 1.0 }, 'any'),
+  'rain-barrel': P('wooden-rain-barrel', { height: 1.0 }, 'any'),
+  compost: P('wooden-compost-bin', { length: 1.2 }, 'any'),
+  mower: P('red-push-lawn-mower', { length: 1.3 }, 'any'),
+  beehive: P('wooden-beehive-box', { height: 1.0 }, 'any'),
+  'log-cabin': P('wooden-log-cabin', { length: 9.0 }, 'road', [4.5, 2.2, 3.6]),
+  'a-frame': P('a-frame-cabin', { height: 7.0 }, 'road', [3.0, 3.5, 3.0]),
+  'beach-hut': P('tropical-beach-bungalow', { length: 7.0 }, 'road', [3.5, 2.0, 3.2]),
+  'stilt-house': P('beach-house-on-stilts', { length: 8.0 }, 'road'),
+  barn: P('red-wooden-barn', { length: 12.0 }, 'road', [5.0, 4.0, 6.0]),
+  workbench: P('wooden-workbench', { length: 1.8 }, 'away', [0.9, 0.5, 0.4])
+};
+/** the back-yard sets a Sunset Bay house draws from (the house's seed picks one) */
+const YARDS: string[][] = [
+  ['shed', 'grill', 'flower-pot', 'bin-wheeled'], ['garage', 'mower', 'bin-wheeled'], ['trampoline', 'playhouse', 'flower-pot'], ['patio-table', 'umbrella', 'grill', 'flower-pot'],
+  ['swing', 'bird-bath', 'gnome'], ['dog-house', 'flower-pot', 'rain-barrel'], ['shed', 'compost', 'wheelbarrow', 'beehive'], ['lounger', 'lounger', 'umbrella'], ['gazebo', 'flower-pot', 'flower-pot'], ['adirondack', 'adirondack', 'grill'],
+  ['treehouse', 'swing'], ['shed', 'bin-wheeled'], ['garage', 'flower-pot']
+];
+
+interface Spot { kind: string; x: number; y: number; z: number; rot: number; scale: number }
+const SECTOR = 512;
+
+export class PropSystem implements GameSystem {
+  readonly name = 'props';
+  readonly group = new THREE.Group();
+  private spots: Spot[] = [];
+  private byKind = new Map<string, Spot[]>();
+  private meshes: THREE.InstancedMesh[] = [];
+  private colliders: RAPIER.Collider[] = [];
+  private requested = false; private disposed = false;
+
+  constructor(private game: Game) {
+    this.plant();
+    for (const s of this.spots) { let arr = this.byKind.get(s.kind); if (!arr) { arr = []; this.byKind.set(s.kind, arr); } arr.push(s); }
+    this.attachPhysics();
+    game.scene.add(this.group);
+  }
+
+  /** counts per kind (tests and the debug overlay) */
+  census(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, v] of this.byKind) o[k] = v.length; o.total = this.spots.length; return o; }
+  /** props within `r` of a point (tests) */
+  near(x: number, z: number, r: number): Spot[] { return this.spots.filter((s) => Math.hypot(s.x - x, s.z - z) < r); }
+
+  private dressed = new Set<string>(); private inflight = new Set<string>(); private retry = 0;
+  update(dt: number) {
+    // the artwork is requested once the world is running (not in the constructor, so the boot screen is not held up);
+    // kinds that did not arrive (network down, CDN suspended) are asked for again every minute until they do or fail for good
+    this.retry -= dt; if (this.requested && this.retry > 0) return; this.requested = true; this.retry = 60;
+    if (!mintAvailable() || mintSuspended()) return;
+    const low = mintQuality() === 'low';
+    for (const [kind, list] of this.byKind) {
+      const def = PROPS[kind]; if (!def || !mintEntry(def.slug) || this.dressed.has(kind) || this.inflight.has(kind) || mintFailed(def.slug)) continue;
+      if (low && !def.solid && (def.height ?? def.length ?? 0) < 1.2) continue; // low quality skips the small clutter
+      this.inflight.add(kind);
+      void loadMint(def.slug).then((m: MintModel | null) => { this.inflight.delete(kind); if (m && !this.disposed) { this.dressed.add(kind); this.dress(kind, def, m, list); } });
+    }
+  }
+
+  private dress(kind: string, def: PropDef, m: MintModel, list: Spot[]) {
+    const scale = def.length ? fitLength(m, def.length) : fitHeight(m, def.height ?? 1);
+    const { geo, mat } = mintMerged(m, scale, 0);
+    // one instanced mesh per sector so distant furniture is frustum culled away
+    const sectors = new Map<number, Spot[]>();
+    for (const s of list) { const k = Math.floor((s.x + 4096) / SECTOR) * 1000 + Math.floor((s.z + 4096) / SECTOR); let arr = sectors.get(k); if (!arr) { arr = []; sectors.set(k, arr); } arr.push(s); }
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), T = new THREE.Vector3(), S = new THREE.Vector3(); const Y = new THREE.Vector3(0, 1, 0);
+    for (const arr of sectors.values()) {
+      const im = new THREE.InstancedMesh(geo, mat, arr.length); im.name = `props:${kind}`; im.castShadow = true; im.receiveShadow = true;
+      arr.forEach((s, i) => { Q.setFromAxisAngle(Y, s.rot); T.set(s.x, s.y, s.z); S.setScalar(s.scale); M.compose(T, Q, S); im.setMatrixAt(i, M); });
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+      this.meshes.push(im); this.group.add(im);
+    }
+  }
+
+  private attachPhysics() {
+    const ph = this.game.physics; if (!ph?.world) return;
+    for (const s of this.spots) {
+      const def = PROPS[s.kind]; if (!def?.solid) continue; const [hx, hy, hz] = def.solid;
+      const desc = RAPIER.ColliderDesc.cuboid(hx * s.scale, hy * s.scale, hz * s.scale).setTranslation(s.x, s.y + hy * s.scale, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
+      const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: s.kind }); this.colliders.push(c);
+    }
+  }
+
+  /* ───────── where things go ───────── */
+  private plant() {
+    const g = this.game; const plan = g.plan; const terrain = g.terrain; const rng = new Rng('props');
+    const taken = new Grid<{ x: number; z: number; r: number }>(32); const bgrid = new Grid<PlacedBuilding>(64);
+    for (const b of plan.buildings) bgrid.put(b.x, b.z, b);
+    const free = (x: number, z: number, r: number) => !taken.near(x, z, 1).some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r);
+    const clearOfBuildings = (x: number, z: number, m: number) => !bgrid.near(x, z, 1).some((b) => insideLot(b, x, z, m));
+    const add = (kind: string, x: number, z: number, rot: number, r = 0.6, scale = 1, y?: number) => {
+      if (terrain.isWater(x, z) || !free(x, z, r)) return false;
+      const ra = terrain.roadAt(x, z); if (ra && ra.dist < ra.profile.halfWidth + 0.5 + r * 0.5) return false; // never on the asphalt or the kerb
+      this.spots.push({ kind, x, y: y ?? terrain.groundAt(x, z), z, rot, scale }); taken.put(x, z, { x, z, r }); return true;
+    };
+    // ── pavements: walk every urban street and drop furniture on the kerb side every so often ──
+    for (const p of terrain.roadProfiles) {
+      const cls = p.road.cls; if (cls !== 'street' && cls !== 'avenue') continue;
+      const spacing = cls === 'avenue' ? 26 : 38; let s = rng.range(6, spacing);
+      while (s < p.length - 6) {
+        const at = profileAt(p, s); s += spacing;
+        if (!at) continue; const pv = terrain.pavementOf(p, at.x, at.z); if (!pv) continue;
+        const side = rng.chance(0.5) ? 1 : -1; const off = p.halfWidth + pv.kerb + pv.width * 0.62; // the outer half of the pavement, leaving the kerb for pedestrians
+        const x = at.x + at.nx * off * side, z = at.z + at.nz * off * side;
+        if (terrain.onOtherRoad(p, x, z) || terrain.roadAt(x, z)?.profile !== p) continue;
+        const d = districtAt(x, z).id; const toRoad = Math.atan2(-at.nx * side, -at.nz * side); // +Z of the model towards the carriageway
+        const urban = d === 'capital' || d === 'ny-quarter' || d === 'tokyo-street';
+        const pick = rng.next();
+        const kind = urban
+          ? pick < 0.22 ? 'bench' : pick < 0.4 ? 'bin' : pick < 0.5 ? 'hydrant' : pick < 0.62 ? 'meter' : pick < 0.7 ? 'bike-rack' : pick < 0.76 ? 'planter' : pick < 0.82 ? 'news-box' : pick < 0.86 ? 'mailbox' : pick < 0.9 ? 'phone' : pick < 0.94 ? 'ev-charger' : pick < 0.97 ? 'vending' : 'ad-column'
+          : pick < 0.3 ? 'bench' : pick < 0.5 ? 'bin' : pick < 0.62 ? 'hydrant' : pick < 0.72 ? 'mailbox' : pick < 0.8 ? 'planter' : pick < 0.88 ? 'bike-rack' : pick < 0.94 ? 'recycling' : 'bench-concrete';
+        const def = PROPS[kind]; const rot = def.facing === 'road' ? toRoad : def.facing === 'away' ? toRoad + Math.PI : def.facing === 'along' ? toRoad + Math.PI / 2 : rng.range(0, Math.PI * 2);
+        add(kind, x, z, rot, 1.2);
+      }
+    }
+    // ── bus stops: a shelter beside the kerb, a bin next to it ──
+    for (const l of LOCATIONS) {
+      if (!/bus/i.test(l.id) && !/bus stop/i.test(l.name)) continue;
+      const r = terrain.roadAt(l.x, l.z) ?? nearestProfile(terrain, l.x, l.z); if (!r) continue;
+      const at = profileAt(r.profile, r.t * r.profile.length); if (!at) continue;
+      const side = (l.x - at.x) * at.nx + (l.z - at.z) * at.nz >= 0 ? 1 : -1; const off = r.profile.halfWidth + 0.3 + 1.6;
+      const x = at.x + at.nx * off * side, z = at.z + at.nz * off * side; const toRoad = Math.atan2(-at.nx * side, -at.nz * side);
+      if (add('shelter', x, z, toRoad + Math.PI, 2.2)) add('bin', x - at.tx * 2.6, z - at.tz * 2.6, toRoad, 0.6);
+    }
+    // ── plazas: kiosks, carts, clocks, benches and planters around the square ──
+    for (const pz of plan.plazas) {
+      const n = Math.max(4, Math.round(pz.r / 4)); const base = rng.range(0, Math.PI * 2);
+      for (let i = 0; i < n; i++) {
+        const a = base + (i / n) * Math.PI * 2; const rr = pz.r * rng.range(0.55, 0.85); const x = pz.x + Math.cos(a) * rr, z = pz.z + Math.sin(a) * rr;
+        if (terrain.roadAt(x, z) || !clearOfBuildings(x, z, 1.5)) continue;
+        const pick = rng.next(); const kind = pick < 0.35 ? 'bench' : pick < 0.55 ? 'planter' : pick < 0.68 ? 'bin' : pick < 0.76 ? 'food-cart' : pick < 0.84 ? 'market-stall' : pick < 0.9 ? 'fountain' : pick < 0.95 ? 'newsstand' : 'clock';
+        add(kind, x, z, Math.atan2(pz.x - x, pz.z - z), kind === 'newsstand' || kind === 'market-stall' ? 2.4 : 1.2); // facing the centre
+      }
+      if (pz.district === 'capital' || pz.district === 'ny-quarter') { const x = pz.x + rng.range(-6, 6), z = pz.z + rng.range(-6, 6); if (!terrain.roadAt(x, z)) add('clock', x, z, rng.range(0, Math.PI * 2), 1); }
+    }
+    // ── industrial yards: dumpsters, pallets, barriers, cones; works depots and sites get the construction kit ──
+    const yard = (b: PlacedBuilding, kit: string[], count: number) => {
+      for (let i = 0; i < count; i++) {
+        const lx = rng.range(-b.hw - 6, b.hw + 6), lz = rng.range(-b.hd - 7, -b.hd - 1.5) * (rng.chance(0.6) ? 1 : -1); // behind or in front, off the facade line
+        const [dx, dz] = rotateLocal(b.rot, lx, lz); const x = b.x + dx, z = b.z + dz; if (terrain.roadAt(x, z) || !clearOfBuildings(x, z, 0.8)) continue;
+        add(kit[Math.floor(rng.next() * kit.length)], x, z, b.rot + (rng.chance(0.5) ? 0 : Math.PI / 2) + rng.range(-0.15, 0.15), 1.1);
+      }
+    };
+    for (const b of plan.buildings) {
+      const id = b.type.id;
+      if (id === 'warehouse' || id === 'warehouse-small' || id === 'hangar') yard(b, ['pallet', 'pallet', 'dumpster', 'jersey-barrier', 'cone', 'wheelbarrow'], 4);
+      else if (id === 'garage' || id === 'firehouse') yard(b, ['cone', 'cone', 'barricade', 'dumpster', 'workbench', 'wheelbarrow'], 3);
+      else if (id === 'supermarket' || id === 'fastfood') yard(b, ['cart', 'cart', 'dumpster', 'bin-wheeled', 'recycling'], 3);
+      else if (id === 'substation' || id === 'power') yard(b, ['jersey-barrier', 'cone', 'barricade', 'scaffold'], 3);
+      else if (id === 'parking') { const [dx, dz] = rotateLocal(b.rot, -b.hw + 3, b.hd + 2.5); add('boom-gate', b.x + dx, b.z + dz, b.rot, 2); const [px, pzz] = rotateLocal(b.rot, b.hw - 2, b.hd + 2.5); add('pay-station', b.x + px, b.z + pzz, b.rot, 0.8); }
+      else if (id === 'bank') { const [dx, dz] = rotateLocal(b.rot, b.hw - 1.2, b.hd + 1.0); add('atm', b.x + dx, b.z + dz, b.rot, 0.8); }
+      else if (id === 'cafe' || id === 'restaurant') { for (let i = 0; i < 2; i++) { const [dx, dz] = rotateLocal(b.rot, (i ? 1 : -1) * (b.hw - 2.2), b.hd + 2.4); add(i ? 'patio-table' : 'umbrella', b.x + dx, b.z + dz, b.rot, 1.2); } }
+      else if (id === 'club') { for (let i = 0; i < 2; i++) { const [dx, dz] = rotateLocal(b.rot, (i ? 1 : -1) * 2.4, b.hd + 1.6); add('bollard', b.x + dx, b.z + dz, b.rot, 0.5); } }
+    }
+    const site = LOCATIONS.find((l) => l.id === 'works-depot'); if (site) for (let i = 0; i < 14; i++) { const x = site.x + rng.range(-40, 40), z = site.z + rng.range(-40, 40); if (!terrain.roadAt(x, z) && clearOfBuildings(x, z, 1)) add(['scaffold', 'mixer', 'cone', 'cone', 'barricade', 'jersey-barrier', 'pallet', 'wheelbarrow', 'dumpster'][i % 9], x, z, rng.range(0, Math.PI * 2), 1.4); }
+    // ── back yards: Sunset Bay and the village keep their gardens busy ──
+    for (const b of plan.buildings) {
+      if (b.type.look !== 'house' || b.type.id === 'townhouse' || b.type.id === 'canal-house' || b.type.id.startsWith('cabin')) continue;
+      if (b.district !== 'sunset-bay' && b.district !== 'village-farm' && b.district !== 'pine-wilderness') continue;
+      const set = YARDS[b.seed % YARDS.length]; const yrng = new Rng(`yard:${b.id}`);
+      const fd = frontDoor(b); void fd;
+      for (const kind of set) {
+        const def = PROPS[kind]; const big = kind === 'garage' || kind === 'shed' || kind === 'gazebo' || kind === 'trampoline' || kind === 'treehouse';
+        for (let tries = 0; tries < 6; tries++) {
+          // the yard is the strip behind the house (−Z in its frame); garages sit beside it instead
+          const lx = kind === 'garage' ? (yrng.chance(0.5) ? 1 : -1) * (b.hw + 4.2) : yrng.range(-b.hw + 1, b.hw - 1);
+          const lz = kind === 'garage' ? yrng.range(-b.hd + 1, b.hd - 3) : -b.hd - (big ? yrng.range(3.5, 5.5) : yrng.range(1.4, 4.5));
+          const [dx, dz] = rotateLocal(b.rot, lx, lz); const x = b.x + dx, z = b.z + dz;
+          if (terrain.roadAt(x, z) || Math.abs(terrain.groundAt(x, z) - b.y) > 1.6 || !clearOfBuildings(x, z, big ? 1.2 : 0.4)) continue;
+          const rot = def.facing === 'road' ? b.rot + (kind === 'garage' ? 0 : Math.PI) : yrng.range(0, Math.PI * 2);
+          if (add(kind, x, z, rot, big ? 2.4 : 0.8, 1, b.y)) break;
+        }
+      }
+    }
+    // ── a few Mint cabins and beach huts as outbuildings in the wilds and on the sand ──
+    const scatter = (kind: string, cx: number, cz: number, r: number, n: number, district: string, extra = 6) => {
+      for (let tries = 0, placed = 0; tries < 300 && placed < n; tries++) {
+        const x = cx + rng.range(-r, r), z = cz + rng.range(-r, r); if (districtAt(x, z).id !== district || terrain.isWater(x, z) || terrain.roadAt(x, z) || !clearOfBuildings(x, z, extra)) continue;
+        const slope = Math.abs(terrain.groundAt(x + 3, z) - terrain.groundAt(x - 3, z)) + Math.abs(terrain.groundAt(x, z + 3) - terrain.groundAt(x, z - 3)); if (slope > 1.2) continue;
+        if (add(kind, x, z, rng.range(0, Math.PI * 2), extra)) placed++;
+      }
+    };
+    scatter('log-cabin', 600, -2500, 1200, 5, 'pine-wilderness'); scatter('a-frame', 600, -2500, 1200, 4, 'pine-wilderness');
+    scatter('beach-hut', -1900, 2030, 220, 3, 'sunset-bay', 5); scatter('stilt-house', -1600, 2040, 180, 2, 'sunset-bay', 6);
+    scatter('barn', -1900, -1500, 800, 2, 'village-farm', 10); scatter('beehive', -1700, -1350, 160, 4, 'village-farm', 1.5);
+    // ── hydrants and bollards around the civic buildings, EV chargers at the dealer and the chargers' own forecourt ──
+    for (const b of plan.buildings) {
+      if (b.type.look === 'civic' && b.hw > 10) { for (const sx of [-1, 1]) { const [dx, dz] = rotateLocal(b.rot, sx * (b.hw + 1.5), b.hd + 1.5); add('bollard', b.x + dx, b.z + dz, b.rot, 0.5); } }
+      if (b.type.id === 'dealer' || b.type.id === 'fuel') { for (let i = 0; i < 2; i++) { const [dx, dz] = rotateLocal(b.rot, -b.hw + 2 + i * 3, b.hd + 6.5); add('ev-charger', b.x + dx, b.z + dz, b.rot, 0.7); } }
+    }
+  }
+
+  dispose() { this.disposed = true; this.group.removeFromParent(); for (const m of this.meshes) m.dispose(); const ph = this.game.physics; if (ph?.world) for (const c of this.colliders) ph.world.removeCollider(c, false); this.colliders = []; }
+}
+
+/* ───────── helpers ───────── */
+/** a flat hash grid for neighbourhood queries */
+class Grid<T> {
+  private cells = new Map<number, T[]>();
+  constructor(private cell: number) {}
+  private key(cx: number, cz: number) { return (cx + 2048) * 4096 + (cz + 2048); }
+  put(x: number, z: number, v: T) { const k = this.key(Math.floor(x / this.cell), Math.floor(z / this.cell)); let a = this.cells.get(k); if (!a) { a = []; this.cells.set(k, a); } a.push(v); }
+  /** everything in the (2·ring+1)² cells around a point */
+  near(x: number, z: number, ring: number): T[] { const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell); const out: T[] = []; for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) { const a = this.cells.get(this.key(cx + i, cz + j)); if (a) out.push(...a); } return out; }
+}
+type Profile = Game['terrain']['roadProfiles'][number];
+/** point and frame along a road profile at arc length `s`: (x, z), the unit tangent (tx, tz) and the left normal (nx, nz) */
+function profileAt(p: Profile, s: number): { x: number; z: number; tx: number; tz: number; nx: number; nz: number } | null {
+  const nodes = p.nodes; if (nodes.length < 2) return null;
+  let i = 0; while (i + 2 < nodes.length && nodes[i + 1].s < s) i++;
+  const a = nodes[i], b = nodes[i + 1]; const len = b.s - a.s || 1; const t = Math.max(0, Math.min(1, (s - a.s) / len));
+  const tx0 = (b.x - a.x) / Math.hypot(b.x - a.x, b.z - a.z || 1e-6), tz0 = (b.z - a.z) / Math.hypot(b.x - a.x, b.z - a.z || 1e-6);
+  return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, tx: tx0, tz: tz0, nx: -tz0, nz: tx0 };
+}
+function nearestProfile(terrain: Game['terrain'], x: number, z: number): { profile: Profile; t: number } | null {
+  let best: { profile: Profile; t: number; d: number } | null = null;
+  for (const p of terrain.roadProfiles) {
+    if (p.road.cls !== 'street' && p.road.cls !== 'avenue' && p.road.cls !== 'lane') continue;
+    for (let i = 0; i + 1 < p.nodes.length; i++) {
+      const a = p.nodes[i], b = p.nodes[i + 1]; const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1; const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+      const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z); if (d > 40) continue;
+      if (!best || d < best.d) best = { profile: p, t: (a.s + (b.s - a.s) * t) / p.length, d };
+    }
+  }
+  return best;
+}
+/** is (x, z) within `m` of a building's rotated footprint? */
+function insideLot(b: PlacedBuilding, x: number, z: number, m: number): boolean {
+  const c = Math.cos(b.rot), s = Math.sin(b.rot); const dx = x - b.x, dz = z - b.z;
+  const lx = dx * c - dz * s, lz = dx * s + dz * c; // inverse of rotateLocal
+  return Math.abs(lx) < b.hw + m && Math.abs(lz) < b.hd + m;
+}

@@ -10,11 +10,11 @@ import * as THREE from 'three';
 import type { Game, GameSystem } from '../game/Game';
 import { events } from '../core/Events';
 import { clamp, wrapAngle } from '../core/Random';
-import { LOCATIONS } from '../world/WorldMap';
+import { LOCATIONS, districtAt } from '../world/WorldMap';
 import { RoadGraph, type RoutePoint } from './RoadGraph';
 import type { Vehicle } from '../vehicles/Vehicle';
 import type { VehicleManager } from '../vehicles/VehicleManager';
-import { FLEET_BY_ID, SERVICE_POOL, TRAFFIC_POOL, trafficPaint } from '../vehicles/Fleet';
+import { FLEET_BY_ID, SERVICE_POOL, TAXI_POOL, trafficPaint, trafficPick } from '../vehicles/Fleet';
 import type { NpcManager } from '../npc/NpcManager';
 import type { Economy } from '../game/Economy';
 import type { Activities } from '../game/Activities';
@@ -35,7 +35,17 @@ export class Driver {
   private passTimer = 0; private passBias = 0; private passFor = 0; private passTries = 0; private stuckCount = 0; private ghosting = false; debugBlock = ''; debugWho = '';
   constructor(readonly v: Vehicle, public kind: DriverKind) { v.driver = 'ai'; v.engineOn = true; }
 
-  setPath(points: RoutePoint[], onArrive: (() => void) | null = null) { this.path = points; this.idx = 0; this.onArrive = onArrive; this.arrived = false; this.ghostS = 0; }
+  setPath(points: RoutePoint[], onArrive: (() => void) | null = null) {
+    this.path = points; this.idx = 0; this.onArrive = onArrive; this.arrived = false; this.ghostS = 0;
+    // a route re-planned mid-block starts at the node behind the car: skip the points already passed (within the first
+    // leg, and only while the next one lies ahead), otherwise the driver would try to turn round for a point 6 m back
+    const v = this.v; const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    while (this.idx < points.length - 1) {
+      const p = points[this.idx], q = points[this.idx + 1];
+      const behind = (p.x - v.position.x) * fx + (p.z - v.position.z) * fz < -1.5, nextAhead = (q.x - v.position.x) * fx + (q.z - v.position.z) * fz > 1;
+      if (behind && nextAhead && Math.hypot(p.x - v.position.x, p.z - v.position.z) < 40) this.idx++; else break;
+    }
+  }
   get target(): RoutePoint | null { return this.path[Math.min(this.idx, this.path.length - 1)] ?? null; }
   get remaining() { let s = 0; for (let i = Math.max(1, this.idx); i < this.path.length; i++) s += Math.hypot(this.path[i].x - this.path[i - 1].x, this.path[i].z - this.path[i - 1].z); return s; }
 
@@ -217,7 +227,7 @@ export class TrafficSystem implements GameSystem {
     if (count >= this.maxTraffic || vm.vehicles.length >= vm.maxAmbient + vm.maxMoored + this.maxTraffic + 6) return;
     const pl = this.game.player.position; const n = this.graph.randomNodeNear(pl.x, pl.z, 150, 240); if (n < 0) return;
     const node = this.graph.nodes[n]; if (!node.profile || node.profile.road.cls === 'dirt' || node.profile.road.cls === 'highway' && Math.random() < 0.4) return;
-    const pick = Math.random() < 0.12 ? 'sunny-cab' : Math.random() < 0.05 ? SERVICE_POOL[Math.floor(Math.random() * SERVICE_POOL.length)] : TRAFFIC_POOL[Math.floor(Math.random() * TRAFFIC_POOL.length)];
+    const pick = Math.random() < 0.12 ? TAXI_POOL[Math.floor(Math.random() * TAXI_POOL.length)] : Math.random() < 0.05 ? SERVICE_POOL[Math.floor(Math.random() * SERVICE_POOL.length)] : trafficPick(districtAt(node.x, node.z).id, Math.random(), Math.random());
     const dest = this.graph.nodes[this.graph.randomNodeNear(node.x, node.z, 500, 1600)];
     const sp = this.spawnDriven(pick, node.x, node.z, 'traffic', { paint: trafficPaint(FLEET_BY_ID[pick], Math.random() * 1000), minDistFromPlayer: 90, towards: dest }); if (!sp) return;
     this.wander(sp.driver, dest);
@@ -232,11 +242,14 @@ export class TrafficSystem implements GameSystem {
   callTaxi(): boolean {
     if (this.taxi && this.taxi.phase !== 'done') { events.emit('ui:toast', { text: 'Your taxi is already on its way.', kind: 'info' }); return false; }
     const pl = this.game.player.position; const to = this.graph.nearestNode(pl.x, pl.z, 300); if (to < 0) return false;
-    // pick the candidate kerb with the shortest *road* distance (not as the crow flies) so the cab really is two minutes away
-    let start = -1, bestLen = Infinity;
-    for (let i = 0; i < 7; i++) { const n = this.graph.randomNodeNear(pl.x, pl.z, 140, 320); if (n < 0) continue; const r = this.graph.route(n, to, 20000); if (!r) continue; const len = this.graph.routeLength(r); if (len < bestLen) { bestLen = len; start = n; } if (len < 450) break; }
-    if (start < 0) return false;
-    const sp = this.spawnDriven('sunny-cab', this.graph.nodes[start].x, this.graph.nodes[start].z, 'taxi', { towards: { x: pl.x, z: pl.z } }); if (!sp) return false;
+    // pick the candidate kerb with the shortest *road* distance (not as the crow flies) so the cab really is two minutes
+    // away; if that kerb is occupied (a parked car, another cab) fall through to the next-nearest
+    const cands: { n: number; len: number }[] = []; const seen = new Set<number>();
+    for (let i = 0; i < 9; i++) { const n = this.graph.randomNodeNear(pl.x, pl.z, 140, 320); if (n < 0 || seen.has(n)) continue; seen.add(n); const r = this.graph.route(n, to, 20000); if (!r) continue; cands.push({ n, len: this.graph.routeLength(r) }); }
+    cands.sort((a, b) => a.len - b.len);
+    let sp: ReturnType<TrafficSystem['spawnDriven']> = null;
+    for (const c of cands) { sp = this.spawnDriven('yellow-taxi-cab', this.graph.nodes[c.n].x, this.graph.nodes[c.n].z, 'taxi', { towards: { x: pl.x, z: pl.z } }); if (sp) break; }
+    if (!sp) return false;
     this.beginTaxi(sp.v, sp.driver); events.emit('ui:toast', { text: 'Sunny Cabs: "Two minutes. Wait by the road."', kind: 'info' }); return true;
   }
   private beginTaxi(cab: Vehicle, driver: Driver) {
@@ -280,13 +293,18 @@ export class TrafficSystem implements GameSystem {
   }
 
   /* ───────── buses ───────── */
+  /** the transit bus for a line: Mint's low-floor bus on the city lines, the shuttle on the airport line */
+  private busSpecFor(line: { name: string; stops: { x: number; z: number }[] }): string {
+    const s = line.stops[0]; const airport = /airport|shuttle/i.test(line.name) || (!!s && districtAt(s.x, s.z).id === 'sunset-airport');
+    return airport ? 'airport-shuttle-bus' : 'city-transit-bus';
+  }
   private maintainLines(dt: number) {
     const vm = this.vm; if (!vm) return;
     for (const line of this.lines) {
       if (line.stops.length < 2) continue;
       if (!line.bus || !vm.vehicles.includes(line.bus)) {
         const s = line.stops[0]; const n = this.graph.nodes[s.node];
-        const sp = this.spawnDriven('city-bus', n.x, n.z, 'bus', { towards: line.stops[1] }); if (!sp) continue;
+        const sp = this.spawnDriven(this.busSpecFor(line), n.x, n.z, 'bus', { towards: line.stops[1] }); if (!sp) continue;
         line.bus = sp.v; line.driver = sp.driver; sp.v.label = line.name; sp.v.ambient = false; line.stopIndex = 0; sp.driver.speedScale = 0.9;
         this.nextStop(line);
       }
@@ -350,7 +368,7 @@ export class TrafficSystem implements GameSystem {
     // hail a passing cab
     if (onFoot && !t && this.hailCooldown <= 0) {
       let best: Vehicle | null = null, bd = 32 * 32;
-      for (const [v, d] of this.drivers) { if (d.kind !== 'traffic' || v.spec.id !== 'sunny-cab') continue; const d2 = (v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2; if (d2 < bd) { bd = d2; best = v; } }
+      for (const [v, d] of this.drivers) { if (d.kind !== 'traffic' || v.spec.kind !== 'taxi') continue; const d2 = (v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2; if (d2 < bd) { bd = d2; best = v; } }
       if (best) { if (!hs.prompt) hs.prompt = { action: 'talk', text: 'Hail taxi' }; if (g.input.consume('talk')) { this.hailTaxi(best); events.emit('ui:toast', { text: 'The cab flashes its lights and pulls over.', kind: 'info' }); } }
     }
     // bus stops: boarding prompt + ride info

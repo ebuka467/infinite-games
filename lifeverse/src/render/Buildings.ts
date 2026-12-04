@@ -311,8 +311,8 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
 function genIndustrial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
   const hw = b.hw, hd = b.hd; const id = b.type.id;
   const wall = rng.pick(pal.walls), stripe = rng.pick(pal.trims), accent = rng.pick(pal.accent);
-  const h = id === 'hangar' ? 14 : id === 'warehouse' ? 9 : id === 'parking' ? 12 : id === 'barn' ? 6 : 5.5;
-  parts.door = { ...parts.door, color: accent, halfWidth: id === 'hangar' ? 6 : id === 'warehouse' || id === 'warehouse-small' || id === 'garage' || id === 'barn' ? 2.4 : 1.1, height: id === 'hangar' ? 9 : id === 'barn' ? 3.6 : id === 'garage' || id.startsWith('warehouse') ? 4 : 2.6 };
+  const h = id === 'hangar' ? 14 : id === 'warehouse' ? 9 : id === 'parking' ? 12 : id === 'barn' ? 6 : id === 'firehouse' ? 7 : 5.5;
+  parts.door = { ...parts.door, color: accent, halfWidth: id === 'hangar' ? 6 : id === 'warehouse' || id === 'warehouse-small' || id === 'garage' || id === 'firehouse' || id === 'barn' ? 2.4 : 1.1, height: id === 'hangar' ? 9 : id === 'barn' ? 3.6 : id === 'garage' || id === 'firehouse' || id.startsWith('warehouse') ? 4 : 2.6 };
   wallsWithDoor(parts, hw, hd, 0, h, wall, parts.door.halfWidth, parts.door.height, 0.3);
   // corrugation stripes
   for (let x = -hw + 1.2; x < hw - 0.6; x += 2.4) { parts.solid.push(box(0.9, h - 0.6, 0.08, stripe, x, h / 2, hd + 0.04), box(0.9, h - 0.6, 0.08, stripe, x, h / 2, -hd - 0.04)); }
@@ -321,6 +321,12 @@ function genIndustrial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   parts.emissive.push(quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, hd + 0.06), quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, -hd - 0.06, Math.PI));
   // roller doors (visual) flanking main door on big sheds
   if (id === 'warehouse' || id === 'hangar') { parts.solid.push(box(5, 4.2, 0.1, accent, -hw * 0.5, 2.1, hd + 0.08), box(5, 4.2, 0.1, accent, hw * 0.5, 2.1, hd + 0.08)); }
+  if (id === 'firehouse') { // red appliance bays either side of the door, a red band and the hose tower
+    parts.door = { ...parts.door, color: '#c62828' };
+    parts.solid.push(box(5, 4.4, 0.1, '#c62828', -hw * 0.55, 2.2, hd + 0.08), box(5, 4.4, 0.1, '#c62828', hw * 0.55, 2.2, hd + 0.08), box(hw * 2 + 0.2, 0.6, 0.12, '#c62828', 0, h - 2.4, hd + 0.06));
+    parts.emissive.push(quad(6, 1, '#ffe08a', 0, h - 2.4, hd + 0.14));
+    parts.solid.push(box(3, 7, 3, wall, -hw + 2, h + 3.5, -hd + 2.2)); parts.colliders.push({ x: -hw + 2, y: h + 3.5, z: -hd + 2.2, hx: 1.5, hy: 3.5, hz: 1.5 });
+  }
   if (id === 'parking') {
     // open decks instead of walls above ground
     for (let f = 1; f < 4; f++) { parts.solid.push(box(hw * 2, 0.4, hd * 2, '#9a9a96', 0, f * 3, 0)); parts.solid.push(box(hw * 2, 1.0, 0.2, '#b4b4b0', 0, f * 3 + 0.7, hd), box(hw * 2, 1.0, 0.2, '#b4b4b0', 0, f * 3 + 0.7, -hd)); }

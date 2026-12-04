@@ -267,8 +267,9 @@ export class Vehicle {
     g.position.copy(this.position); g.quaternion.copy(this.quaternion);
     const far = cameraDistance > 140; if (far !== this.farLod) { this.farLod = far; vis.setLod(far); }
     if (far) return;
-    // wheels
+    // wheels (Mint bodies carry their own wheels: the spinning overlays only show once the car rolls)
     const ctl = this.controller;
+    if (vis.overlay) { const rolling = Math.abs(this.forwardSpeed) > 0.6; if (rolling !== vis.wheels[0]?.steer.visible) for (const w of vis.wheels) w.steer.visible = rolling; }
     for (let i = 0; i < vis.wheels.length; i++) {
       const w = vis.wheels[i]; const off = this.wheelOffsets[i];
       if (ctl && off) {

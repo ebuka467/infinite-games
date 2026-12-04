@@ -10,6 +10,7 @@ import { MAT } from '../render/Materials';
 import { withColor } from '../render/Geo';
 import { buildParts, wheelGeometry, mergeAll, type Parts, type WheelDef } from './ProceduralVehicles';
 import type { VehicleSpec } from './Fleet';
+import { loadMint, mintAvailable, mintFailed, mintStats, mintQuality, MINT_BUDGET, type MintModel } from '../assets/Mint';
 
 export interface WheelVisual { steer: THREE.Object3D; spin: THREE.Object3D; def: WheelDef; restY: number }
 export interface DoorVisual { pivot: THREE.Object3D; side: -1 | 1; open: number }
@@ -21,6 +22,8 @@ export interface VehicleVisual {
   lift: THREE.Object3D | null; liftRange: [number, number];
   doors: DoorVisual[];
   paint: THREE.MeshStandardMaterial;
+  /** wheels are overlays over a rigid textured body (Mint): show them only while rolling */
+  overlay: boolean;
   lamp: THREE.MeshBasicMaterial | null; tail: THREE.MeshBasicMaterial | null; beaconA: THREE.MeshBasicMaterial | null; beaconB: THREE.MeshBasicMaterial | null; sign: THREE.MeshBasicMaterial | null;
   setPaint(hex: string): void;
   setLights(head: boolean, brake: boolean, beaconPhase: number): void;
@@ -39,9 +42,28 @@ interface Proto {
   triangles: number;
   /** imported artwork has no interiors: windows render as opaque tinted panes instead of see-through glass */
   opaqueGlass?: boolean;
+  /** textured meshes with their own materials (Mint artwork); drawn at both LODs */
+  skins?: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
+  /** the wheel meshes are overlays over wheels baked into the skin: shown while rolling, hidden at rest */
+  overlay?: boolean;
 }
 
 const protos = new Map<string, Proto>();    // final prototypes (GLB artwork where the spec has it)
+const mintOf = new Map<string, MintModel>(); // the Mint model behind a mint proto (for eviction)
+const lastUse = new Map<string, number>();   // spec id → last instantiate time (ms)
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+/**
+ * Keep Mint texture memory bounded: when more models are resident than the quality budget allows, drop the vehicle
+ * prototypes that no live vehicle uses, least recently instantiated first. A dropped prototype simply reloads (from
+ * the browser cache) the next time the spec is spawned. Returns how many were evicted.
+ */
+export function evictMint(inUse: Set<string>, now = nowMs()): number {
+  const budget = MINT_BUDGET[mintQuality()]; const over = mintStats().loaded - budget; if (over <= 0) return 0;
+  const idle = [...mintOf.keys()].filter((id) => !inUse.has(id) && now - (lastUse.get(id) ?? 0) > 5000).sort((a, b) => (lastUse.get(a) ?? 0) - (lastUse.get(b) ?? 0));
+  let n = 0;
+  for (const id of idle) { if (n >= over) break; const m = mintOf.get(id)!; for (const w of protos.get(id)?.wheels ?? []) w.geo.dispose(); mintOf.delete(id); protos.delete(id); m.dispose(); lastUse.delete(id); n++; }
+  return n;
+}
 const standIns = new Map<string, Proto>();  // procedural stand-ins handed out until the GLB has arrived
 const pending = new Map<string, Promise<Proto>>();
 const inBrowser = () => typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
@@ -123,6 +145,77 @@ export function protoFromGltf(scene: THREE.Group, spec: VehicleSpec): Proto {
     far: mergeList(farParts), farPaint: paint ? paint.clone() : null, triangles, opaqueGlass: true
   };
 }
+/* ───────── Mint → Proto ───────── */
+/**
+ * Find the two axles of a rigid car mesh: in the band of vertices below ~1.7 wheel radii the wheels add two clear
+ * peaks to the vertex count along z (the floor and sills contribute a flat baseline). Returns the axle z's
+ * (front < rear in model space, forward −Z) or null when the picture is not clear enough to trust.
+ */
+export function detectAxles(pos: ArrayLike<number>, zMin: number, zMax: number, radius: number, twoWheeler: boolean): { front: number; rear: number } | null {
+  const L = zMax - zMin; if (!(L > 0.5)) return null;
+  const BINS = 48; const h = new Float64Array(BINS); const yMax = radius * 1.7; const n = pos.length / 3; const step = n > 90000 ? Math.ceil(n / 90000) : 1;
+  for (let i = 0; i < n; i += step) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (y > yMax) continue; if (twoWheeler && Math.abs(x) > 0.3) continue; const b = Math.min(BINS - 1, Math.max(0, Math.floor(((z - zMin) / L) * BINS))); h[b]++; }
+  const sm = new Float64Array(BINS); for (let i = 0; i < BINS; i++) sm[i] = (h[Math.max(0, i - 1)] + 2 * h[i] + h[Math.min(BINS - 1, i + 1)]) / 4;
+  const sorted = [...sm].sort((a, b) => a - b); const base = sorted[BINS >> 1]; let hmax = 0; for (const v of sm) hmax = Math.max(hmax, v);
+  if (hmax < base * 1.6 + 4) return null; // no peaks: a flat underside, nothing to find
+  const minSep = Math.floor(BINS * (twoWheeler ? 0.5 : 0.42)), maxSep = Math.ceil(BINS * 0.78); const floor = base + 0.3 * (hmax - base);
+  const edge = Math.floor(BINS * 0.06); // axles never sit on the bumpers
+  let best = -1, bi = -1, bj = -1;
+  for (let i = edge; i < BINS; i++) { if (sm[i] < floor) continue; for (let j = i + minSep; j <= Math.min(BINS - 1 - edge, i + maxSep); j++) { if (sm[j] < floor) continue; const sc = sm[i] + sm[j]; if (sc > best) { best = sc; bi = i; bj = j; } } }
+  if (bi < 0) return null;
+  const refine = (b: number) => { let w = 0, zs = 0; for (let k = Math.max(0, b - 1); k <= Math.min(BINS - 1, b + 1); k++) { w += sm[k]; zs += sm[k] * (zMin + (k + 0.5) * L / BINS); } return w > 0 ? zs / w : zMin + (b + 0.5) * L / BINS; };
+  const front = refine(bi), rear = refine(bj);
+  if (front - zMin < 0.07 * L || zMax - rear < 0.07 * L || rear - front < 0.4 * L) return null;
+  return { front, rear };
+}
+/**
+ * Mint artwork is one rigid textured mesh (see assets/Mint.ts). Turn its long axis onto z and its front onto −z
+ * (read off the roofline for cars: the cabin sits behind the bonnet), scale it to the spec's length, park it on the
+ * road with the rear axle at the origin, then look for the axles in the geometry. The wheels the physics needs are
+ * placed there (or on the spec's nominal axles when the search fails) and, when the artwork allows it, carry a
+ * spinning tyre overlay that is shown while the car rolls.
+ */
+export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
+  const cfg = spec.mint ?? { slug: m.slug, face: 'auto' as const, widthScale: 1, wheels: 4 as const, overlay: true };
+  const geos = m.parts.map((p) => p.geo.clone());
+  const apply = (mat: THREE.Matrix4) => { for (const g of geos) g.applyMatrix4(mat); };
+  if (m.size.x > m.size.z) apply(new THREE.Matrix4().makeRotationY(Math.PI / 2)); // long axis → z
+  const long = Math.max(m.size.x, m.size.z); const k = spec.length / long;
+  apply(new THREE.Matrix4().makeScale(k * cfg.widthScale, k, k));
+  const box = new THREE.Box3(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
+  const L = box.max.z - box.min.z, H = box.max.y - box.min.y, W = box.max.x - box.min.x;
+  // which way does it face? +z by default (glTF convention); cars: the roof centroid sits towards the rear
+  let frontPlusZ = cfg.face !== '-z';
+  if (cfg.face === 'auto') {
+    let sum = 0, cnt = 0; const cz = (box.min.z + box.max.z) / 2;
+    for (const g of geos) { const a = g.attributes.position; for (let i = 0; i < a.count; i++) if (a.getY(i) > box.min.y + 0.62 * H) { sum += a.getZ(i) - cz; cnt++; } }
+    const mean = cnt ? sum / cnt : 0; if (Math.abs(mean) > 0.025 * L) frontPlusZ = mean < 0;
+  }
+  if (frontPlusZ) apply(new THREE.Matrix4().makeRotationY(Math.PI));
+  // park it: feet on the road, centred in x, bounds centre on the spec's collider centre (rear axle ≈ origin)
+  box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
+  const centreZ = spec.centreZ ?? -spec.wheelbase / 2;
+  apply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, centreZ - (box.min.z + box.max.z) / 2));
+  box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); g.computeBoundingSphere(); box.union(g.boundingBox!); }
+  // axles
+  const two = cfg.wheels === 2; const R = spec.wheelRadius;
+  let pos: ArrayLike<number> = geos[0].attributes.position.array;
+  if (geos.length > 1) { const all: number[] = []; for (const g of geos) all.push(...(g.attributes.position.array as Float32Array)); pos = all; }
+  const found = detectAxles(pos, box.min.z, box.max.z, R, two);
+  const front = found ? found.front : -spec.wheelbase, rear = found ? found.rear : 0;
+  const tw = two ? 0.12 : clamp(0.16 * W, 0.18, 0.34); const xs = two ? [0] : [-(W / 2 - tw / 2 - 0.01), W / 2 - tw / 2 - 0.01];
+  const overlay = !!found && cfg.overlay;
+  const wheelGeo = () => (overlay ? wheelGeometry(R * 1.06, tw * 1.15) : new THREE.BufferGeometry());
+  const wheels: Proto['wheels'] = [];
+  for (const z of [front, rear]) for (const x of xs) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: wheelGeo() });
+  let triangles = 0; for (const g of geos) triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+  return {
+    body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null,
+    wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true,
+    skins: geos.map((geo, i) => ({ geo, mat: m.parts[i].mat })), overlay
+  };
+}
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 /* ───────── Parts → Proto ───────── */
 function protoFromParts(parts: Parts, spec: VehicleSpec): Proto {
   const wheels = parts.wheels.map((def) => ({ def, geo: wheelGeometry(def.radius, def.width, def.lug) }));
@@ -142,20 +235,26 @@ export function loadProto(s: VehicleSpec): Promise<Proto> {
   const have = protos.get(s.id); if (have) return Promise.resolve(have);
   const inflight = pending.get(s.id); if (inflight) return inflight;
   let p: Promise<Proto>;
-  if (s.source === 'procedural' || !s.path || !inBrowser()) p = Promise.resolve(standIns.get(s.id) ?? protoFromParts(buildParts(s), s));
+  if (s.source === 'mint' && s.mint && mintAvailable()) p = loadMint(s.mint.slug).then((m) => {
+    if (!m) { // not loaded (offline, CDN suspended, broken file): hand out the stand-in but do not cache it as final — a later spawn asks again
+      let si = standIns.get(s.id); if (!si) { si = protoFromParts(buildParts(s), s); standIns.set(s.id, si); } pending.delete(s.id); return si;
+    }
+    mintOf.set(s.id, m); return protoFromMint(m, s);
+  });
+  else if (s.source === 'procedural' || !s.path || !inBrowser()) p = Promise.resolve(standIns.get(s.id) ?? protoFromParts(buildParts(s), s));
   else {
     loader ??= new GLTFLoader();
     p = new Promise<Proto>((resolve) => {
       loader!.load(assetBase + s.path!, (g) => resolve(protoFromGltf(g.scene, s)), undefined, (err) => { console.warn(`[vehicles] ${s.id}: GLB failed, using procedural stand-in`, err); resolve(protoFromParts(buildParts(s), s)); });
     });
   }
-  p = p.then((proto) => { protos.set(s.id, proto); pending.delete(s.id); return proto; });
+  p = p.then((proto) => { if (s.source === 'mint' && mintAvailable() && !proto.skins && !mintFailed(s.mint!.slug)) return proto; protos.set(s.id, proto); pending.delete(s.id); return proto; });
   pending.set(s.id, p); return p;
 }
 /** Synchronous prototype: the real artwork when it is already loaded, otherwise a procedural stand-in (and the GLB starts loading in the background so later spawns get the real thing). */
 export function protoSync(s: VehicleSpec): Proto {
   const have = protos.get(s.id); if (have) return have;
-  if (s.source === 'glb' && s.path && inBrowser()) void loadProto(s);
+  if ((s.source === 'glb' && s.path && inBrowser()) || (s.source === 'mint' && mintAvailable())) void loadProto(s);
   let p = standIns.get(s.id); if (!p) { p = protoFromParts(buildParts(s), s); standIns.set(s.id, p); }
   return p;
 }
@@ -164,6 +263,7 @@ export function protoReady(s: VehicleSpec): boolean { return protos.has(s.id); }
 
 /* ───────── instance ───────── */
 export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): VehicleVisual {
+  if (proto.skins) lastUse.set(s.id, nowMs());
   const root = new THREE.Group(); root.name = `vehicle:${s.id}`;
   const near = new THREE.Group(), far = new THREE.Group(); far.visible = false; root.add(near, far);
   const paint = new THREE.MeshStandardMaterial({ color: paintHex, roughness: 0.42, metalness: 0.28, flatShading: true, vertexColors: true }); // vertex colours = shading factor (white on procedural parts)
@@ -183,8 +283,10 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   let lift: THREE.Object3D | null = null; if (proto.lift) { lift = new THREE.Group(); mk(proto.lift, MAT.flat, lift); near.add(lift); }
   const doors: DoorVisual[] = proto.doors.map((d) => { const pivot = new THREE.Group(); pivot.position.set(d.x, d.y, d.z); mk(d.geo, paint, pivot); mk(d.glass ?? null, MAT.glass, pivot, false); mk(d.trim ?? null, MAT.flat, pivot); near.add(pivot); return { pivot, side: d.side, open: 0 }; });
   mk(proto.far, MAT.flat, far); mk(proto.farPaint, paint, far);
+  if (proto.skins) for (const sk of proto.skins) { mk(sk.geo, sk.mat, near); mk(sk.geo, sk.mat, far); }
+  if (proto.overlay) for (const w of wheels) w.steer.visible = false;
   const v: VehicleVisual = {
-    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
+    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, overlay: !!proto.overlay, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
     setPaint(hex) { paint.color.set(hex); },
     setLights(head, brake, phase) {
       if (lampM) lampM.color.setScalar(head ? 1.0 : 0.35);

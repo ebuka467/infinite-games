@@ -22,6 +22,7 @@ import type { NpcManager } from '../npc/NpcManager';
 import type { Npc } from '../npc/Npc';
 import { events } from '../core/Events';
 import { clamp } from '../core/Random';
+import { districtAt } from '../world/WorldMap';
 import { fmtMoney } from '../ui/dom';
 
 const MAX_STARS = 5;
@@ -131,11 +132,20 @@ export class PoliceSystem implements GameSystem {
     g.hudState.wantedFlash = seen;
   }
 
+  /** which car answers the call: ranger patrol cars in the wilderness, SUVs and the tactical truck as the heat climbs, patrol sedans otherwise */
+  unitSpec(x: number, z: number): string {
+    const d = districtAt(x, z).id; const heat = Math.ceil(this.heat); const n = this.units.length;
+    if (d === 'pine-wilderness' || d === 'village-farm') return n % 3 === 2 ? 'police-suv' : 'sheriff-patrol-car';
+    if (heat >= 5 && n % 2 === 1) return 'swat-armored-truck';
+    if (heat >= 4 && n % 3 === 1) return 'police-van';
+    if (heat >= 3 && n % 2 === 1) return 'police-suv';
+    return n % 4 === 3 ? 'unmarked-police-sedan' : 'black-and-white-police-car';
+  }
   private dispatch() {
     const g = this.game; const tr = this.traffic!; const pl = g.player.position;
     const n = tr.graph.randomNodeNear(pl.x, pl.z, 160, 320); if (n < 0) return;
     const node = tr.graph.nodes[n];
-    const sp = tr.spawnDriven('patrol-cruiser', node.x, node.z, 'police', { minDistFromPlayer: 90, towards: { x: pl.x, z: pl.z } }); if (!sp) return;
+    const sp = tr.spawnDriven(this.unitSpec(node.x, node.z), node.x, node.z, 'police', { minDistFromPlayer: 90, towards: { x: pl.x, z: pl.z } }); if (!sp) return;
     sp.v.ambient = false; sp.v.label = 'Police'; sp.v.sirenOn = true; sp.v.beacon = true; sp.driver.aggressive = true; sp.driver.speedScale = 1.35;
     const u: Unit = { v: sp.v, driver: sp.driver, officers: [], replan: 0, deployed: false, born: this.time, stuck: 0 };
     if (tr.routeTo(sp.driver, pl.x, pl.z) === null) sp.driver.hold = 1;

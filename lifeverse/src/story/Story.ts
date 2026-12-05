@@ -24,11 +24,15 @@ import { Rng } from '../core/Random';
 import { FEMININE, MASCULINE } from '../npc/Names';
 import { el } from '../ui/dom';
 import { MISSIONS } from './missions';
+import { Companion } from './Companion';
+import { makeGroceryBags } from './StoryProps';
+import type { AllyKey } from '../npc/Cast';
+import { ALLY_NAMES } from '../npc/Cast';
 
-export class MissionAbort extends Error { constructor(readonly reason: string) { super(reason); } }
+export class MissionAbort extends Error { constructor(readonly reason: string, readonly detail?: string) { super(reason); } }
 
 export interface StoryStats { familyBond: number; allyLoyalty: number; reputation: number }
-export interface StoryProgress { cast: { spouseId: string; childId: string | null } | null; completed: string[]; decisions: Record<string, string>; stats: StoryStats; checkpoints: Record<string, number>; log: { mission: string; day: number; minutes: number; gold: boolean }[] }
+export interface StoryProgress { cast: { spouseId: string; childId: string | null } | null; completed: string[]; decisions: Record<string, string>; stats: StoryStats; /** ally loyalty 0–100 by ally key (unset = 50) */ allies: Partial<Record<AllyKey, number>>; checkpoints: Record<string, number>; log: { mission: string; day: number; minutes: number; gold: boolean }[] }
 
 export interface MissionDef {
   id: string; code: string; title: string; letter: string;
@@ -41,7 +45,8 @@ export interface MissionDef {
 
 /** Everything a mission script needs. */
 export class MissionCtx {
-  readonly startedAt: number; /** real seconds played inside this mission (scene skips excluded) */ playedSec = 0; aborted: string | null = null; private cleanups: (() => void)[] = []; stageIndex = -1; private resumeFrom: number;
+  readonly startedAt: number; /** real seconds played inside this mission (scene skips excluded) */ playedSec = 0; aborted: string | null = null; abortDetail?: string; private cleanups: (() => void)[] = []; stageIndex = -1; private resumeFrom: number;
+  private companions = new Map<string, Companion>(); private carried: THREE.Object3D | null = null;
   activeScene: Scene | null = null;
   constructor(readonly game: Game, readonly story: StorySystem, readonly def: MissionDef) { this.startedAt = game.clock.day * 1440 + game.clock.minute; this.resumeFrom = story.progress.checkpoints[def.id] ?? 0; }
   get npcs() { return this.game.getSystem<NpcManager>('npcs')!; }
@@ -68,7 +73,9 @@ export class MissionCtx {
   door() { const b = this.home; const inside = this.world(0, this.layout.hd - 1.2); const outside = this.world(0, this.layout.hd + 2.0); const ground = this.game.terrain.groundAt(outside.x, outside.z); return { inside, outside: { ...outside, y: Math.max(outside.y, ground + 0.3) }, headingIn: b.rot + Math.PI, headingOut: b.rot }; }
 
   /* ───── flow ───── */
-  check() { if (this.aborted) throw new MissionAbort(this.aborted); }
+  check() { if (this.aborted) throw new MissionAbort(this.aborted, this.abortDetail); }
+  /** Fail the mission from script (e.g. the borrowed truck is wrecked); `detail` is shown on the fail card. */
+  fail(reason: string, detail?: string) { if (!this.aborted) { this.aborted = reason; this.abortDetail = detail; } }
   /** A checkpointed stage: skipped (body not run) when resuming past it after a failure. */
   async stage(name: string, body: () => Promise<void>, onSkip?: () => void) {
     this.stageIndex++; this.check();
@@ -131,12 +138,12 @@ export class MissionCtx {
   scene(title: string) { this.check(); const s = new Scene(this.game, title); s.confine = (p, l) => this.confineCamera(p, l); this.activeScene = s; return s; }
   endScene(o?: { keepCamera?: boolean }) { this.activeScene?.end(o); this.activeScene = null; this.check(); }
   /** Resolve when `pred` holds (polled every frame). */
-  waitFor(pred: () => boolean): Promise<void> { return new Promise((resolve, reject) => { const off = this.story.onFrame(() => { if (this.aborted) { off(); reject(new MissionAbort(this.aborted)); return; } if (pred()) { off(); resolve(); } }); this.cleanups.push(off); }); }
+  waitFor(pred: () => boolean): Promise<void> { return new Promise((resolve, reject) => { const off = this.story.onFrame(() => { if (this.aborted) { off(); reject(new MissionAbort(this.aborted, this.abortDetail)); return; } if (pred()) { off(); resolve(); } }); this.cleanups.push(off); }); }
   waitSeconds(sec: number) { let t = 0; return this.waitFor(() => (t += this.game.lastDt) >= sec); }
   waitEvent<K extends keyof GameEvents>(name: K, filter?: (p: GameEvents[K]) => boolean): Promise<GameEvents[K]> {
     return new Promise((resolve, reject) => {
       const off = events.on(name, (p) => { if (!filter || filter(p)) { off(); offFrame(); resolve(p); } });
-      const offFrame = this.story.onFrame(() => { if (this.aborted) { off(); offFrame(); reject(new MissionAbort(this.aborted)); } });
+      const offFrame = this.story.onFrame(() => { if (this.aborted) { off(); offFrame(); reject(new MissionAbort(this.aborted, this.abortDetail)); } });
       this.cleanups.push(off, offFrame);
     });
   }
@@ -146,13 +153,43 @@ export class MissionCtx {
   near(p: { x: number; z: number }, r = 2.5) { const q = this.game.player.position; return Math.hypot(q.x - p.x, q.z - p.z) <= r; }
   decide(key: string, value: string) { this.story.progress.decisions[key] = value; this.story.save(); events.emit('decision:made', { key, value }); }
   bond(delta: number) { this.story.progress.stats.familyBond += delta; }
+  /** Current loyalty of an ally (0–100, 50 until touched). */
+  ally(key: AllyKey) { return this.story.progress.allies[key] ?? 50; }
+  /** Shift an ally's loyalty; the aggregate `allyLoyalty` stat tracks the sum of changes. */
+  loyalty(key: AllyKey, delta: number) { const a = this.story.progress.allies; a[key] = Math.max(0, Math.min(100, (a[key] ?? 50) + delta)); this.story.progress.stats.allyLoyalty += delta; events.emit('story:loyalty', { ally: key, name: ALLY_NAMES[key], value: a[key]!, delta }); }
+  reputation(delta: number) { this.story.progress.stats.reputation += delta; }
+  /**
+   * A resident under mission control in free play (spawned at `at` if they are not around). The same person always
+   * returns the same companion; everyone is released when the mission ends.
+   */
+  actor(personId: string, at?: { x: number; y?: number; z: number; rot?: number }): Companion {
+    const have = this.companions.get(personId); if (have && !have.npc.disposed) return have;
+    const npcs = this.npcs; const person = npcs.census.person(personId); if (!person) throw new Error(`story: unknown person ${personId}`);
+    let n = npcs.npcOf(personId);
+    if (!n) { const p = at ?? { x: this.game.player.position.x + 1.5, z: this.game.player.position.z + 1.5 }; const y = p.y ?? this.game.terrain.groundAt(p.x, p.z); n = npcs.spawn(person, p.x, y, p.z, p.rot ?? 0); }
+    const c = new Companion(this.game, this.story, n); if (at) c.place(at, at.rot ?? n.heading); this.companions.set(personId, c);
+    this.cleanups.push(() => { if (this.companions.get(personId) === c) { c.release(); this.companions.delete(personId); } });
+    return c;
+  }
+  /** Run `fn` when the mission ends (pass or fail); returns a remover that also runs it early. */
+  cleanup(fn: () => void) { let done = false; const run = () => { if (!done) { done = true; fn(); } }; this.cleanups.push(run); return run; }
+  /** Add a prop to the world for the length of the mission (or until the returned remover is called). */
+  prop(obj: THREE.Object3D) { this.game.scene.add(obj); const off = () => { obj.removeFromParent(); }; this.cleanups.push(off); return off; }
+  /** Put something heavy in the player's arms (walking pace, no sprint/jump, no driving) — or set them down with `null`. */
+  carry(label: string | null, o: { speed?: number } = {}) {
+    const p = this.game.player; if (this.carried) { this.carried.removeFromParent(); this.carried = null; }
+    if (!label) { p.carry = null; p.animator.play('idle', 0.2, true); return; }
+    p.carry = { label, speed: o.speed ?? 2.6, clip: 'carry-box' };
+    const bags = makeGroceryBags(); bags.position.set(0, -0.02, 0.26); bags.rotation.x = -0.15; p.model.bones.chest.add(bags); this.carried = bags;
+    this.cleanups.push(() => { if (this.carried === bags) { bags.removeFromParent(); this.carried = null; p.carry = null; } });
+  }
   toast(text: string, kind: 'info' | 'good' | 'warn' = 'info') { events.emit('ui:toast', { text, kind }); }
-  dispose() { for (const c of this.cleanups.splice(0)) c(); this.activeScene?.end(); this.activeScene = null; }
+  dispose() { for (const c of this.cleanups.splice(0)) c(); this.companions.clear(); this.activeScene?.end(); this.activeScene = null; }
 }
 
 export class StorySystem implements GameSystem {
   readonly name = 'story';
-  progress: StoryProgress = { cast: null, completed: [], decisions: {}, stats: { familyBond: 0, allyLoyalty: 0, reputation: 0 }, checkpoints: {}, log: [] };
+  progress: StoryProgress = { cast: null, completed: [], decisions: {}, stats: { familyBond: 0, allyLoyalty: 0, reputation: 0 }, allies: {}, checkpoints: {}, log: [] };
   current: MissionCtx | null = null; private casting = false; /** seconds until the family prompt may be shown again (after it was dismissed or could not be built) */ private castCooldown = 0; private frameHandlers = new Set<() => void>(); private offs: (() => void)[] = [];
   private failTimer = 0; private card: Panel | null = null;
   constructor(private game: Game) {}
@@ -206,7 +243,7 @@ export class StorySystem implements GameSystem {
       ctx.dispose(); this.current = null; g.hudState.objective = null; g.hudState.waypoint = null;
       const reason = e instanceof MissionAbort ? e.reason : 'error'; if (!(e instanceof MissionAbort)) console.error('[story]', e, (e as Error)?.stack);
       events.emit('mission:failed', { missionId: m.id, reason });
-      this.failCard(m, reason);
+      this.failCard(m, reason, e instanceof MissionAbort ? e.detail : undefined);
     }
   }
   private passCard(m: MissionDef, summary: string[], minutes: number, gold: boolean) {
@@ -215,12 +252,17 @@ export class StorySystem implements GameSystem {
     panel.text(`Time: ${minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes} min`}.`, 'muted');
     for (const s of summary) panel.text(`• ${s}`);
     const st = this.progress.stats; panel.text(`Family bond ${st.familyBond >= 0 ? '+' : ''}${st.familyBond} · Ally loyalty ${st.allyLoyalty}`, 'muted');
+    const touched = (Object.keys(this.progress.allies) as AllyKey[]).filter((k) => this.progress.allies[k] !== undefined);
+    if (touched.length) panel.text(touched.map((k) => `${ALLY_NAMES[k]} ${this.progress.allies[k]}`).join(' · '), 'muted');
+    if (!this.available().length) panel.text(`That is as far as the story goes in this build — Chapter 1 continues in a later one. Your decisions and loyalties carry forward.`, 'muted');
     panel.actions([{ label: 'Continue', primary: true, onClick: () => { panel.close(); } }]);
     this.card = panel;
   }
-  private failCard(m: MissionDef, reason: string) {
-    const g = this.game; g.hud.banner('mission', 'Mission failed', reason === 'wasted' ? 'You were wasted' : reason === 'busted' ? 'You were busted' : reason === 'quit' ? 'Mission abandoned' : 'Something went wrong', 3500);
+  private failCard(m: MissionDef, reason: string, detail?: string) {
+    const why = detail ?? (reason === 'wasted' ? 'You were wasted' : reason === 'busted' ? 'You were busted' : reason === 'quit' ? 'Mission abandoned' : reason === 'error' ? 'Something went wrong' : reason);
+    const g = this.game; g.hud.banner('mission', 'Mission failed', why, 3500);
     const panel = new Panel(g.uiRoot, g.input, `${m.code} · ${m.title}`, 'Mission failed');
+    if (detail) panel.text(detail, 'muted');
     panel.text(reason === 'quit' ? 'You can start again from the marker any time.' : 'Retry from the last checkpoint, or go back to free roam and come back later.');
     panel.actions([
       { label: 'Retry from checkpoint', primary: true, onClick: () => { panel.close(); const t = m.trigger({ game: g, story: this }); if (t) { const y = g.terrain.groundAt(t.x, t.z) + 0.3; g.player.teleport(t.x, y, t.z, g.player.heading); } void this.begin(m); } },
@@ -262,7 +304,7 @@ export class StorySystem implements GameSystem {
   }
 
   serialize() { return { progress: this.progress }; }
-  deserialize(d: unknown) { const s = d as { progress?: Partial<StoryProgress> } | undefined; if (s?.progress) this.progress = { ...this.progress, ...s.progress, stats: { ...this.progress.stats, ...(s.progress.stats ?? {}) }, decisions: { ...(s.progress.decisions ?? {}) }, checkpoints: { ...(s.progress.checkpoints ?? {}) }, completed: [...(s.progress.completed ?? [])], log: [...(s.progress.log ?? [])] };
+  deserialize(d: unknown) { const s = d as { progress?: Partial<StoryProgress> } | undefined; if (s?.progress) this.progress = { ...this.progress, ...s.progress, stats: { ...this.progress.stats, ...(s.progress.stats ?? {}) }, allies: { ...(s.progress.allies ?? {}) }, decisions: { ...(s.progress.decisions ?? {}) }, checkpoints: { ...(s.progress.checkpoints ?? {}) }, completed: [...(s.progress.completed ?? [])], log: [...(s.progress.log ?? [])] };
     if (this.game.planChangedSinceSave && this.progress.cast) this.progress.cast = null; // neighbours were renumbered with the island: the family is cast again
   }
   dispose() { for (const o of this.offs) o(); this.current?.dispose(); this.card?.close(); }

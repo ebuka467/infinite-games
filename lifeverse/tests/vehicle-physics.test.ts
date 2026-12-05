@@ -27,7 +27,7 @@ describe('vehicle physics', () => {
     for (const s of FLEET) {
       const vis = instantiate(s, protoSync(s), s.color);
       if (s.drivetrain === 'wheels') expect(vis.wheels.length, s.id).toBeGreaterThanOrEqual(2);
-      if (s.kind === 'bicycle' || s.kind === 'dirtbike') expect(vis.wheels.length, s.id).toBe(2);
+      if (s.kind === 'bicycle' || s.kind === 'dirtbike') expect(vis.wheels.length, s.id).toBe(s.mint?.wheels ?? 2); // quads ride like dirt bikes on four wheels
       if (s.kind === 'tractor' || s.kind === 'forklift') expect(vis.wheels.length, s.id).toBe(4);
       if (s.kind === 'forklift') expect(vis.lift, s.id).toBeTruthy();
       if (s.kind === 'helicopter' || s.kind === 'plane') expect(vis.rotors.length, s.id).toBeGreaterThan(0);

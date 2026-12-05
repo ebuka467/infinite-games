@@ -54,6 +54,7 @@ export interface GameEvents extends Record<string, unknown> {
   'mission:checkpoint': { missionId: string; stageIndex: number };
   'mission:failed': { missionId: string; reason: string };
   'mission:completed': { missionId: string; gold: boolean };
+  'story:loyalty': { ally: string; name: string; value: number; delta: number };
   'decision:made': { key: string; value: string };
   'scene:started': { sceneId: string };
   'scene:ended': { sceneId: string; skipped: boolean };

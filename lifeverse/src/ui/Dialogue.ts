@@ -5,7 +5,6 @@
 import { el, clear, keyLabel } from './dom';
 import type { Input } from '../core/Input';
 import { DEFAULT_BINDINGS } from '../core/Input';
-import { events } from '../core/Events';
 
 export type Tone = 'kind' | 'neutral' | 'rude' | 'joke' | 'flirt' | 'ask' | 'leave' | 'story';
 export interface Choice { text: string; tone?: Tone; disabled?: boolean; hint?: string }
@@ -25,7 +24,7 @@ export class DialogueUI {
   private setLine(speaker: string, text: string) {
     clear(this.lineEl); const sp = el('span', { class: 'speaker' }, [speaker]); const body = el('span', {}, ['']); this.lineEl.append(sp, body);
     this.typing = { full: text, shown: 0, el: body };
-    events.emit('ui:subtitle', { speaker, text, durationSec: 0 });
+    // the panel itself shows the line — no HUD subtitle, which would sit under the wheel as a sticky duplicate
   }
   /** A line the player dismisses (or auto-advances after `auto` seconds). */
   say(speaker: string, text: string, auto = 0): Promise<void> {

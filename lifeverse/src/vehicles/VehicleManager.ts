@@ -191,6 +191,7 @@ export class VehicleManager implements GameSystem {
   tryEnter(v: Vehicle, seat = 0) {
     const g = this.game; if (this.current || this.transition || this.enterCooldown > 0) return;
     if (g.player.mode !== 'walk' && g.player.mode !== 'swim') return;
+    if (g.player.carry) { events.emit('ui:toast', { text: `Put the ${g.player.carry.label} down first.`, kind: 'warn' }); this.enterCooldown = 0.8; return; }
     if (v.locked && !v.owned) { events.emit('ui:toast', { text: `${v.spec.name} is locked.`, kind: 'warn' }); if (Math.random() < 0.5) { v.locked = false; events.emit('ui:toast', { text: 'You force the door. Someone might have seen that…', kind: 'warn' }); events.emit('crime:committed', { kind: 'break-in', severity: 1 }); } this.enterCooldown = 1.2; return; }
     if (v.driver && v.driver !== 'player' && seat === 0) { seat = Math.max(1, v.passengers.findIndex((p) => !p) + 1); if (seat === 0) { events.emit('ui:toast', { text: 'No free seat.', kind: 'warn' }); return; } }
     if (v.body.isKinematic() && (v.speed > 0.3 || seat === 0)) return; // trains and the ferry: passengers only, and only while the doors are open

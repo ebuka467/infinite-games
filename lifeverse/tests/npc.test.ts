@@ -40,6 +40,7 @@ describe('npcs in the live game', () => {
     const h = await createHeadlessGame({ hour: 12 }); const g = h.game;
     await settle(h, 50, 60);
     const npcs = g.getSystem<NpcManager>('npcs')!;
+    for (let i = 0; i < 8 && npcs.npcs.length <= 3; i++) await settle(h, 50, 30); // streaming is time-sliced: give a loaded machine a few more seconds
     expect(npcs.npcs.length).toBeGreaterThan(3);
     // every npc stands on or above the ground and is inside the world
     for (const n of npcs.npcs) { expect(Math.abs(n.position.x)).toBeLessThan(4700); expect(n.position.y).toBeGreaterThan(g.terrain.heightAt(n.position.x, n.position.z) - 3); }

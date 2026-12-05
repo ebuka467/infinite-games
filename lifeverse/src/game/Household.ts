@@ -66,7 +66,7 @@ export class HouseholdSystem implements GameSystem {
   }
 
   /* ───────────── eligibility & helpers ───────────── */
-  eligible(p: Person) { return p.age === 'adult' && !p.partnerId && p.role !== 'officer' && p.years >= 20 && p.years <= 66 && !p.id.includes('#c'); }
+  eligible(p: Person) { return p.age === 'adult' && !p.partnerId && !p.named && p.role !== 'officer' && p.years >= 20 && p.years <= 66 && !p.id.includes('#c'); }
   isPartner(p: Person) { return this.state.partnerId === p.id; }
   isChild(p: Person) { return this.state.children.some((c) => c.id === p.id); }
   private nearestVenue(x: number, z: number): PlacedBuilding | null {

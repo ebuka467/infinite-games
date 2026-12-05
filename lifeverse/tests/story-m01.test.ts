@@ -96,7 +96,7 @@ describe('story mode · M01 Home by Six', () => {
     expect(story.current).toBeNull(); expect(g.player.mode).toBe('walk'); expect(g.input.blocked).toBe(true); // pass card is up
     const card = document.querySelector('.panel'); expect(card?.textContent).toContain('Mission passed'); expect(card?.textContent).toContain('GOLD');
     panelButtons().find((b) => b.textContent === 'Continue')!.click(); h.tick(0.1); expect(g.input.blocked).toBe(false);
-    expect(g.hudState.markers.length).toBe(0); // nothing else unlocked yet
+    h.tick(0.5); expect(g.hudState.markers.map((k) => k.letter)).toEqual(['B']); // M02 unlocks at the neighbours' corner (it is morning now)
     // everyone is released back to ordinary life, nobody duplicated
     h.tick(1); expect(npcs.npcs.filter((n) => n.person.id === spouse.id).length).toBeLessThanOrEqual(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true);
     // persistence

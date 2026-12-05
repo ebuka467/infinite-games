@@ -34,6 +34,8 @@ export class Player {
   private upperTimer = 0;
   private lastGroundedPos = new THREE.Vector3();
   moveTarget = new THREE.Vector3(); // desired horizontal velocity
+  /** carrying something heavy (story errands): walking pace only, no sprint or jump, a carry gait */
+  carry: { label: string; speed: number; clip: string } | null = null;
   /** external velocity source (moving platforms, boats) */
   platformVelocity = new THREE.Vector3();
   private hipsRestY = 0.98;
@@ -66,8 +68,8 @@ export class Player {
     const swimming = depth > 1.1;
     this.mode = swimming ? 'swim' : 'walk';
     const wantCrouch = input.crouch && !swimming; this.crouching = wantCrouch;
-    const sprint = input.sprint && this.stamina > 2 && !wantCrouch && (Math.abs(input.x) + Math.abs(input.y) > 0.1);
-    const maxSpeed = swimming ? SWIM_SPEED : wantCrouch ? CROUCH_SPEED : sprint ? SPRINT_SPEED : WALK_SPEED;
+    const sprint = input.sprint && this.stamina > 2 && !wantCrouch && !this.carry && (Math.abs(input.x) + Math.abs(input.y) > 0.1);
+    const maxSpeed = swimming ? SWIM_SPEED : wantCrouch ? CROUCH_SPEED : sprint ? SPRINT_SPEED : this.carry ? Math.min(WALK_SPEED, this.carry.speed) : WALK_SPEED;
     // desired direction in world space from camera yaw
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
     const rx = -Math.cos(camYaw), rz = Math.sin(camYaw); // screen-right for a camera looking along (fx, fz)
@@ -82,7 +84,7 @@ export class Player {
     // vertical
     if (swimming) { this.velocityY = lerp(this.velocityY, (water - 1.0 - this.position.y) * 2.5, 1 - Math.exp(-4 * dt)); if (input.jump) this.velocityY = 1.2; this.grounded = false; }
     else {
-      if (this.grounded && input.jump && this.mode === 'walk' && this.stamina > 1) { this.velocityY = JUMP_SPEED; this.grounded = false; this.animator.play('jump-start', 0.05, true); this.stamina -= 3; }
+      if (this.grounded && input.jump && this.mode === 'walk' && this.stamina > 1 && !this.carry) { this.velocityY = JUMP_SPEED; this.grounded = false; this.animator.play('jump-start', 0.05, true); this.stamina -= 3; }
       else if (!this.grounded) this.velocityY -= GRAVITY * dt; else this.velocityY = Math.max(this.velocityY, -0.5) - GRAVITY * dt * 0.1;
     }
     if (!hasGround) { this.velocityY = 0; }
@@ -125,6 +127,7 @@ export class Player {
     if (this.mode === 'walk') {
       if (!this.grounded && this.airTime > 0.12) a.play(this.velocityY < -8 ? 'fall' : 'jump-air', 0.15);
       else if (this.landTimer > 0) { /* landing clip */ }
+      else if (this.carry) a.play(this.speed > 0.3 ? this.carry.clip : 'carry-idle', 0.25);
       else if (this.crouching) a.play(this.speed > 0.3 ? 'crouch-walk' : 'crouch-idle', 0.2);
       else if (this.speed > SPRINT_SPEED - 0.6) a.play('sprint', 0.2);
       else if (this.speed > WALK_SPEED + 0.8) a.play('run', 0.2);

@@ -116,7 +116,7 @@ export class Scene {
   line(speaker: Actor | string, text: string, sec?: number, anim: string | null = 'talk') {
     const dur = sec ?? Math.min(6, Math.max(1.6, 0.9 + text.length * 0.045));
     if (this.done) return Promise.resolve();
-    const name = typeof speaker === 'string' ? speaker : speaker.id === 'player' ? this.game.playerName : (speaker as NpcActor).npc.person.first;
+    const name = typeof speaker === 'string' ? speaker : speaker.id === 'player' ? this.game.playerName : ((speaker as NpcActor).npc.person.named?.name ?? (speaker as NpcActor).npc.person.first); // named cast keep their billing ("Mr. Dube", "Mama Ngozi")
     const actor = typeof speaker === 'string' ? null : speaker;
     events.emit('ui:subtitle', { speaker: name, text, durationSec: this.skipping ? 0.01 : dur });
     if (actor && anim) actor.play(anim, 0.2, true);

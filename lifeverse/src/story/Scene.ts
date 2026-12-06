@@ -69,14 +69,17 @@ export class Scene {
     let n = npcs.npcOf(personId);
     if (!n) { const pos = at ?? { x: this.game.player.position.x + 1, y: this.game.player.position.y, z: this.game.player.position.z + 1, rot: 0 }; n = npcs.spawn(person, pos.x, pos.y, pos.z, pos.rot ?? 0); }
     else if (at) { n.position.set(at.x, at.y, at.z); if (at.rot !== undefined) n.heading = at.rot; }
-    n.scripted = true; n.state = 'stand'; n.speed = 0; n.route = null; n.interior = true; n.syncBody();
+    // an NPC already under script (a mission Companion) is only borrowed: the scene hands them back as they were instead of despawning them
+    if (n.scripted) this.borrowed.add(personId); else n.interior = true;
+    n.scripted = true; n.state = 'stand'; n.speed = 0; n.route = null; n.syncBody();
     const a = new NpcActor(n); this.npcActors.set(personId, a); return a;
   }
-  /** Release every cast NPC back to the world simulation (they are re-placed by the population logic). */
+  private borrowed = new Set<string>();
+  /** Release every cast NPC back to the world simulation (they are re-placed by the population logic); borrowed companions stay scripted. */
   private releaseActors() {
     const npcs = this.game.getSystem<NpcManager>('npcs');
-    for (const a of this.npcActors.values()) { a.npc.scripted = false; a.npc.group.visible = true; a.npc.visible = true; if (npcs) npcs.despawn(a.npc); }
-    this.npcActors.clear();
+    for (const [id, a] of this.npcActors) { a.npc.group.visible = true; a.npc.visible = true; if (this.borrowed.has(id)) { a.npc.speed = 0; continue; } a.npc.scripted = false; if (npcs) npcs.despawn(a.npc); }
+    this.npcActors.clear(); this.borrowed.clear();
   }
 
   /* ───────── primitives ───────── */

@@ -143,7 +143,7 @@ describe('story mode · M02 The Street', () => {
     expect(story.progress.allies.ngozi).toBe(54 + 4 + 3 + 8); expect(story.progress.allies.dube).toBe(54 + 4);
     expect(loyal.filter((l) => l.ally === 'ngozi').length).toBeGreaterThanOrEqual(3);
     h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(npcs.npcs.filter((n) => n.person.id === 'ngozi-house#0').length).toBeLessThanOrEqual(1);
-    expect(g.hudState.markers.length).toBe(0); // M03 is not written yet
+    expect(g.hudState.markers.every((k) => k.letter === 'C')).toBe(true); // M03 follows (shown when Bay Fresh is open)
     // persistence of the ledger
     const snap = JSON.parse(JSON.stringify(story.serialize()));
     const h2 = await createHeadlessGame({ hour: 9, seed: 9, systems: { story: snap, household: JSON.parse(JSON.stringify(hh.serialize())) } });

@@ -35,6 +35,8 @@ export const NAMED_CAST: Record<string, CastSlot[]> = {
   'community-hall': [{ staff: 0, who: { first: 'Dee', last: 'Lawal', name: 'Dee', feminine: true, age: 'adult', years: 34, title: 'community organiser', style: 'street', ally: 'dee' } }],
   'courthouse': [{ staff: 0, who: { first: 'Harriet', last: 'Bell', name: 'Atty. Bell', feminine: true, age: 'adult', years: 52, title: 'public defender', style: 'formal', ally: 'bell' } }],
   'yuki-arcade': [{ staff: 0, who: { first: 'Yuki', last: 'Tanaka', name: 'Yuki', feminine: true, age: 'adult', years: 27, title: 'arcade tech', style: 'street', ally: 'yuki' } }],
+  // Rosa runs the bakery by the Capital street market (M03)
+  'bakery': [{ staff: 0, who: { first: 'Rosa', last: 'Alvarez', name: 'Rosa', feminine: true, age: 'adult', years: 57, title: 'baker', style: 'work' } }],
   // Priya lives in the Southside apartments and covers the Capitol (the Skyline newsstand is a street kiosk with no staff)
   'ny-apartments': [{ member: 0, who: { first: 'Priya', last: 'Raman', name: 'Priya', feminine: true, age: 'adult', years: 36, role: 'worker', title: 'reporter', worksAt: 'capitol', style: 'smart', ally: 'priya' } }]
 };

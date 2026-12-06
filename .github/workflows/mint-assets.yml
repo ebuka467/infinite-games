@@ -34,12 +34,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Probe the CDN (status + CORS headers for a November and a December model)
+      - name: Probe the CDN (status, CORS and cache headers, first bytes; a November and a December model)
         run: |
-          for sha in c9b29698104200ffb807447694d336b8514417368ecdb7ec01bf028477ea7c6f 87f2d52aeb9a6faae090e6f7262484f90f7bb3572e90dfbfe8fb4d60b31fd77d; do
-            echo "== $sha"
-            curl -sS -o /dev/null -D - -H 'Origin: https://lifeverse.example' "https://cdn.mint.gg/owned-artifacts/$sha" | tr -d '\r' | grep -iE '^(HTTP|content-type|content-length|access-control|cache-control|x-cache|server|cf-)' || true
-          done
+          {
+            for sha in c9b29698104200ffb807447694d336b8514417368ecdb7ec01bf028477ea7c6f 87f2d52aeb9a6faae090e6f7262484f90f7bb3572e90dfbfe8fb4d60b31fd77d; do
+              echo "== $sha"
+              curl -sS -o /tmp/probe.bin -D - -H 'Origin: https://lifeverse.example' "https://cdn.mint.gg/owned-artifacts/$sha" | tr -d '\r' | grep -iE '^(HTTP|content-type|content-length|content-encoding|access-control|cache-control|age|x-cache|server|cf-|etag|last-modified|vary)' || true
+              echo "bytes $(stat -c %s /tmp/probe.bin)  sha256 $(sha256sum /tmp/probe.bin | cut -c1-16)…  head: $(head -c 16 /tmp/probe.bin | od -An -c | tr -s ' ' | head -1)"
+              echo "-- OPTIONS preflight"
+              curl -sS -o /dev/null -D - -X OPTIONS -H 'Origin: https://lifeverse.example' -H 'Access-Control-Request-Method: GET' "https://cdn.mint.gg/owned-artifacts/$sha" | tr -d '\r' | grep -iE '^(HTTP|access-control)' || true
+            done
+          } 2>&1 | tee ../cdn-probe.log
 
       - name: Download from Mint's CDN (verified against the manifest hashes)
         run: node tools/fetch-mint.mjs --jobs 6 2>&1 | tee ../mint-fetch.log || echo "::warning::some downloads failed — see mint-fetch.log in the bundle"
@@ -53,7 +58,7 @@ jobs:
       - name: Publish as orphan tag mint-assets-r${{ github.run_number }}
         working-directory: bundle
         run: |
-          cp ../mint-fetch.log ../mint-optimise.log .
+          cp ../cdn-probe.log ../mint-fetch.log ../mint-optimise.log .
           cat > README.md <<'EOF'
           Mint artwork bundle for Lifeverse — CC0 1.0 models from https://mint.gg (catalogue: https://github.com/mintdotgg/free-3d-models),
           optimised for the web by lifeverse/tools/mint-optimise.mjs. Pull into lifeverse/public/assets/mint with `npm run mint:pull`.

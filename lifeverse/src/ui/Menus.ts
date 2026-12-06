@@ -6,6 +6,7 @@ import { el, clear, keyLabel, fmtMoney } from './dom';
 import { ACTION_LABELS, DEFAULT_BINDINGS, type Action } from '../core/Input';
 import type { Settings } from '../core/Settings';
 import { events } from '../core/Events';
+import { mintReport } from '../assets/Mint';
 
 type Tab = 'main' | 'save' | 'settings' | 'controls' | 'access' | 'about';
 
@@ -140,6 +141,7 @@ export class PauseMenu implements GameSystem {
       `save day ${s.clock.day} · created ${s.createdAt} · updated ${s.updatedAt} · play ${Math.round(s.playSeconds / 60)} min · systems ${Object.keys(s.systems).join(',')}`,
       `state paused ${g.paused} · input blocked ${g.input.blocked} · mode ${g.player.mode} · camera ${g.camera.mode} · ${g.fps} fps ${g.frameMs.toFixed(1)} ms · scale ${g.renderScale.toFixed(2)}`,
       `pos ${g.player.position.x.toFixed(0)},${g.player.position.y.toFixed(1)},${g.player.position.z.toFixed(0)} · ground ${g.terrainStreamer.hasPhysicsAt(g.player.position.x, g.player.position.z)} · systems ${g.systems.map((x) => x.name).join(',')}`,
+      (() => { const m = mintReport(); return `artwork ${m.source} · ${m.loaded} loaded · ${m.failed} broken · ${m.networkErrors} network errors${m.suspended ? ' · suspended' : ''}${m.lastError ? ` · last: ${m.lastError}` : ''}`; })(),
       `faults ${g.faults.length ? '' : 'none'}`,
       ...g.faults.map((f) => `  ${f.name} ×${f.count} @${(f.at / 1000).toFixed(0)}s: ${f.message}`)
     ];

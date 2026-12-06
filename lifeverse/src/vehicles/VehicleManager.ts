@@ -19,7 +19,7 @@ import { fmtMoney } from '../ui/dom';
 import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, PAINT_SHOP, trafficPaint, trafficPick, placeFleetAt, spec as specOf, type VehicleSpec } from './Fleet';
 import { LOCATIONS, districtAt } from '../world/WorldMap';
 import { Vehicle, noControls } from './Vehicle';
-import { loadProto, protoSync, instantiate, evictMint } from './VehicleModel';
+import { loadProto, protoSync, instantiate, evictMint, finalProto, protoPending } from './VehicleModel';
 import { setMintQuality } from '../assets/Mint';
 
 export interface OwnedRecord { id: string; spec: string; paint: string; x: number; y: number; z: number; heading: number; fuel: number; damage: number; odometer: number; name?: string }
@@ -312,10 +312,21 @@ export class VehicleManager implements GameSystem {
     }
   }
 
-  private evictTimer = 0;
+  private evictTimer = 0; private upgradeTimer = 0;
+  /** vehicles wearing a procedural stand-in get their artwork the moment it is in: swap the visual in place (nothing else changes) */
+  private upgradeStandIns() {
+    const p = this.game.player.position; let kicks = 0;
+    for (const v of this.vehicles) {
+      const fin = finalProto(v.spec); if (fin === v.visual.proto) continue;
+      if (fin) { v.swapVisual(instantiate(v.spec, fin, v.paint)); continue; }
+      // not loaded yet (failed earlier, breaker, backoff): ask again for the nearest few — loadProto is a no-op while a load is in flight or cooling down
+      if (kicks < 3 && !protoPending(v.spec) && Math.hypot(v.position.x - p.x, v.position.z - p.z) < 260) { kicks++; void loadProto(v.spec); }
+    }
+  }
   update(dt: number) {
     // Mint texture memory: every few seconds drop vehicle artwork nothing on the road is using any more
     this.evictTimer += dt; if (this.evictTimer > 4) { this.evictTimer = 0; evictMint(new Set(this.vehicles.map((v) => v.spec.id))); }
+    this.upgradeTimer += dt; if (this.upgradeTimer > 1.5) { this.upgradeTimer = 0; this.upgradeStandIns(); }
     const g = this.game; const cur = this.current; const night = g.sky.nightFactor > 0.45;
     this.parkScan -= dt; if (this.parkScan <= 0) { this.parkScan = 1.5; this.scanParking(); }
     const cam = g.camera.camera.position;

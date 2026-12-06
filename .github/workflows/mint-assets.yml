@@ -1,0 +1,70 @@
+# Builds the Mint artwork bundle the game serves itself: downloads the CC0 models listed in
+# lifeverse/src/assets/mint-manifest.json from Mint's CDN (verified against their content hashes), shrinks them for
+# the web (lifeverse/tools/mint-optimise.mjs) and publishes the result as an orphan tag `mint-assets-r<N>` — a commit
+# with no history that holds only the optimised files. Anything that can reach codeload.github.com (sandboxes,
+# deploy steps) pulls it with `npm run mint:pull`, so players never depend on cdn.mint.gg at runtime.
+name: Mint artwork bundle
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/mint-assets.yml
+      - lifeverse/tools/mint-optimise.mjs
+      - lifeverse/tools/fetch-mint.mjs
+      - lifeverse/src/assets/mint-manifest.json
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mint-assets
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: lifeverse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Probe the CDN (status + CORS headers for a November and a December model)
+        run: |
+          for sha in c9b29698104200ffb807447694d336b8514417368ecdb7ec01bf028477ea7c6f 87f2d52aeb9a6faae090e6f7262484f90f7bb3572e90dfbfe8fb4d60b31fd77d; do
+            echo "== $sha"
+            curl -sS -o /dev/null -D - -H 'Origin: https://lifeverse.example' "https://cdn.mint.gg/owned-artifacts/$sha" | tr -d '\r' | grep -iE '^(HTTP|content-type|content-length|access-control|cache-control|x-cache|server|cf-)' || true
+          done
+
+      - name: Download from Mint's CDN (verified against the manifest hashes)
+        run: node tools/fetch-mint.mjs --jobs 6 2>&1 | tee ../mint-fetch.log || echo "::warning::some downloads failed — see mint-fetch.log in the bundle"
+
+      - name: Optimise for the web
+        run: |
+          npm i --no-save --no-audit --no-fund --loglevel=error @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer@0.22 sharp@0.33
+          node tools/mint-optimise.mjs public/assets/mint ../bundle 2>&1 | tee ../mint-optimise.log
+          du -sh public/assets/mint ../bundle
+
+      - name: Publish as orphan tag mint-assets-r${{ github.run_number }}
+        working-directory: bundle
+        run: |
+          cp ../mint-fetch.log ../mint-optimise.log .
+          cat > README.md <<'EOF'
+          Mint artwork bundle for Lifeverse — CC0 1.0 models from https://mint.gg (catalogue: https://github.com/mintdotgg/free-3d-models),
+          optimised for the web by lifeverse/tools/mint-optimise.mjs. Pull into lifeverse/public/assets/mint with `npm run mint:pull`.
+          EOF
+          git init -q -b mint-assets
+          git config user.name 'mint-assets workflow'
+          git config user.email 'actions@users.noreply.github.com'
+          git add -A
+          git commit -qm "Mint artwork bundle r${{ github.run_number }} — optimised CC0 models (source ${{ github.sha }})"
+          tag="mint-assets-r${{ github.run_number }}"
+          git tag "$tag"
+          git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "refs/tags/$tag"
+          echo "published refs/tags/$tag — pull with: cd lifeverse && npm run mint:pull -- $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E '^(optimised|fetched)' mint-optimise.log mint-fetch.log | tee -a "$GITHUB_STEP_SUMMARY" || true

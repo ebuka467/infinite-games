@@ -30,17 +30,20 @@ export const mintSlugs = (g: MintGroup): string[] => Object.keys(MINT).filter((s
 let base = 'assets/mint/';
 export function setMintBase(b: string) { base = b; }
 export const cdnUrl = (slug: string) => { const e = MINT[slug]; return e ? `${manifest.cdn}${e.sha}` : null; };
-let vendored: Promise<Set<string>> | null = null;
-/** slugs vendored under public/assets/mint/ (index.json written by tools/fetch-mint.mjs); empty when the folder is absent */
+let vendored: Promise<Set<string>> | null = null; let vendoredRev = '';
+/** slugs vendored under public/assets/mint/ (index.json written by tools/fetch-mint.mjs or pulled by tools/mint-pull.mjs); empty when the folder is absent */
 export function vendoredIndex(): Promise<Set<string>> {
   return vendored ??= (typeof fetch === 'function' && typeof document !== 'undefined'
-    ? fetch(`${base}index.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((j) => new Set<string>(Array.isArray(j?.models) ? j.models : [])).catch(() => new Set<string>())
+    ? fetch(`${base}index.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((j) => { vendoredRev = typeof j?.rev === 'string' ? j.rev : ''; return new Set<string>(Array.isArray(j?.models) ? j.models : []); }).catch(() => new Set<string>())
     : Promise.resolve(new Set<string>()));
 }
+/** the bundle revision being served ('' = none / original files) */
+export const vendoredRevision = () => vendoredRev;
 export async function mintUrl(slug: string): Promise<string | null> {
   if (!MINT[slug]) return null;
   const local = await vendoredIndex();
-  return local.has(slug) ? `${base}${slug}.glb` : cdnUrl(slug);
+  // the revision rides along as a query so a replaced bundle is never served from the year-long immutable cache of /assets/
+  return local.has(slug) ? `${base}${slug}.glb${vendoredRev ? `?v=${vendoredRev}` : ''}` : cdnUrl(slug);
 }
 
 /* ───────── loading ───────── */
@@ -90,6 +93,13 @@ const cdnDown = () => netOk === 0 && netFails >= 6 && Date.now() < retryAt;
 const noteNet = (ok: boolean) => { if (ok) { netOk++; netFails = 0; } else { netFails++; if (netOk === 0 && netFails >= 6) retryAt = Date.now() + 90_000; } };
 /** true while Mint loads are suspended because the network has failed every time so far */
 export const mintSuspended = () => cdnDown();
+/** per-model backoff after a network failure (rate limits, flaky links): 20 s, 40 s, 80 s … capped at 10 min; the model is asked for again afterwards */
+const retryAfter = new Map<string, { at: number; n: number }>();
+const backoff = (slug: string) => { const r = retryAfter.get(slug); const n = (r?.n ?? 0) + 1; retryAfter.set(slug, { at: Date.now() + Math.min(600_000, 20_000 * 2 ** (n - 1)), n }); };
+const coolingDown = (slug: string) => { const r = retryAfter.get(slug); return !!r && Date.now() < r.at; };
+let lastError = ''; let netErrors = 0;
+/** what has happened to Mint loads so far (About panel / diagnostics) */
+export function mintReport() { return { loaded: live.size, failed: failed.size, networkErrors: netErrors, suspended: cdnDown(), lastError, source: vendoredRev ? `bundle ${vendoredRev}` : (vendored ? 'cdn.mint.gg' : 'not asked yet') }; }
 
 /** Downscale a texture to `px` on the longest edge (0 = drop it). Works on ImageBitmap / HTMLImageElement sources. */
 function shrink(tex: THREE.Texture | null, px: number, done: Set<THREE.Texture>): THREE.Texture | null {
@@ -156,17 +166,18 @@ export function loadMint(slug: string): Promise<MintModel | null> {
   const have = cache.get(slug); if (have) return have;
   const entry = MINT[slug];
   if (!entry || !mintAvailable() || failed.has(slug)) return Promise.resolve(null);
-  if (cdnDown() && !override) return Promise.resolve(null); // not cached: asked again once the breaker resets
+  if ((cdnDown() || coolingDown(slug)) && !override) return Promise.resolve(null); // not cached: asked again once the breaker / backoff resets
   const p = (async () => {
     const url = override ? slug : await mintUrl(slug); if (!url) return null;
     await gate();
     if (cdnDown() && !override) { release(); cache.delete(slug); return null; }
     try {
       const scene = await loadScene(url);
-      const m = bakeScene(scene, slug, entry); live.set(slug, m); noteNet(true); return m;
+      const m = bakeScene(scene, slug, entry); live.set(slug, m); noteNet(true); retryAfter.delete(slug); return m;
     } catch (e) {
-      const network = /fetch|network|load|HTTP|40\d|50\d/i.test(String((e as Error)?.message ?? e)); if (network && !override) noteNet(false);
-      if (!network || override) failed.add(slug); // a broken file is final; a network error is retried once the breaker allows
+      const msg = String((e as Error)?.message ?? e); lastError = `${slug}: ${msg}`.slice(0, 200);
+      const network = /fetch|network|load|HTTP|40\d|50\d/i.test(msg); if (network && !override) { noteNet(false); netErrors++; backoff(slug); }
+      if (!network || override) failed.add(slug); // a broken file is final; a network error is retried once the breaker / backoff allows
       cache.delete(slug);
       if (failed.size <= 3 || failed.size % 20 === 0) console.warn(`[mint] ${slug}: ${(e as Error)?.message ?? e} — keeping the procedural stand-in (${failed.size} failed so far)`);
       return null;

@@ -18,7 +18,9 @@
     "serve": "vite preview --host 0.0.0.0 --port 5173 --strictPort",
     "build:quick": "vite build",
     "fetch:mint": "node tools/fetch-mint.mjs",
-    "build:full": "node tools/fetch-mint.mjs && vite build"
+    "mint:pull": "node tools/mint-pull.mjs",
+    "mint:optimise": "node tools/mint-optimise.mjs",
+    "build:full": "node tools/mint-pull.mjs && vite build"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.19.3",

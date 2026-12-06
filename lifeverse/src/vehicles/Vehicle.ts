@@ -314,6 +314,19 @@ export class Vehicle {
   }
   setPose(x: number, y: number, z: number, heading: number) { this.body.setTranslation({ x, y: y + this.spec.chassisY, z }, true); this.body.setRotation(yQuat(heading), true); this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); this.syncFromBody(true); }
   dispose() { if (this.controller) this.physics.world.removeVehicleController(this.controller); this.physics.removeCollider(this.collider); this.physics.world.removeRigidBody(this.body); this.visual.dispose(); }
+  /**
+   * Replace the visual in place — used when a vehicle that was spawned with the procedural stand-in gets its artwork
+   * later (scripted spawns, a slow or briefly unreachable CDN). Physics, seats, passengers and every reference to this
+   * Vehicle stay as they are; the wheel meshes of the new visual sit where its artwork has them.
+   */
+  swapVisual(vis: VehicleVisual) {
+    const old = this.visual; const parent = old.root.parent;
+    vis.root.rotation.y = Math.PI; vis.root.position.set(0, -this.spec.chassisY, 0); vis.setPaint(this.paint); vis.setLod(this.farLod);
+    for (const d of vis.doors) { d.open = this.doorOpen; d.pivot.rotation.y = d.side * -d.open * 1.1; }
+    for (const c of [...old.root.children]) if (c !== old.near && c !== old.far) vis.root.add(c); // riders' models and scripted props ride along
+    parent?.add(vis.root); old.dispose();
+    (this as unknown as { visual: VehicleVisual }).visual = vis;
+  }
 }
 
 /** model-space z of the vehicle's geometric centre (origin is the rear axle) */

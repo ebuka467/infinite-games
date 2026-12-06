@@ -24,6 +24,8 @@ export interface VehicleVisual {
   paint: THREE.MeshStandardMaterial;
   /** wheels are overlays over a rigid textured body (Mint): show them only while rolling */
   overlay: boolean;
+  /** the prototype this instance was built from (a stand-in until the artwork has arrived — see finalProto) */
+  proto: Proto;
   lamp: THREE.MeshBasicMaterial | null; tail: THREE.MeshBasicMaterial | null; beaconA: THREE.MeshBasicMaterial | null; beaconB: THREE.MeshBasicMaterial | null; sign: THREE.MeshBasicMaterial | null;
   setPaint(hex: string): void;
   setLights(head: boolean, brake: boolean, beaconPhase: number): void;
@@ -260,6 +262,10 @@ export function protoSync(s: VehicleSpec): Proto {
 }
 /** true once the final prototype (GLB where available) for `s` is cached */
 export function protoReady(s: VehicleSpec): boolean { return protos.has(s.id); }
+/** the final prototype when it has arrived (artwork, or the procedural model for procedural specs), else null */
+export function finalProto(s: VehicleSpec): Proto | null { return protos.get(s.id) ?? null; }
+/** is a load for `s` in flight? */
+export function protoPending(s: VehicleSpec): boolean { return pending.has(s.id); }
 
 /* ───────── instance ───────── */
 export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): VehicleVisual {
@@ -286,7 +292,7 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   if (proto.skins) for (const sk of proto.skins) { mk(sk.geo, sk.mat, near); mk(sk.geo, sk.mat, far); }
   if (proto.overlay) for (const w of wheels) w.steer.visible = false;
   const v: VehicleVisual = {
-    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, overlay: !!proto.overlay, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
+    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, overlay: !!proto.overlay, proto, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
     setPaint(hex) { paint.color.set(hex); },
     setLights(head, brake, phase) {
       if (lampM) lampM.color.setScalar(head ? 1.0 : 0.35);

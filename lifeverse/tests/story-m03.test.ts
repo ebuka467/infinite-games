@@ -125,7 +125,7 @@ describe('story mode · M03 Market Run', () => {
     const card = document.querySelector('.panel'); expect(card?.textContent).toContain('Mission passed'); expect(card?.textContent).toContain('GOLD'); expect(card?.textContent).toContain('1 of 6 cracked'); expect(card?.textContent).toContain('loaf');
     panelButtons().find((b) => b.textContent === 'Continue')!.click(); h.tick(0.1);
     expect(story.progress.allies.ngozi).toBe(54 + 6 + 6); expect(story.progress.stats.reputation).toBeGreaterThanOrEqual(2);
-    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.length).toBe(0); // M04 is not written yet
+    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.every((k) => k.letter === 'D')).toBe(true); // M04 follows (shown in Meridian's morning window)
     // persistence
     const snap = JSON.parse(JSON.stringify(story.serialize()));
     const h2 = await createHeadlessGame({ hour: 9, seed: 9, systems: { story: snap, household: JSON.parse(JSON.stringify(hh.serialize())) } });

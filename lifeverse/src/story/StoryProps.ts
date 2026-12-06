@@ -1,8 +1,9 @@
 /**
  * Small procedural props that missions hand to actors or drop into the world: grocery bags that sit
  * in the player's arms, an extension ladder that rides in a pickup bed and later leans on a wall, a
- * pie dish, a handwritten list, a purse, a loaf, market crates and stalls for a chase. Nothing here
- * touches physics — these are set dressing for the acted beats.
+ * pie dish, a handwritten list, a purse, a loaf, market crates and stalls for a chase, a staff badge,
+ * a stack of manifests and a first payslip. Nothing here touches physics — these are set dressing for
+ * the acted beats.
  */
 import * as THREE from 'three';
 
@@ -87,5 +88,35 @@ export function makeStall(stripe = 0xc8402e): THREE.Group {
   for (let i = 0; i < 6; i++) { const strip = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.04, 1.7), mat(i % 2 ? 0xf2ede0 : stripe, { rough: 0.9 })); strip.position.set(-1.175 + i * 0.47, 0, 0); strip.castShadow = true; canopy.add(strip); }
   g.add(canopy);
   for (let i = 0; i < 5; i++) { const box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.5), mat([0xd9532b, 0x7bb043, 0xe8c547, 0x8c4a9e, 0xf08a24][i], { rough: 0.8 })); box.position.set(-0.95 + i * 0.47, 0.97, 0.15); g.add(box); }
+  return g;
+}
+
+/** A visitor/staff badge on a short lanyard; origin where the lanyard meets the collar, card hanging down −y. */
+export function makeBadge(): THREE.Group {
+  const g = new THREE.Group();
+  const cord = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.09, 0.006), mat(0x1f3f8a, { rough: 0.9 })); cord.position.set(0, -0.045, 0); g.add(cord);
+  const card = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.085, 0.004), mat(0xf6f3ea, { rough: 0.6 })); card.position.set(0, -0.13, 0); g.add(card);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.018, 0.005), mat(0x1f3f8a, { rough: 0.6 })); stripe.position.set(0, -0.096, 0.0005); g.add(stripe);
+  const photo = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.026, 0.005), mat(0x8b8f9a, { rough: 0.8 })); photo.position.set(-0.016, -0.135, 0.0005); g.add(photo);
+  return g;
+}
+
+/** A stack of shipping manifests with a bulldog clip; origin at the bottom centre, sheets along x. */
+export function makePaperStack(): THREE.Group {
+  const g = new THREE.Group();
+  for (let i = 0; i < 4; i++) { const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.012, 0.297), mat(i % 2 ? 0xf4efe2 : 0xfbf8f1, { rough: 0.95 })); sheet.position.set((i % 2) * 0.006 - 0.003, 0.006 + i * 0.012, (i % 3) * 0.005); sheet.rotation.y = (i - 1.5) * 0.03; sheet.castShadow = true; g.add(sheet); }
+  const clip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.025), mat(0x222222, { rough: 0.4, metal: 0.6 })); clip.position.set(0, 0.055, -0.135); g.add(clip);
+  return g;
+}
+
+/** A payslip: a folded A4 with a company bar, printed lines and a boxed net figure; origin at the bottom centre, facing +z. */
+export function makePayslip(): THREE.Group {
+  const g = new THREE.Group(); const ink = new THREE.MeshStandardMaterial({ color: 0x2b2f3a, roughness: 1, side: THREE.DoubleSide });
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.297), new THREE.MeshStandardMaterial({ color: 0xfaf7ef, roughness: 0.95, side: THREE.DoubleSide })); paper.position.y = 0.1485; g.add(paper);
+  const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.028), new THREE.MeshStandardMaterial({ color: 0x1f3f8a, roughness: 0.9, side: THREE.DoubleSide })); bar.position.set(0, 0.283, 0.0005); g.add(bar);
+  const title = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.008), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide })); title.position.set(-0.04, 0.283, 0.001); g.add(title);
+  for (let i = 0; i < 9; i++) { const w = 0.07 + ((i * 5) % 4) * 0.02; const line = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.005), ink); line.position.set(-0.095 + w / 2, 0.25 - i * 0.02, 0.0005); g.add(line); const num = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.005), ink); num.position.set(0.075, 0.25 - i * 0.02, 0.0005); g.add(num); }
+  const box = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshStandardMaterial({ color: 0xe9eefb, roughness: 1, side: THREE.DoubleSide })); box.position.set(0.045, 0.045, 0.0005); g.add(box);
+  const net = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.009), ink); net.position.set(0.055, 0.045, 0.001); g.add(net);
   return g;
 }

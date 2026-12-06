@@ -142,10 +142,16 @@ export class PoliceSystem implements GameSystem {
     return n % 4 === 3 ? 'unmarked-police-sedan' : 'black-and-white-police-car';
   }
   private dispatch() {
-    const g = this.game; const tr = this.traffic!; const pl = g.player.position;
-    const n = tr.graph.randomNodeNear(pl.x, pl.z, 160, 320); if (n < 0) return;
-    const node = tr.graph.nodes[n];
-    const sp = tr.spawnDriven(this.unitSpec(node.x, node.z), node.x, node.z, 'police', { minDistFromPlayer: 90, towards: { x: pl.x, z: pl.z } }); if (!sp) return;
+    const g = this.game; const tr = this.traffic!; const pl = g.player.position; const graph = tr.graph;
+    // the nearest unit *by road*: of several kerbs a couple of blocks out, take the one with the shortest route to you —
+    // a kerb that is close as the crow flies can be a long loop away by road (across a river, a one-way grid)
+    const to = graph.nearestNode(pl.x, pl.z, 300); if (to < 0) return;
+    const cands: { n: number; len: number }[] = []; const seen = new Set<number>();
+    for (let i = 0; i < 8; i++) { const n = graph.randomNodeNear(pl.x, pl.z, 160, 320); if (n < 0 || seen.has(n)) continue; seen.add(n); const r = graph.route(n, to, 20000); if (r) cands.push({ n, len: graph.routeLength(r) }); }
+    cands.sort((a, b) => a.len - b.len);
+    let sp: ReturnType<TrafficSystem['spawnDriven']> = null;
+    for (const c of cands) { const node = graph.nodes[c.n]; sp = tr.spawnDriven(this.unitSpec(node.x, node.z), node.x, node.z, 'police', { minDistFromPlayer: 90, towards: { x: pl.x, z: pl.z } }); if (sp) break; }
+    if (!sp) return;
     sp.v.ambient = false; sp.v.label = 'Police'; sp.v.sirenOn = true; sp.v.beacon = true; sp.driver.aggressive = true; sp.driver.speedScale = 1.35;
     const u: Unit = { v: sp.v, driver: sp.driver, officers: [], replan: 0, deployed: false, born: this.time, stuck: 0 };
     if (tr.routeTo(sp.driver, pl.x, pl.z) === null) sp.driver.hold = 1;

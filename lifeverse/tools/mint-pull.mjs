@@ -11,7 +11,7 @@
  * copies them into dist/ with everything else under public/.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -43,8 +43,10 @@ const url = `https://codeload.github.com/${repo}/tar.gz/refs/tags/${tag}`;
 console.log(`pulling ${repo} ${tag} → ${outDir}`);
 const res = await fetch(url, { headers: { 'user-agent': 'lifeverse-mint-pull' } });
 if (!res.ok || !res.body) throw new Error(`${url}: HTTP ${res.status}`);
-await rm(outDir, { recursive: true, force: true }); await mkdir(outDir, { recursive: true });
-const tar = spawn('tar', ['xz', '--strip-components=1', '-C', outDir], { stdio: ['pipe', 'inherit', 'inherit'] });
+// replace the models and index, keep the folder's own README (the bundle's README and build logs stay out of the deploy)
+await mkdir(outDir, { recursive: true });
+for (const f of await readdir(outDir)) if (f.endsWith('.glb') || f === 'index.json') await rm(join(outDir, f), { force: true });
+const tar = spawn('tar', ['xz', '--strip-components=1', '--exclude=README.md', '--exclude=*.log', '-C', outDir], { stdio: ['pipe', 'inherit', 'inherit'] });
 const t0 = Date.now(); let bytes = 0;
 const body = Readable.fromWeb(res.body); body.on('data', (c) => { bytes += c.length; });
 await new Promise((resolve, reject) => { body.pipe(tar.stdin); tar.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tar exited ${code}`)))); body.on('error', reject); });

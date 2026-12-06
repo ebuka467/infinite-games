@@ -172,7 +172,13 @@ export function loadMint(slug: string): Promise<MintModel | null> {
     await gate();
     if (cdnDown() && !override) { release(); cache.delete(slug); return null; }
     try {
-      const scene = await loadScene(url);
+      let scene: THREE.Object3D;
+      try { scene = await loadScene(url); } catch (e) {
+        // a listed-but-missing vendored file (a checkout that never ran mint:pull, a half-deployed bundle): go to the CDN for this one and remember that
+        const cdn = cdnUrl(slug); if (override || !url.startsWith(base) || !cdn) throw e;
+        console.warn(`[mint] ${slug}: vendored copy failed (${(e as Error)?.message ?? e}) — falling back to the CDN`);
+        (await vendoredIndex()).delete(slug); scene = await loadScene(cdn);
+      }
       const m = bakeScene(scene, slug, entry); live.set(slug, m); noteNet(true); retryAfter.delete(slug); return m;
     } catch (e) {
       const msg = String((e as Error)?.message ?? e); lastError = `${slug}: ${msg}`.slice(0, 200);

@@ -326,6 +326,8 @@ export class Vehicle {
     for (const c of [...old.root.children]) if (c !== old.near && c !== old.far) vis.root.add(c); // riders' models and scripted props ride along
     parent?.add(vis.root); old.dispose();
     (this as unknown as { visual: VehicleVisual }).visual = vis;
+    // the artwork's axles rarely sit exactly where the stand-in's did: rebuild the ray-cast wheels so physics and meshes agree
+    if (this.controller) { this.physics.world.removeVehicleController(this.controller); this.controller = null; this.wheelOffsets.length = 0; this.spinAngle.length = 0; this.setupWheels(); }
   }
 }
 

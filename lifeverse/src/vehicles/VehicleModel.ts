@@ -266,6 +266,16 @@ export function protoReady(s: VehicleSpec): boolean { return protos.has(s.id); }
 export function finalProto(s: VehicleSpec): Proto | null { return protos.get(s.id) ?? null; }
 /** is a load for `s` in flight? */
 export function protoPending(s: VehicleSpec): boolean { return pending.has(s.id); }
+/** does `s` have artwork that is still outstanding (loadable here, not known broken, and not what is cached)? */
+export function artworkPending(s: VehicleSpec): boolean {
+  if (s.source === 'mint' && s.mint) return mintAvailable() && !mintFailed(s.mint.slug) && !protos.get(s.id)?.skins;
+  return false;
+}
+/** ask for outstanding artwork again (drops a cached stand-in first); null when nothing is outstanding or a load is in flight */
+export function retryProto(s: VehicleSpec): Promise<Proto> | null {
+  if (!artworkPending(s) || pending.has(s.id)) return null;
+  protos.delete(s.id); return loadProto(s);
+}
 
 /* ───────── instance ───────── */
 export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): VehicleVisual {

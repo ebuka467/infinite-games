@@ -19,7 +19,7 @@ import { fmtMoney } from '../ui/dom';
 import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, PAINT_SHOP, trafficPaint, trafficPick, placeFleetAt, spec as specOf, type VehicleSpec } from './Fleet';
 import { LOCATIONS, districtAt } from '../world/WorldMap';
 import { Vehicle, noControls } from './Vehicle';
-import { loadProto, protoSync, instantiate, evictMint, finalProto, protoPending } from './VehicleModel';
+import { loadProto, protoSync, instantiate, evictMint, finalProto, artworkPending, retryProto } from './VehicleModel';
 import { setMintQuality } from '../assets/Mint';
 
 export interface OwnedRecord { id: string; spec: string; paint: string; x: number; y: number; z: number; heading: number; fuel: number; damage: number; odometer: number; name?: string }
@@ -317,10 +317,10 @@ export class VehicleManager implements GameSystem {
   private upgradeStandIns() {
     const p = this.game.player.position; let kicks = 0;
     for (const v of this.vehicles) {
-      const fin = finalProto(v.spec); if (fin === v.visual.proto) continue;
-      if (fin) { v.swapVisual(instantiate(v.spec, fin, v.paint)); continue; }
-      // not loaded yet (failed earlier, breaker, backoff): ask again for the nearest few — loadProto is a no-op while a load is in flight or cooling down
-      if (kicks < 3 && !protoPending(v.spec) && Math.hypot(v.position.x - p.x, v.position.z - p.z) < 260) { kicks++; void loadProto(v.spec); }
+      const outstanding = artworkPending(v.spec); const fin = finalProto(v.spec);
+      if (fin && fin !== v.visual.proto && !outstanding) { v.swapVisual(instantiate(v.spec, fin, v.paint)); continue; }
+      // artwork not in yet (failed earlier, breaker, backoff): ask again for the nearest few — a no-op while a load is in flight or cooling down
+      if (outstanding && kicks < 3 && Math.hypot(v.position.x - p.x, v.position.z - p.z) < 260 && retryProto(v.spec)) kicks++;
     }
   }
   update(dt: number) {

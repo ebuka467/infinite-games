@@ -103,6 +103,25 @@ describe('round 10 · Mint library', () => {
     } finally { setMintSceneLoader(null); }
   });
 
+  it('a vehicle spawned with the procedural stand-in swaps to its artwork in place when it arrives — same Vehicle, riders and props still aboard', async () => {
+    const h = await createHeadlessGame({ hour: 10 }); const g = h.game; await settle(h, 30, 6);
+    const vm = g.getSystem<VehicleManager>('vehicles')!; const s = spec('blue-sedan-car');
+    // the network is down: a scripted spawn gets the stand-in and keeps it (no artwork, no upgrade)
+    const p = g.player.position; const v = vm.spawnSync('blue-sedan-car', p.x + 8, p.z + 8, 0, { id: 't-upgrade' });
+    expect(v.visual.proto.skins).toBeUndefined();
+    const prop = new THREE.Group(); prop.name = 'test-prop'; prop.position.set(0, 1, -1); v.visual.root.add(prop);
+    await settle(h, 40, 120); expect(v.visual.proto.skins).toBeUndefined(); expect(vm.byId('t-upgrade')).toBe(v);
+    // the artwork becomes loadable (test loader stands in for the CDN): the manager's upgrade pass swaps the visual within seconds
+    setMintSceneLoader(async () => toyCar());
+    try {
+      for (let i = 0; i < 16 && !v.visual.proto.skins; i++) await settle(h, 50, 60); // the upgrade pass runs every 1.5 s of game time: one to ask, one to swap
+      expect(v.visual.proto.skins?.length).toBe(1); expect(vm.byId('t-upgrade')).toBe(v); // same object: references held by missions stay valid
+      expect(v.visual.root.children).toContain(prop); // the ladder in the bed / a rider's model moved over with it
+      expect(v.visual.root.parent).toBeTruthy(); expect(v.visual.wheels.length).toBe(4); expect(v.visual.overlay).toBe(true);
+      await settle(h, 50, 40); expect(v.visual.proto.skins?.length).toBe(1); // and it stays swapped
+    } finally { setMintSceneLoader(null); vm.remove(v); g.dispose(); }
+  }, 60000);
+
   it('the world gets a fire station, a works depot, farm paddocks, foxes and herons, and street furniture off the roads', async () => {
     const h = await createHeadlessGame(); const g = h.game; await settle(h, 100, 6);
     for (const id of ['fire-station', 'works-depot']) { const b = g.plan.buildings.find((x) => x.locationId === id); expect(b, id).toBeTruthy(); expect(b!.type.id).toBe(id === 'fire-station' ? 'firehouse' : 'warehouse'); }

@@ -6,7 +6,7 @@
 import { Rng } from '../core/Random';
 import type { CityPlanData, PlacedBuilding } from '../world/CityPlan';
 import type { InteriorFamily } from '../world/BuildingTypes';
-import { randomAppearance, SKIN_TONES, type Appearance, type AgeStage } from '../characters/Rig';
+import { randomAppearance, dressForJob, SKIN_TONES, type Appearance, type AgeStage } from '../characters/Rig';
 import { FEMININE, MASCULINE, SURNAMES } from './Names';
 import { castSlot, type NamedRole } from './Cast';
 
@@ -51,7 +51,7 @@ export class Census {
     const id = `police#o${i}`; const have = this.byId.get(id); if (have) return have;
     const hq = this.plan.buildings.find((b) => b.type.interior === 'police');
     const rng = new Rng(0x9017 + i * 77); const feminine = rng.chance(0.4);
-    const app = randomAppearance(rng, 'adult', 'uniform' as never, feminine);
+    const app = randomAppearance(rng, 'adult', 'uniform' as never, feminine, { family: 'police', title: 'patrol officer' });
     const p: Person = { id, first: rng.pick(feminine ? FEMININE : MASCULINE), last: rng.pick(SURNAMES), name: '', feminine, age: 'adult', years: rng.int(24, 52), homeId: '', role: 'officer',
       job: hq ? { buildingId: hq.id, family: 'police', title: 'patrol officer', start: 6, end: 22, days: 'all' } : null,
       appearance: app, personality: { warmth: 0.3, chatty: 0.2, patience: 0.5, humour: 0.2 }, district: hq?.district ?? 'capital', idx: 0 };
@@ -92,6 +92,7 @@ export class Census {
       if (m.role === 'worker' || m.role === 'shift') p.job = this.assignJob(b, rng, m.role === 'shift');
       if (named?.worksAt) { const w = this.plan.buildings.find((q) => q.locationId === named.worksAt && q.type.interior); if (w) p.job = { buildingId: w.id, family: w.type.interior!, title: named.title ?? p.job?.title ?? 'employee', start: 7, end: 16, days: 'weekdays' }; }
       else if (named?.title && p.job) p.job.title = named.title;
+      if (p.job) dressForJob(p.appearance, p.job.family, p.job.title, p.feminine);
       members.push(p); this.byId.set(p.id, p);
     });
     if (kind < 0.45 && members.length >= 2 && members[0].age === 'adult' && members[1].age === 'adult') { members[0].partnerId = members[1].id; members[1].partnerId = members[0].id; }
@@ -144,12 +145,12 @@ export class Census {
     for (let i = 0; i < n; i++) {
       const feminine = rng.chance(0.5);
       const style = fam === 'police' ? 'uniform' : fam === 'hospital' || fam === 'clinic' || fam === 'pharmacy' ? 'uniform' : fam === 'bank' || fam === 'office' || fam === 'office-tower' || fam === 'courthouse' || fam === 'capitol' || fam === 'hotel' || fam === 'dealer' ? 'formal' : fam === 'garage' || fam === 'warehouse' || fam === 'hangar' || fam === 'dock' || fam === 'barn' || fam === 'fuel' ? 'work' : fam === 'club' ? 'street' : 'work';
-      const app = randomAppearance(rng, 'adult', style as never, feminine);
       const titles = JOB_TITLES[fam] ?? ['employee'];
+      const app = randomAppearance(rng, 'adult', style as never, feminine, { family: fam, title: titles[i % titles.length] });
       const role: Role = fam === 'police' ? 'officer' : fam === 'hospital' || fam === 'clinic' ? 'medic' : fam === 'school' ? 'teacher' : fam === 'bank' || fam === 'courthouse' || fam === 'capitol' || fam === 'hall' ? 'clerk' : 'staff';
       const p: Person = { id: `${b.id}#s${i}`, first: rng.pick(feminine ? FEMININE : MASCULINE), last: rng.pick(SURNAMES), name: '', feminine, age: rng.chance(0.12) ? 'elder' : 'adult', years: rng.int(20, 64), homeId: '', role, job: { buildingId: b.id, family: fam, title: titles[i % titles.length], start: 8, end: 18, days: 'all' }, appearance: app, personality: { warmth: rng.next(), chatty: rng.next(), patience: rng.next(), humour: rng.next() }, district: b.district, idx: i };
       const named = castSlot(b.locationId, 'staff', i);
-      if (named) { p.first = named.first; p.last = named.last; p.feminine = named.feminine; p.age = named.age; p.years = named.years; p.appearance = randomAppearance(rng, named.age, named.style as never, named.feminine); if (named.title && p.job) p.job.title = named.title; p.named = named; }
+      if (named) { p.first = named.first; p.last = named.last; p.feminine = named.feminine; p.age = named.age; p.years = named.years; p.appearance = randomAppearance(rng, named.age, named.style as never, named.feminine, { family: fam, title: named.title ?? p.job?.title }); if (named.title && p.job) p.job.title = named.title; p.named = named; }
       p.name = named ? named.name : `${p.first} ${p.last}`; s.push(p); this.byId.set(p.id, p);
     }
     this.staff.set(b.id, s); return s;

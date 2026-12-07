@@ -8,7 +8,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Physics, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC, groups } from '../core/Physics';
 import type { InputFrame } from '../core/Input';
 import { buildCharacter, type Appearance, type CharacterModel } from '../characters/Rig';
-import { Animator, applyPose } from '../characters/Animations';
+import { Animator, applyPose, POSTURES } from '../characters/Animations';
 import { clamp, dampAngle, lerp } from '../core/Random';
 import type { Terrain } from '../world/Terrain';
 import { events } from '../core/Events';
@@ -39,6 +39,9 @@ export class Player {
   /** external velocity source (moving platforms, boats) */
   platformVelocity = new THREE.Vector3();
   private hipsRestY = 0.98;
+  private prevHeading = 0; private turnRate = 0;
+  /** head + face hidden while the camera sits inside the head (first person) */
+  private headHidden = false;
 
   constructor(readonly physics: Physics, readonly terrain: Terrain, appearance: Appearance, x: number, y: number, z: number) {
     this.model = buildCharacter(appearance); this.group.add(this.model.root);
@@ -54,7 +57,12 @@ export class Player {
 
   setAppearance(app: Appearance) {
     this.group.remove(this.model.root); this.model.dispose(); this.model = buildCharacter(app); this.group.add(this.model.root);
+    this.model.setHeadVisible(!this.headHidden);
   }
+  /** first person: hide the skull, hair, hat and face so the camera never sits inside them (the body stays visible) */
+  setHeadVisible(v: boolean) { if (this.headHidden === !v) return; this.headHidden = !v; this.model.setHeadVisible(v); }
+  /** eye height in world units (for the first-person camera) */
+  get eyeHeight() { return (this.model.headTop - 0.15) * this.model.scale; }
 
   teleport(x: number, y: number, z: number, heading = this.heading) {
     this.position.set(x, y, z); this.velocityY = 0; this.heading = heading; this.body.setNextKinematicTranslation({ x, y: y + CAPSULE_Y, z }); this.body.setTranslation({ x, y: y + CAPSULE_Y, z }, true); this.group.position.copy(this.position); this.lastGroundedPos.copy(this.position);
@@ -134,11 +142,21 @@ export class Player {
       else if (this.speed > 0.4) { a.play('walk', 0.2); a.params.speed = clamp(this.speed / WALK_SPEED, 0.6, 1.3); }
       else a.play('idle', 0.3);
     } else if (this.mode === 'swim') a.play(this.speed > 0.3 ? 'swim' : 'tread-water', 0.3);
+    // gait follows the real ground speed (normalised to the adult rig) and the turning rate
+    const turnNow = dt > 0 ? Math.atan2(Math.sin(this.heading - this.prevHeading), Math.cos(this.heading - this.prevHeading)) / dt : 0; this.prevHeading = this.heading;
+    this.turnRate = lerp(this.turnRate, clamp(turnNow, -6, 6), 1 - Math.exp(-dt * 8));
+    a.params.mps = this.mode === 'walk' ? this.speed / Math.max(0.3, this.model.scale) : undefined; a.params.turn = this.mode === 'walk' ? this.turnRate : 0;
     // head look toward camera forward when idle
     const rel = Math.atan2(Math.sin(lookYaw - this.heading), Math.cos(lookYaw - this.heading));
     a.lookYaw = clamp(rel, -1.0, 1.0); a.lookWeight = this.mode === 'walk' && this.speed < 0.5 ? 0.6 : 0.25;
+    // body language + face from needs: fatigue slumps, low health hurts, the rest is upbeat
+    const tired = this.energy < 25 || this.stamina < 12; const hurt = this.health < 35;
+    const want = hurt ? POSTURES.tired : tired ? POSTURES.tired : this.hunger < 20 ? POSTURES.shy : POSTURES.confident;
+    const k = 1 - Math.exp(-dt * 2); const po = a.posture; po.stoop = lerp(po.stoop, want.stoop, k); po.headDrop = lerp(po.headDrop, want.headDrop, k); po.armsIn = lerp(po.armsIn, want.armsIn, k); po.bounce = lerp(po.bounce, want.bounce, k); po.chestUp = lerp(po.chestUp, want.chestUp, k); po.sway = lerp(po.sway, want.sway, k);
+    if (hurt) a.setExpression('pain', 0.8, 0.2); else if (tired) a.setExpression('tired', 0.9, 0.2); else if (this.mode === 'swim') a.setExpression('focused', 0.6, 0.2); else if (this.speed > SPRINT_SPEED - 0.6) a.setExpression('focused', 0.5, 0.2);
     a.update(dt);
     applyPose(this.model.bones, a.pose, this.hipsRestY);
+    this.model.face.apply(a.faceWeights);
     this.group.position.copy(this.position); this.group.rotation.y = this.heading;
   }
 

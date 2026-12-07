@@ -9,6 +9,8 @@ export type BottomLength = 'shorts' | 'long' | 'skirt' | 'dress';
 
 export interface ClothingItem {
   id: string; name: string; slot: Slot; price: number;
+  /** authored design key (shared by all colourways) — selects the garment geometry */
+  design: string;
   primary: string; secondary: string;
   sleeves?: Sleeves; collar?: boolean; hood?: boolean; open?: boolean; tie?: boolean; apron?: boolean;
   length?: BottomLength; belt?: boolean;
@@ -63,6 +65,7 @@ const DESIGNS: Design[] = [
   { key: 'school', name: 'Capital School Blazer', slot: 'top', base: 60, props: { sleeves: 'long', collar: true, tie: true }, colorways: [CW('Maroon', '#6b1f2a', '#e9c46a')], tags: ['uniform', 'school'], ages: ['child', 'teen'] },
   { key: 'raincoat', name: 'Harbor Raincoat', slot: 'top', base: 65, props: { sleeves: 'long', hood: true }, colorways: [CW('Yellow', '#f2c744', '#c9a227'), CW('Blue', '#2a6fdb', '#1e4fa0'), CW('Clear Mint', '#9fe3d0', '#6fc3b0')], tags: ['outdoor'] },
   { key: 'onesie', name: 'Sleepy Onesie', slot: 'top', base: 30, props: { sleeves: 'long', length: 'long', hood: true }, colorways: [CW('Bear', '#a67c52', '#f1e9d2'), CW('Panda', '#f4f4f2', '#1d1d20'), CW('Dino', '#5fa55f', '#f1e9d2')], tags: ['home'], ages: ['child'] },
+  { key: 'storeapron', name: 'Corner Shop Apron', slot: 'top', base: 30, props: { sleeves: 'short', collar: true, apron: true }, colorways: [CW('Forest', '#1f4d3a', '#f1e9d2'), CW('Navy', '#264653', '#e9c46a'), CW('Cherry', '#c1121f', '#f1e9d2')], tags: ['work', 'uniform'], ages: GROWN },
   { key: 'graphic', name: 'Arcade Graphic Tee', slot: 'top', base: 24, props: { sleeves: 'short' }, colorways: [CW('Pixel', '#1d1d20', '#4cc9f0'), CW('Sunset', '#f4a261', '#e76f51'), CW('Neon', '#111111', '#ff5fa2'), CW('Retro', '#f1e9d2', '#264653')], tags: ['casual', 'street'] },
   // bottoms
   { key: 'jeans', name: 'Quarter Jeans', slot: 'bottom', base: 55, props: { length: 'long', belt: true }, colorways: DENIM, tags: ['casual'] },
@@ -76,6 +79,7 @@ const DESIGNS: Design[] = [
   { key: 'policepants', name: 'Sunset PD Trousers', slot: 'bottom', base: 0, props: { length: 'long', belt: true }, colorways: [CW('Patrol', '#1b2740', '#c9a227')], tags: ['uniform', 'police'], ages: GROWN },
   { key: 'schoolskirt', name: 'Capital School Skirt', slot: 'bottom', base: 35, props: { length: 'skirt' }, colorways: [CW('Maroon', '#6b1f2a', '#e9c46a')], tags: ['uniform', 'school'], ages: ['child', 'teen'] },
   { key: 'schoolpants', name: 'Capital School Trousers', slot: 'bottom', base: 35, props: { length: 'long' }, colorways: [CW('Grey', '#5b5e66', '#44474d')], tags: ['uniform', 'school'], ages: ['child', 'teen'] },
+  { key: 'scrubpants', name: 'Hospital Scrub Trousers', slot: 'bottom', base: 30, props: { length: 'long' }, colorways: [CW('Teal', '#2a9d8f', '#1f776d'), CW('Navy', '#264653', '#1b333c'), CW('Wine', '#7b2d3b', '#5a1f2a')], tags: ['work', 'uniform'], ages: GROWN },
   { key: 'leggings', name: 'Hilltop Leggings', slot: 'bottom', base: 36, props: { length: 'long' }, colorways: [CW('Black', '#1d1d20', '#0f0f11'), CW('Plum', '#6d3b6e', '#4e2a4f'), CW('Teal', '#2a9d8f', '#1f776d')], tags: ['sport'] },
   // shoes
   { key: 'sneakers', name: 'Boardwalk Sneakers', slot: 'shoes', base: 70, props: {}, colorways: SHOES, tags: ['casual', 'sport'] },
@@ -124,7 +128,7 @@ function buildCatalogue(): ClothingItem[] {
   const out: ClothingItem[] = [];
   for (const d of DESIGNS) for (const c of d.colorways) {
     const id = `${d.key}-${c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-    out.push({ id, name: `${d.name} — ${c.name}`, slot: d.slot, price: d.base, primary: c.primary, secondary: c.secondary, ...d.props, tags: d.tags, ages: d.ages ?? ALL_AGES });
+    out.push({ id, name: `${d.name} — ${c.name}`, slot: d.slot, design: d.key, price: d.base, primary: c.primary, secondary: c.secondary, ...d.props, tags: d.tags, ages: d.ages ?? ALL_AGES });
   }
   return out;
 }

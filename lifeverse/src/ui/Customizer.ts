@@ -10,8 +10,8 @@ import * as THREE from 'three';
 import { el, clear, fmtMoney } from './dom';
 import { buildCharacter, randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
 import { Animator, applyPose } from '../characters/Animations';
+import type { Expression } from '../characters/Face';
 import { WARDROBE, type ClothingItem, type Slot } from '../characters/Wardrobe';
-import { MAT } from '../render/Materials';
 import { Rng } from '../core/Random';
 
 export interface CustomizerOptions {
@@ -21,7 +21,8 @@ export interface CustomizerOptions {
   onDone: (app: Appearance, name: string, purchases: ClothingItem[]) => void; onCancel?: () => void;
 }
 
-const HAIRS: HairStyle[] = ['none', 'buzz', 'short', 'side-part', 'undercut', 'curly', 'wavy', 'afro', 'locs', 'braids', 'bob', 'long', 'ponytail', 'bun', 'pigtails', 'mohawk'];
+const HAIRS: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'undercut', 'curly', 'wavy', 'afro', 'locs', 'braids', 'bob', 'long', 'ponytail', 'bun', 'pigtails', 'mohawk'];
+const MOODS: Expression[] = ['neutral', 'happy', 'smiling', 'laughing', 'sad', 'angry', 'surprised', 'tired'];
 const HEADS: HeadShape[] = ['oval', 'square', 'round', 'long', 'heart', 'diamond'];
 const BEARDS: FacialHair[] = ['none', 'stubble', 'moustache', 'goatee', 'beard', 'full-beard'];
 const PRESETS: { name: string; app: Partial<Appearance> }[] = [
@@ -44,7 +45,7 @@ export class Customizer {
   private previewCanvas: HTMLCanvasElement; private previewBox: HTMLElement; private controls: HTMLElement; private head: HTMLElement; private body: HTMLElement; private foot: HTMLElement;
   private cart = new Map<string, ClothingItem>();
   private spin = 0; private dragId: number | null = null; private lastX = 0; private tab: Tab = 'body';
-  private previewAnim = 'idle'; private touch = isCoarse(); private frameParity = 0; private contextLost = false; private rebuildQueued = false; private disposed = false;
+  private previewAnim = 'idle'; private previewMood: Expression = 'neutral'; private touch = isCoarse(); private frameParity = 0; private contextLost = false; private rebuildQueued = false; private disposed = false;
   private onVisibility = () => { if (document.hidden) { cancelAnimationFrame(this.raf); this.raf = 0; } else if (!this.raf && !this.disposed) this.startLoop(); };
 
   constructor(parent: HTMLElement, readonly opts: CustomizerOptions) {
@@ -94,7 +95,9 @@ export class Customizer {
   private rebuild() {
     this.rebuildQueued = false;
     if (this.model) { this.scene.remove(this.model.root); this.model.dispose(); }
-    this.model = buildCharacter(this.app); this.scene.add(this.model.root); this.model.mesh.material = MAT.characterSmooth;
+    this.model = buildCharacter(this.app); this.scene.add(this.model.root);
+    // a tall character should still fit the frame
+    const top = this.model.headTop * this.model.scale; this.cam.position.set(0, 0.62 + top * 0.38, 2.4 + top * 1.0); this.cam.lookAt(0, top * 0.53, 0);
   }
   /** Coalesces rapid changes (slider drags) into one rebuild per frame. */
   private scheduleRebuild() { this.rebuildQueued = true; }
@@ -110,7 +113,12 @@ export class Customizer {
     // phones: animate at 30 fps — plenty for a turntable and half the GPU work
     if (this.touch && this.dragId === null) { this.frameParity ^= 1; if (this.frameParity) return; }
     if (this.dragId === null) this.spin += dt * 0.35 * (this.touch ? 2 : 1);
-    if (this.model) { this.animator.play(this.previewAnim, 0.3); this.animator.update(this.touch ? dt * 2 : dt); applyPose(this.model.bones, this.animator.pose); this.model.root.rotation.y = this.spin; }
+    if (this.model) {
+      const a = this.animator; a.play(this.previewAnim, 0.3); if (this.previewMood !== 'neutral') a.setExpression(this.previewMood, 1, 0.5);
+      // look at the viewer while facing them
+      const facing = Math.cos(this.spin); a.lookWeight = Math.max(0, facing) * 0.7; a.lookYaw = Math.max(-0.6, Math.min(0.6, -Math.sin(this.spin) * 0.8)); a.lookPitch = 0.05;
+      a.update(this.touch ? dt * 2 : dt); applyPose(this.model.bones, a.pose); this.model.face.apply(a.faceWeights); this.model.root.rotation.y = this.spin;
+    }
     r.render(this.scene, this.cam);
   }
 
@@ -132,13 +140,15 @@ export class Customizer {
     if (this.tab === 'body') {
       section('Presets', el('div', { class: 'opt-row' }, PRESETS.map((p) => el('button', { onclick: () => change(() => Object.assign(this.app, p.app)) }, [p.name]))));
       section('Skin tone', swatches(SKIN_TONES, this.app.skin, (v) => (this.app.skin = v)));
-      section('Build', slider('Height', 0.88, 1.12, 0.01, this.app.height, (v) => (this.app.height = v)), slider('Build', 0.85, 1.25, 0.01, this.app.build, (v) => (this.app.build = v)));
-      section('Preview pose', options(['idle', 'walk', 'wave', 'dance-1', 'sit', 'cheer'], this.previewAnim, (v) => (this.previewAnim = v)));
+      section('Build', slider('Height', 0.88, 1.12, 0.01, this.app.height, (v) => (this.app.height = v)), slider('Build', 0.85, 1.25, 0.01, this.app.build, (v) => (this.app.build = v)), slider('Frame', 0, 1, 0.02, this.app.frame ?? 0.5, (v) => (this.app.frame = v)));
+      section('Preview pose', options(['idle', 'walk', 'run', 'wave', 'dance-1', 'sit', 'cheer', 'think'], this.previewAnim, (v) => (this.previewAnim = v)));
+      section('Mood', options(MOODS, this.previewMood, (v) => (this.previewMood = v)));
       c.append(el('button', { style: 'margin-top:10px', onclick: () => change(() => { this.app = randomAppearance(new Rng(Math.floor(Math.random() * 1e9)), 'adult', 'casual'); }) }, ['🎲 Randomise']));
     } else if (this.tab === 'face') {
       section('Head shape', options(HEADS, this.app.head, (v) => (this.app.head = v)));
       section('Eyes', swatches(EYE_COLORS, this.app.eyeColor, (v) => (this.app.eyeColor = v)), options(['wide', 'narrow', 'almond'] as const, this.app.eyeShape ?? 'almond', (v) => (this.app.eyeShape = v)));
-      section('Brows', slider('Brow weight', 0, 1, 0.05, this.app.browWeight, (v) => (this.app.browWeight = v)));
+      section('Features', slider('Eye size', 0.85, 1.15, 0.01, this.app.eyeSize ?? 1, (v) => (this.app.eyeSize = v)), slider('Nose', 0.7, 1.3, 0.02, this.app.nose ?? 1, (v) => (this.app.nose = v)), slider('Brow weight', 0, 1, 0.05, this.app.browWeight, (v) => (this.app.browWeight = v)));
+      section('Freckles', options(['no', 'yes'] as const, this.app.freckles ? 'yes' : 'no', (v) => (this.app.freckles = v === 'yes')));
       section('Lips', swatches(['#b5675a', '#c1121f', '#e5989b', '#8d3b4a', '#a4746a', '#6d3b3b'], this.app.lips, (v) => (this.app.lips = v)));
       section('Facial hair', options(BEARDS, this.app.facialHair, (v) => (this.app.facialHair = v)));
     } else if (this.tab === 'hair') {

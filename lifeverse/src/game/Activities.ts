@@ -162,7 +162,7 @@ export class Activities implements GameSystem {
   /* ───────────── occupations (seated states) ───────────── */
   occupy(anim: string, pos: THREE.Vector3, heading: number, options: Option[], o: { timeScale?: number; onExit?: () => void } = {}) {
     const p = this.game.player; const exit = p.position.clone(); const exitHeading = p.heading;
-    p.mode = 'seated'; p.teleport(pos.x, pos.y, pos.z, heading); p.animator.play(anim, 0.3, true); p.speed = 0;
+    p.mode = 'seated'; p.teleport(pos.x, pos.y, pos.z, heading); p.animator.play(anim, 0.3); p.speed = 0; // not a restart: the animator sits down first when coming from standing
     this.occupation = { anim, options, exit, exitHeading, timeScale: o.timeScale ?? 1, onExit: o.onExit };
     if (this.interact) this.interact.suppressed = true;
     this.game.touch?.setMode('scene');

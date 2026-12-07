@@ -61,7 +61,7 @@ describe('characters', () => {
       const m = buildCharacter(app);
       expect(m.mesh.geometry.attributes.skinIndex).toBeDefined();
       expect(finite(m.mesh.geometry.attributes.position.array)).toBe(true);
-      expect(m.mesh.skeleton.bones.length).toBe(17);
+      expect(m.mesh.skeleton.bones.length).toBe(39);
       m.dispose();
     }
     // every hat / glasses / accessory shape

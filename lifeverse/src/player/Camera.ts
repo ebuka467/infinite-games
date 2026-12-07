@@ -23,6 +23,8 @@ export class GameCamera {
   readonly camera: THREE.PerspectiveCamera;
   yaw = Math.PI; pitch = 0.22; distance = 4.6; targetDistance = 4.6;
   mode: CameraMode = 'third';
+  /** first-person eye height above the feet (set from the player's model) */
+  eyeHeight = 1.67;
   private pos = new THREE.Vector3(); private look = new THREE.Vector3();
   private smoothedTarget = new THREE.Vector3(); private initialised = false;
   shake = 0;
@@ -198,12 +200,12 @@ export class GameCamera {
       // (no rig: e.g. a scripted ride) auto-align behind the vehicle
       this.yaw = dampAngle(this.yaw, vehicleForwardHint + Math.PI, 1.6 * Math.min(1, speed / 10), dt);
     }
-    const eye = this.mode === 'first' ? 1.62 : 1.5;
+    const eye = this.mode === 'first' ? this.eyeHeight : 1.5;
     const pivot = new THREE.Vector3(t.x, t.y + eye, t.z);
     if (this.mode === 'first') {
       const dir = new THREE.Vector3(Math.sin(this.yaw + Math.PI) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw + Math.PI) * Math.cos(this.pitch));
       // in first person the camera looks where yaw points (yaw+PI is "forward" relative to orbit convention)
-      this.camera.position.copy(pivot).addScaledVector(new THREE.Vector3(Math.sin(targetHeading), 0, Math.cos(targetHeading)), 0.12);
+      this.camera.position.copy(pivot).addScaledVector(new THREE.Vector3(Math.sin(targetHeading), 0, Math.cos(targetHeading)), 0.1);
       this.look.copy(this.camera.position).add(dir); this.camera.lookAt(this.look);
       this.camera.fov = lerp(this.camera.fov, this.fovBase + 8, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
       return;

@@ -206,7 +206,7 @@ export class Game {
       if (steps === MAX_STEPS && this.accumulator > step) this.accumulator = 0; // still behind (a hitch longer than 0.25 s): drop the rest rather than spiral
       for (const s of this.systems) if (s.update) this.guarded(s.name, () => s.update!(dt));
       for (const f of this.onFrame) this.guarded('frame', () => f(dt));
-      this.guarded('player', () => this.player.updateVisual(dt, this.camera.forwardYaw));
+      this.guarded('player', () => { this.player.setHeadVisible(this.camera.mode !== 'first'); this.camera.eyeHeight = this.player.eyeHeight; this.player.updateVisual(dt, this.camera.forwardYaw); });
     }
     // streaming + environment follow the focus
     if (this.player.mode !== 'driving') this.focus.copy(this.player.position);

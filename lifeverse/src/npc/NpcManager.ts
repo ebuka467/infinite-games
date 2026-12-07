@@ -66,7 +66,9 @@ export class NpcManager implements GameSystem {
       const d2 = n.position.distanceToSquared(f);
       n.lodTick++;
       const full = d2 < 45 * 45 || (d2 < 90 * 90 && n.lodTick % 2 === 0) || n.lodTick % 4 === 0;
-      n.model.mesh.castShadow = d2 < 35 * 35;
+      n.model.mesh.castShadow = d2 < 35 * 35; n.model.headMesh.castShadow = d2 < 35 * 35;
+      // the morph-target face is a separate draw call: drop it once it is a few pixels tall
+      const faceVisible = n.visible && cam.position.distanceToSquared(n.position) < 45 * 45; if (n.model.face.mesh.visible !== faceVisible) n.model.face.mesh.visible = faceVisible;
       n.updateVisual(dt, full);
       // ambient lines
       if (!n.interior && n.state === 'wander' && d2 < 20 * 20) { n.lineTimer -= dt; if (n.lineTimer <= 0) { n.lineTimer = 25 + Math.random() * 40; const line = idleLine(n.person, this.context(n.person)); if (line) this.bubble(n, line, 3.5); } }
@@ -304,7 +306,7 @@ export class NpcManager implements GameSystem {
     const rel = this.rel(person); rel.met++; rel.lastDay = g.clock.day; this.stats.conversations++;
     try {
       const ctx = this.context(person);
-      n.animator.play('talk', 0.3, true);
+      n.animator.play('talk', 0.3, true); n.animator.lookWeight = 0.8; n.animator.lookYaw = 0; n.animator.lookPitch = p.model.scale > n.model.scale ? -0.15 : 0.1;
       const base = playerChoices(person, ctx);
       const hookChoices = this.hooks.map((h) => h(n, ctx)).filter((x): x is { text: string; run: () => Promise<void> | void } => !!x);
       const choices: (Choice & { run?: () => Promise<void> | void; tone: Tone })[] = [...hookChoices.map((h) => ({ text: h.text, tone: 'story' as Tone, run: h.run })), ...base].slice(0, 3);
@@ -317,6 +319,7 @@ export class NpcManager implements GameSystem {
         rel.affinity = clamp(rel.affinity, -10, 10); rel.lastTone = tone;
         p.animator.play(tone === 'rude' ? 'talk-animated' : 'talk', 0.3, true);
         n.animator.play(tone === 'rude' ? 'talk-animated' : 'talk', 0.3, true);
+        n.express(tone === 'rude' ? (person.personality.patience < 0.4 ? 'angry' : 'worried') : tone === 'joke' ? (person.personality.humour > 0.5 ? 'laughing' : 'confused') : tone === 'kind' ? 'happy' : 'smiling', 1, 4);
         await this.dialogue.say(person.name, reaction(person, ctx, tone));
         if (tone === 'ask' && person.personality.chatty > 0.45) {
           const more = await this.dialogue.choose(person.name, 'Anything else?', [{ text: 'Tell me more.', tone: 'ask', hint: 'ask' }, { text: 'Thanks, that\'s all.', tone: 'leave' }]);
@@ -329,6 +332,7 @@ export class NpcManager implements GameSystem {
       this.dialogue.close();
       if (n.state === 'talk') n.state = prevState === 'talk' ? 'stand' : prevState;
       if (n.state === 'anchored' && n.anchor) n.animator.play(n.anchor.anim, 0.4); else n.animator.play('idle', 0.3);
+      n.animator.lookWeight = 0;
       p.mode = prevMode === 'scene' ? 'walk' : prevMode; p.animator.play('idle', 0.2);
       if (interact) interact.suppressed = false; g.touch?.setMode('walk'); this.talking = null;
     }

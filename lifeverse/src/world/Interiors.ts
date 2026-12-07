@@ -206,11 +206,14 @@ function homeLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
   const living = room(L, 'living', 'Living room', 'living', -hw, split, hallX0, hd);
   const hall = room(L, 'hall', 'Hallway', 'hall', hallX0, split, dining ? hallX1 : hw, hd); // without a dining nook the hall runs to the side wall
   const diningRoom = dining ? room(L, 'dining', 'Dining nook', 'dining', hallX1, split, hw, hd) : null;
-  // two-storey homes: the stairs run along the hall's left wall (foot near the front door, top 0.4 m short of the
-  // dividing wall), so that wall stops at the foot of the flight and the living room opens to the entrance through
-  // the gap left in front of it; single-storey homes get an ordinary door in the middle of the wall
-  const stairLen = L.floors === 2 ? Math.max(2.6, Math.min(3.8, hd - split - 1.6)) : 0;
-  const footZ = split + 0.4 + stairLen;
+  // two-storey homes: the stairs run along the hall's left wall, so that wall stops at the foot of the flight and the
+  // living room opens to the entrance through the gap left in front of it; single-storey homes get an ordinary door
+  // in the middle of the wall. The flight lands about a metre short of the dividing wall: room to step off, turn to
+  // the bedroom doors and get past the end of the stair-well railing to the far side of the landing (0.4 m left a
+  // gap narrower than a person); 1.1 m stays free at the foot in front of the entrance, the flight takes the rest.
+  const walkOff = hd - split >= 5.4 ? 1.0 : 0.9;
+  const stairLen = L.floors === 2 ? Math.max(2.2, Math.min(3.8, hd - split - walkOff - 1.1)) : 0;
+  const footZ = split + walkOff + stairLen;
   if (L.floors === 2) wall(L, hallX0, split, hallX0, footZ + 0.1, null); else wall(L, hallX0, split, hallX0, hd, 0.45);
   if (diningRoom) wall(L, hallX1, split, hallX1, hd, 0.45);
   // back band: kitchen (left), bathroom + study nook (middle), bedroom (right)

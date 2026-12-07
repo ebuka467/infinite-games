@@ -199,7 +199,12 @@ export class InteriorStreamer implements GameSystem {
       const mid = (a: number, b2: number, t: number) => a + (b2 - a) * t; const h = fh - 0.06;
       const seg = (t0: number, t1: number, y0: number, hh: number) => { const l = (t1 - t0) * len; if (l < 0.05) return; const cx = mid(w.x0, w.x1, (t0 + t1) / 2), cz = mid(w.z0, w.z1, (t0 + t1) / 2); solid.push(box(0.12, hh, l, pal.wall, cx, y0 + hh / 2, cz, ang)); cols.push({ x: cx, y: y0 + hh / 2, z: cz, hx: 0.06, hy: hh / 2, hz: l / 2, rotY: ang }); };
       if (w.door === null) seg(0, 1, y, h);
-      else { const dw = w.doorWidth / len / 2; const t0 = Math.max(0.08, Math.min(0.92, w.door) - dw), t1 = Math.min(0.92, Math.min(0.92, w.door) + dw); seg(0, t0, y, h); seg(t1, 1, y, h); seg(t0, t1, y + 2.1, h - 2.1); const fx = mid(w.x0, w.x1, (t0 + t1) / 2), fz = mid(w.z0, w.z1, (t0 + t1) / 2); solid.push(box(0.16, 0.08, (t1 - t0) * len + 0.16, pal.trim, fx, y + 2.1, fz, ang)); }
+      else {
+        // the opening keeps its full width: a door asked for near the end of a long wall slides along it rather than
+        // being cut down (8 % of a 7 m wall is 0.57 m — a doorway trimmed to that no longer lets a person through)
+        const jamb = Math.min(0.15, len * 0.08); const dwm = Math.min(w.doorWidth, Math.max(0.1, len - 2 * jamb)) / 2;
+        const centre = Math.min(len - jamb - dwm, Math.max(jamb + dwm, w.door * len)); const t0 = (centre - dwm) / len, t1 = (centre + dwm) / len;
+        seg(0, t0, y, h); seg(t1, 1, y, h); seg(t0, t1, y + 2.1, h - 2.1); const fx = mid(w.x0, w.x1, (t0 + t1) / 2), fz = mid(w.z0, w.z1, (t0 + t1) / 2); solid.push(box(0.16, 0.08, (t1 - t0) * len + 0.16, pal.trim, fx, y + 2.1, fz, ang)); }
     }
     // stairs
     if (layout.stairs) {

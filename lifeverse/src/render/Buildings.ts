@@ -21,7 +21,8 @@ export interface BuildingParts {
 
 interface Palette { walls: string[]; trims: string[]; roofs: string[]; accent: string[] }
 const PALETTES: Record<DistrictId | 'default', Palette> = {
-  'sunset-bay': { walls: ['#f3e2c4', '#f6d5b0', '#e9c8a6', '#f2e8d8', '#dfe9e2', '#f7e6a8', '#e8d2d8'], trims: ['#ffffff', '#f7f3ea', '#d9c9a8'], roofs: ['#8c4a3c', '#a65d4a', '#6b5b4e', '#5b6b7a', '#7a4f3f'], accent: ['#3f8ad1', '#e86a4a', '#f2b544', '#3bb273'] },
+  // Lagos street palette: sand and cream rendered concrete, a few pastel washes, corrugated roofs in rust, aluminium and green
+  'sunset-bay': { walls: ['#e6d2b0', '#d9c39e', '#efe3c9', '#f1e9d6', '#dfd0b4', '#f3dfa6', '#cfd9c6', '#e9c6a8', '#bfc7cc', '#f6f1e4'], trims: ['#f7f3ea', '#e8e0cf', '#c9bfa8'], roofs: ['#8c3a2a', '#9aa0a6', '#4f5257', '#6b4a3a', '#3f6b4a', '#a65d4a', '#7c8186'], accent: ['#1d4ed8', '#0f7a4a', '#c93c2e', '#2c3138', '#d9a441'] },
   capital: { walls: ['#d8cfbd', '#cfc3ad', '#e2dccd', '#c9bfab', '#b9ad96'], trims: ['#efe9dc', '#f5f0e6'], roofs: ['#6c6f73', '#5b5f66', '#8a7f6a'], accent: ['#1f4e79', '#8c2f2f', '#b08d57'] },
   'ny-quarter': { walls: ['#8b5a44', '#9c6b4e', '#6f6a66', '#7f7a74', '#a7a29a', '#5d5955', '#b1876b'], trims: ['#d9d4cc', '#9c948a'], roofs: ['#4a4845', '#5a5753'], accent: ['#e9d26a', '#d94f4f', '#3a86ff'] },
   'tokyo-street': { walls: ['#e9e4dc', '#d6d1c8', '#bfc5cc', '#f0e7d9', '#cdd5d0', '#e7d9d0'], trims: ['#333740', '#8e8a84'], roofs: ['#3b3f47', '#51565e'], accent: ['#ff5fa2', '#4cc9f0', '#ffd166', '#06d6a0', '#ff8a3d'] },
@@ -92,7 +93,7 @@ function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: numb
 }
 
 /** Windows on a face. `face` 0=+Z front,1=-Z back,2=+X,3=-X. */
-function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false) {
+function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false, bars: string | null = null) {
   const len = face < 2 ? hw * 2 : hd * 2;
   const count = Math.max(1, Math.floor((len - 1.2) / spacing));
   const start = -((count - 1) * spacing) / 2;
@@ -108,6 +109,13 @@ function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: n
       // sill + lintel bars for a chiselled look
       const fx = face < 2 ? x : x + (face === 2 ? 0.08 : -0.08), fz = face < 2 ? z + (face === 0 ? 0.08 : -0.08) : z;
       parts.solid.push(box(ww + 0.2, 0.12, 0.18, frame, fx, y - wh / 2 - 0.05, fz, rot));
+    }
+    if (bars) {
+      // burglary-proof bars: a frame plus two uprights and a cross bar standing just off the glass
+      const bx = face < 2 ? x : x + (face === 2 ? 0.06 : -0.06), bz = face < 2 ? z + (face === 0 ? 0.06 : -0.06) : z;
+      parts.solid.push(box(0.04, wh, 0.04, bars, bx, y, bz, rot));
+      for (const u2 of [-ww / 3, ww / 3]) { const ox = face < 2 ? u2 : 0, oz = face < 2 ? 0 : (face === 2 ? -u2 : u2); parts.solid.push(box(0.03, wh, 0.03, bars, bx + ox, y, bz + oz, rot)); }
+      parts.solid.push(box(ww, 0.035, 0.035, bars, bx, y + wh * 0.15, bz, rot));
     }
   }
 }
@@ -151,17 +159,22 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   const top = 0.3 + floors * fh;
   // floor band
   if (floors > 1) parts.solid.push(box(hw * 2 + 0.3, 0.25, hd * 2 + 0.3, trim, 0, 0.3 + fh, 0));
+  const lagos = b.district === 'sunset-bay'; const bars = lagos ? rng.pick(['#2c3138', '#1d4ed8', '#f4f4f2', '#3b3b3b']) : null;
   // windows
   for (let f = 0; f < floors; f++) {
     const y = 0.3 + f * fh + 1.7;
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 0, 0.6, trim, f === 0 ? 1.6 : 0);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 1, 0.5, trim);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 2, 0.5, trim);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 0, 0.6, trim, f === 0 ? 1.6 : 0, false, bars);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 1, 0.5, trim, 0, false, bars);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 2, 0.5, trim, 0, false, bars);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim, 0, false, bars);
   }
   roofFor(parts, b.type.roof ?? 'gable', hw, hd, top, roof, rng);
-  // chimney
-  if (rng.chance(0.6)) parts.solid.push(box(0.8, 2.2, 0.8, '#7a6a60', hw * 0.5, top + 1.2, -hd * 0.3));
+  // chimney (not in the tropics: Lagos roofs carry a black water tank on a stand and a satellite dish instead)
+  if (!lagos && rng.chance(0.6)) parts.solid.push(box(0.8, 2.2, 0.8, '#7a6a60', hw * 0.5, top + 1.2, -hd * 0.3));
+  if (lagos) {
+    if (rng.chance(0.7)) { const tx = rng.pick([-1, 1]) * (hw + 1.4), tz = -hd + 1.2; const th = top + 1.2; for (const [sx, sz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) parts.solid.push(box(0.1, th, 0.1, '#4a4f55', tx + sx, th / 2, tz + sz)); parts.solid.push(box(1.3, 0.1, 1.3, '#4a4f55', tx, th, tz), cylinder(0.62, 0.62, 1.15, 10, '#15171a', tx, th + 0.6, tz), cylinder(0.3, 0.62, 0.25, 10, '#15171a', tx, th + 1.3, tz)); }
+    if (rng.chance(0.6)) { const sx = rng.pick([-1, 1]) * (hw * 0.6); parts.solid.push(cylinder(0.42, 0.42, 0.06, 10, '#eceae4').rotateX(-0.9).translate(sx, top - 0.6, hd + 0.3), box(0.06, 0.6, 0.06, '#8a8f94', sx, top - 0.9, hd + 0.08)); }
+  }
   // porch — squeezed to the apron in front of the facade so the steps never reach into the street
   if (b.type.roof !== 'flat') {
     const k = Math.max(0.4, Math.min(1, (b.apron ?? 2.9) / 2.9)); const nSteps = k >= 0.75 ? 2 : 1;
@@ -173,17 +186,34 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
     // porch light
     parts.emissive.push(quad(0.25, 0.25, WINDOW_LIT, 1.2, 2.3, hd + 0.05));
   } else steps(parts, hw, hd, 2.4, Math.min(2, Math.max(1, Math.floor((b.apron ?? 0.7) / 0.35))), '#a89a86');
+  // Lagos compound: rendered block wall round the plot with a steel gate at the front
+  if (lagos && (b.type.id.startsWith('house') || b.type.id === 'village-cottage' || b.type.id === 'farmhouse')) {
+    // the front wall stops short of the pavement (2.6 m back from the kerb, which is `apron` + 0.3 in front of the facade)
+    const front = Math.min(4.5, (b.apron ?? 4.8) - 2.8); const fx = hw + 2.2, fz = hd + Math.max(front, 0); const wc = rng.pick(['#d9c9a8', '#e6dcc6', '#cfc1a3', '#bfc7cc']); const wh2 = 1.7, gate = rng.pick(pal.accent);
+    // visual only, like the picket fence it replaces: kerb parking and the pavement walkers share this footprint
+    const seg = (x: number, z: number, lx: number, lz: number) => { parts.solid.push(box(lx, wh2, lz, wc, x, wh2 / 2, z), box(lx + 0.08, 0.12, lz + 0.08, '#b9ad96', x, wh2 + 0.06, z)); };
+    for (const sx of [-1, 1]) seg(sx * fx, (fz - hd - 1) / 2, 0.22, fz + hd + 1);
+    seg(0, -hd - 1, fx * 2 + 0.22, 0.22);
+    if (front >= 1.0) {
+      for (const sx of [-1, 1]) { const len = fx - 1.6; seg(sx * (1.6 + len / 2), fz, len, 0.22); }
+      for (const sx of [-1, 1]) parts.solid.push(box(0.4, 2.1, 0.4, '#b9ad96', sx * 1.6, 1.05, fz));
+      parts.solid.push(box(0.08, 1.8, 0.1, gate, -0.8, 0.95, fz + 0.25), box(0.08, 1.8, 0.1, gate, 0.8, 0.95, fz + 0.25)); // gate leaves swung open
+    }
+    if (fz - hd > 0.9) parts.solid.push(box(1.4, 0.06, fz - hd - 0.7, '#b7aa98', 0, 0.03, hd + 0.7 + (fz - hd - 0.7) / 2));
+    if (front >= 3 && rng.chance(0.5)) { const tx = rng.pick([-1, 1]) * (hw - 0.8), tz = hd + front - 1.4; parts.solid.push(cylinder(0.12, 0.16, 2.2, 5, '#6f4e32', tx, 1.1, tz), sphere(1.3, 1, rng.pick(['#4f8a3c', '#5e9a44', '#7fae4a']), tx, 2.8, tz, 1, 0.8, 1)); }
+    if (rng.chance(0.35)) parts.solid.push(cylinder(0.3, 0.3, 0.9, 8, '#1d4ed8', -fx + 0.8, 0.45, -hd + 0.4), cylinder(0.28, 0.28, 0.8, 8, '#f2c744', -fx + 1.5, 0.4, -hd + 0.4)); // water drum + jerrycan by the back wall
+  }
   // fence + mailbox + yard tree for detached homes
-  if (b.type.id.startsWith('house') || b.type.id === 'village-cottage' || b.type.id === 'farmhouse') {
-    const fx = hw + 2.2, fz = hd + 4.5; const fc = rng.chance(0.5) ? '#f4f0e6' : '#8a6a4a';
+  else if (b.type.id.startsWith('house') || b.type.id === 'village-cottage' || b.type.id === 'farmhouse') {
+    const fx = hw + 2.2, fz = hd + Math.max(0.6, Math.min(4.5, (b.apron ?? 4.8) - 2.8)); const fc = rng.chance(0.5) ? '#f4f0e6' : '#8a6a4a'; // the fence stops short of the pavement
     for (const sx of [-1, 1]) for (let z = -hd - 1; z <= fz; z += 1.6) parts.solid.push(box(0.12, 1.0, 0.12, fc, sx * fx, 0.5, z));
     for (const sx of [-1, 1]) parts.solid.push(box(0.08, 0.1, fz + hd + 1, fc, sx * fx, 0.85, (fz - hd - 1) / 2), box(0.08, 0.1, fz + hd + 1, fc, sx * fx, 0.45, (fz - hd - 1) / 2));
     for (let x = -fx; x <= fx; x += 1.6) if (Math.abs(x) > 1.4) parts.solid.push(box(0.12, 1.0, 0.12, fc, x, 0.5, fz));
     for (const sx of [-1, 1]) { const len = fx - 1.4, cx = sx * (1.4 + len / 2); parts.solid.push(box(len, 0.1, 0.08, fc, cx, 0.85, fz), box(len, 0.1, 0.08, fc, cx, 0.45, fz)); } // rails stop at the gate opening
     parts.solid.push(box(0.35, 0.25, 0.5, rng.pick(pal.accent), fx - 0.4, 1.1, fz - 0.3), box(0.08, 1.0, 0.08, '#555', fx - 0.4, 0.5, fz - 0.3));
     // path to door
-    parts.solid.push(box(1.4, 0.06, fz - hd - 0.7, '#c9c1b2', 0, 0.03, hd + 0.7 + (fz - hd - 0.7) / 2));
-    if (rng.chance(0.55)) { const tx = rng.pick([-1, 1]) * (hw - 1), tz = hd + 3; parts.solid.push(cylinder(0.14, 0.2, 1.8, 5, '#6f4e32', tx, 0.9, tz), sphere(1.5, 1, rng.pick(['#4f8a3c', '#5e9a44', '#e08a4a']), tx, 2.6, tz, 1, 0.9, 1)); }
+    if (fz - hd > 0.9) parts.solid.push(box(1.4, 0.06, fz - hd - 0.7, '#c9c1b2', 0, 0.03, hd + 0.7 + (fz - hd - 0.7) / 2));
+    if (fz - hd > 3.6 && rng.chance(0.55)) { const tx = rng.pick([-1, 1]) * (hw - 1), tz = hd + 3; parts.solid.push(cylinder(0.14, 0.2, 1.8, 5, '#6f4e32', tx, 0.9, tz), sphere(1.5, 1, rng.pick(['#4f8a3c', '#5e9a44', '#e08a4a']), tx, 2.6, tz, 1, 0.9, 1)); }
   }
   parts.height = top + 3;
 }
@@ -243,13 +273,20 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   // sign band
   parts.solid.push(box(hw * 2 + 0.1, 1.0, 0.25, trim === '#333740' ? '#22252b' : '#2f2b28', 0, gfh - 0.5, hd + 0.05));
   parts.emissive.push(quad(Math.min(hw * 2 - 1, 10), 0.7, accent, 0, gfh - 0.5, hd + 0.2));
+  if (b.district === 'sunset-bay') {
+    // Lagos shopfront: a second painted signboard over the band, a roadside LED ad board and burglary bars on the upper windows
+    parts.solid.push(box(Math.min(hw * 2 - 0.4, 9), 0.9, 0.12, rng.pick(['#f6f1e4', '#ffd21f', '#1d4ed8', '#e01b2b']), 0, gfh + 0.55, hd + 0.1));
+    parts.emissive.push(quad(Math.min(hw * 2 - 1.2, 8), 0.5, rng.pick(['#1d1d20', '#0f7a4a', '#c93c2e']), 0, gfh + 0.55, hd + 0.17));
+    if (hw > 4 && rng.chance(0.5)) { const ax = rng.pick([-1, 1]) * (hw - 1.2); parts.solid.push(box(0.25, 4.2, 0.25, '#4a4f55', ax, 2.1 + top, hd - 0.6), box(3.4, 1.9, 0.18, '#1d1d20', ax, top + 4.1, hd - 0.6)); parts.emissive.push(quad(3.2, 1.7, rng.pick(['#4cc9f0', '#ffd21f', '#ff5fa2', '#f6f1e4']), ax, top + 4.1, hd - 0.5)); }
+  }
   // upper floors
+  const cbars = b.district === 'sunset-bay' ? '#2c3138' : null;
   for (let f = 1; f < floors; f++) {
     const y = gfh + (f - 1) * fh + 1.8;
-    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 0, 0.55, trim);
-    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 1, 0.45, trim);
-    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 2, 0.45, trim);
-    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 3, 0.45, trim);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 0, 0.55, trim, 0, false, cbars);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 1, 0.45, trim, 0, false, cbars);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 2, 0.45, trim, 0, false, cbars);
+    windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 3, 0.45, trim, 0, false, cbars);
   }
   // neon verticals
   if (neon) { const n = rng.int(1, 3); for (let i = 0; i < n; i++) { const x = rng.pick([-1, 1]) * (hw - 0.6); const h = Math.min(top - 4.5, 2 + rng.range(2, 8)); parts.emissive.push(quad(0.9, h, rng.pick(pal.accent), x, gfh + h / 2, hd + 0.5, 0)); parts.solid.push(box(0.15, h, 0.6, '#2b2f36', x, gfh + h / 2, hd + 0.2)); } if (rng.chance(0.5)) parts.solid.push(box(1.0, 1.9, 0.9, rng.pick(['#e63946', '#2a9d8f', '#f4a261']), hw + 0.6, 0.95, hd - 0.8)), parts.emissive.push(quad(0.6, 1.0, '#ffffff', hw + 0.6, 1.2, hd - 0.34)); }

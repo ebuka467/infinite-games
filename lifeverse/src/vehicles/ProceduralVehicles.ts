@@ -218,6 +218,58 @@ function bicycle(s: VehicleSpec, trail: boolean): Parts {
   p.wheels.push({ x: 0, z: -wb, radius: R, width: trail ? 0.06 : 0.045, steer: true, drive: false, lug: trail }, { x: 0, z: 0, radius: R, width: trail ? 0.06 : 0.045, steer: false, drive: true, lug: trail });
   return p;
 }
+/** Lagos danfo: a yellow forward-control minibus with the two black bands, a roof rack and a sliding side door */
+function danfo(s: VehicleSpec): Parts {
+  const p = P(); const wb = s.wheelbase, L = s.length, W = s.width, H = s.height, zc = -wb / 2; const front = zc - L / 2, rear = zc + L / 2;
+  p.paint.push(box(W, H - 0.6, L, '#000', 0, 0.5 + (H - 0.6) / 2, zc)); // slab body up to the roof line
+  p.flat.push(box(W - 0.12, 0.06, L - 0.2, TRIM, 0, H - 0.07, zc)); // roof skin
+  p.flat.push(box(W + 0.02, 0.1, L - 0.1, BLACK, 0, 1.02, zc), box(W + 0.02, 0.1, L - 0.1, BLACK, 0, 1.2, zc)); // the two black bands below the windows
+  p.glass.push(box(W - 0.2, 0.68, 0.06, GLASS, 0, 1.56, front - 0.02)); // flat windscreen proud of the front face
+  p.glass.push(box(W + 0.04, 0.5, L - 1.3, GLASS, 0, 1.6, zc + 0.35)); // side windows
+  p.glass.push(box(W - 0.5, 0.5, 0.06, GLASS, 0, 1.6, rear + 0.02)); // rear window
+  p.flat.push(box(0.04, 0.62, 1.1, TRIM, W / 2 + 0.01, 1.0, zc - 0.2)); // sliding door outline (kerb side, below the glass)
+  p.flat.push(box(0.05, 0.05, 0.3, CHROME, W / 2 + 0.03, 1.08, zc + 0.25)); // door handle
+  for (const sx of [-1, 1]) p.flat.push(box(0.05, 0.1, L - 0.8, STEEL, sx * (W / 2 - 0.2), H + 0.02, zc)); // roof rack rails
+  for (let i = 0; i < 4; i++) p.flat.push(box(W - 0.4, 0.05, 0.05, STEEL, 0, H + 0.02, front + 0.8 + i * ((L - 1.4) / 3)));
+  p.flat.push(box(W - 0.6, 0.35, 0.6, '#1d4ed8', 0, H + 0.2, zc + 0.6), box(0.5, 0.3, 0.9, '#e01b2b', -0.3, H + 0.18, zc - 0.7)); // luggage on the roof
+  p.sign.push(box(W * 0.5, 0.16, 0.06, '#ffd36a', 0, H - 0.24, front - 0.01)); // destination board above the screen
+  p.flat.push(box(W, 0.16, 0.22, TRIM, 0, 0.38, front + 0.06), box(W, 0.16, 0.22, TRIM, 0, 0.38, rear - 0.06)); // bumpers
+  p.flat.push(box(0.08, 0.45, 0.35, '#7b5a2e', W / 2 + 0.05, 0.72, front + 0.5)); // rust patch
+  lamps(p, W, 0.78, front, rear, 0.26, 0.26); mirrors(p, W, 1.5, front + 0.45);
+  wheelRow(p, -wb, s.track / 2, s.wheelRadius, 0.22, true, false); wheelRow(p, 0, s.track / 2, s.wheelRadius, 0.24, false, true);
+  door(p, -W / 2 + 0.02, 0.36, front + 0.25, 0.95, 0.9, -1, '#000', 0.5);
+  return p;
+}
+/** Lagos keke: a yellow three-wheel tricycle taxi with a canvas roof, one front wheel and an open cab */
+function keke(s: VehicleSpec): Parts {
+  const p = P(); const wb = s.wheelbase, L = s.length, W = s.width, R = s.wheelRadius; const front = -wb;
+  p.paint.push(box(W, 0.55, L - 0.7, '#000', 0, 0.55, -wb / 2 + 0.2)); // lower tub
+  p.paint.push(tbox(W, 0.5, 0.9, 0.9, 0.6, '#000', 0, 1.05, -wb / 2 + 0.75)); // rear passenger box
+  p.paint.push(tbox(0.42, 0.65, 0.5, 0.8, 0.5, '#000', 0, 1.0, front - 0.05)); // front cowl over the single wheel
+  p.flat.push(box(W - 0.1, 0.2, 0.7, BLACK, 0, 0.9, -wb / 2 + 0.3)); // passenger bench
+  p.flat.push(box(W - 0.1, 0.2, 0.4, BLACK, 0, 0.86, front + 0.75)); // driver saddle
+  p.flat.push(box(0.03, 0.9, 0.03, BLACK, 0, 1.75, front + 0.55)); // steering stem
+  p.flat.push(tube(-0.32, 1.55, front + 0.4, 0.32, 1.55, front + 0.4, 0.018, BLACK)); // handlebars
+  p.glass.push(box(W - 0.3, 0.55, 0.04, GLASS, 0, 1.55, front + 0.3)); // windscreen
+  for (const sx of [-1, 1]) { p.flat.push(box(0.04, 1.2, 0.04, BLACK, sx * (W / 2 - 0.05), 1.5, front + 0.3), box(0.04, 1.2, 0.04, BLACK, sx * (W / 2 - 0.05), 1.5, -wb / 2 + 0.85)); } // roof posts
+  p.paint.push(box(W + 0.06, 0.08, L - 0.5, '#000', 0, 2.12, -wb / 2 + 0.3)); // canvas roof (same yellow)
+  p.flat.push(box(W + 0.02, 0.06, 0.5, BLACK, 0, 2.08, -wb / 2 + 0.55)); // the black roof band
+  p.flat.push(box(0.26, 0.26, 0.2, '#15181c', 0, 0.98, front - 0.3)); // headlamp housing
+  p.lamp.push(box(0.2, 0.2, 0.05, '#eaf6ff', 0, 0.98, front - 0.41)); p.tail.push(box(0.14, 0.1, 0.04, '#ff3b3b', 0, 0.75, 0.42));
+  p.flat.push(box(W - 0.2, 0.12, 0.08, STEEL, 0, 0.42, 0.44)); // rear step
+  p.wheels.push({ x: 0, z: -wb, radius: R, width: 0.1, steer: true, drive: false });
+  wheelRow(p, 0, s.track / 2, R, 0.1, false, true);
+  return p;
+}
+/** Lagos okada: a plain 125 cc commuter motorcycle with a long dual seat and a parcel rack */
+function okada(s: VehicleSpec): Parts {
+  const p = dirtbike(s); const wb = s.wheelbase;
+  p.flat.push(box(0.28, 0.08, 0.45, BLACK, 0, 0.92, -wb * 0.05)); // longer dual seat for the fare
+  p.flat.push(box(0.34, 0.03, 0.34, STEEL, 0, 1.0, 0.3)); // parcel rack over the rear mudguard
+  p.paint.push(box(0.34, 0.14, 0.5, '#000', 0, 0.86, -wb * 0.42)); // fatter tank
+  p.flat.push(box(0.4, 0.3, 0.4, BLACK, 0, 0.5, -wb * 0.55)); // small engine block
+  return p;
+}
 function dirtbike(s: VehicleSpec): Parts {
   const p = P(); const wb = s.wheelbase, R = s.wheelRadius;
   p.paint.push(box(0.3, 0.3, 0.9, '#000', 0, 0.78, -wb * 0.5)); // tank + side panels
@@ -378,6 +430,9 @@ export function buildParts(s: VehicleSpec): Parts {
     case 'city-bicycle': return bicycle(s, false);
     case 'trail-bicycle': return bicycle(s, true);
     case 'dirt-bike': return dirtbike(s);
+    case 'danfo-bus': return danfo(s);
+    case 'keke-napep': return keke(s);
+    case 'okada-bike': return okada(s);
     case 'canal-skiff': return skiff(s);
     case 'jojo-speedboat': return speedboat(s, false);
     case 'coast-patrol': return speedboat(s, true);

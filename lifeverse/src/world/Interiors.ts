@@ -56,6 +56,17 @@ export function buildInterior(b: PlacedBuilding): InteriorLayout {
   if (family === 'warehouse' || family === 'hangar' || family === 'garage' || family === 'parking') { palette.wall = '#9aa3a8'; palette.floor = '#6e7276'; palette.accent = '#f4a261'; }
   if (family === 'cabin' || family === 'barn' || family === 'farmhouse' || family === 'inn') { palette.wall = '#d9c3a0'; palette.floor = '#8a6a4a'; palette.wood = '#5a4030'; }
   if (family === 'ramen' || family === 'izakaya' || family === 'arcade') { palette.accent = '#ff5fa2'; palette.wall = '#3a3f47'; palette.floor = '#5a4632'; }
+  if (b.district === 'sunset-bay') {
+    // Lagos homes and shops: terrazzo or plain ceramic-tile floors, emulsion-painted walls (cream, mint, sky blue, peach) and dark wood
+    const lagos = rng.pick([
+      { floor: '#b9b0a0', wall: '#f3ead2', accent: '#c93c2e', wood: '#4a3320', fabric: '#2f4f8a' },
+      { floor: '#c8bfae', wall: '#d9ecd3', accent: '#d9a441', wood: '#5a3a26', fabric: '#8c2f2f' },
+      { floor: '#a9a39a', wall: '#dbe8ef', accent: '#0f7a4a', wood: '#4a3320', fabric: '#b8582f' },
+      { floor: '#c4b8a3', wall: '#f6ddc5', accent: '#1d4ed8', wood: '#5f4628', fabric: '#2a6f5a' },
+      { floor: '#8f8779', wall: '#efe6cf', accent: '#e07a2a', wood: '#3f2a18', fabric: '#4a6d8c' }
+    ]);
+    if (family !== 'hospital' && family !== 'clinic' && family !== 'club') Object.assign(palette, lagos, { trim: '#f7f3ea' });
+  }
   const hw = b.hw - 0.4, hd = b.hd - 0.4; // inside the shell walls
   const floorY = FLOOR_Y[look] ?? 0; const floorHeight = FLOOR_H[look] ?? 3.4;
   const L: InteriorLayout = { buildingId: b.id, family, palette, floorY, floorHeight, floors: 1, hw, hd, rooms: [], walls: [], furniture: [], lights: [], stairs: null, spawns: [], hash: 0 };

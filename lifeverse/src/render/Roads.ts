@@ -14,7 +14,7 @@ type Bucket = { solid: THREE.BufferGeometry[]; marks: THREE.BufferGeometry[] };
 
 const COLORS = {
   highway: '#44474d', avenue: '#3d4046', street: '#3f4247', lane: '#464a50', dirt: '#8a7250', runway: '#5a5d63', taxiway: '#5f6268', airstrip: '#8c7a5a',
-  sidewalk: '#aaa69b', sidewalkWarm: '#b8ab95', curb: '#8e8a82', deck: '#6d6a66', rail: '#5a5f66', ballast: '#7c7568', sleeper: '#5b4a37', canalWall: '#b6a98c', pier: '#7a776f', skirt: '#5a564f'
+  sidewalk: '#a7a39b', sidewalkWarm: '#b9927a', curb: '#8e8a82', deck: '#6d6a66', rail: '#5a5f66', ballast: '#7c7568', sleeper: '#5b4a37', canalWall: '#b6a98c', pier: '#7a776f', skirt: '#5a564f'
 };
 
 export interface BridgeInfo { x: number; z: number; y: number; length: number }

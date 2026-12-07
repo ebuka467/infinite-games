@@ -48,7 +48,7 @@ export class NpcManager implements GameSystem {
     this.dialogue = new DialogueUI(game.uiRoot, game.input);
     this.applyQuality();
   }
-  applyQuality() { const q = this.game.settings.quality; this.maxStreet = q === 'high' ? 26 : q === 'medium' ? 16 : 8; this.maxInterior = q === 'low' ? 8 : 14; }
+  applyQuality() { const q = this.game.settings.quality; this.maxStreet = q === 'high' ? 40 : q === 'medium' ? 24 : 10; this.maxInterior = q === 'low' ? 8 : 14; }
   private cellKey(x: number, z: number) { return Math.floor(x / CELL) * 100000 + Math.floor(z / CELL); }
   get interiors() { return this.game.getSystem<InteriorStreamer>('interiors'); }
   rel(p: Person): Relationship { let r = this.relationships.get(p.id); if (!r) { r = { affinity: 0, met: 0, lastDay: 0, lastTone: null, name: p.name }; this.relationships.set(p.id, r); } return r; }
@@ -59,7 +59,7 @@ export class NpcManager implements GameSystem {
     const g = this.game; this.dialogue.update(dt);
     this.evalTimer -= dt; this.spawnTimer -= dt;
     if (this.evalTimer <= 0) { this.evalTimer = 0.5; this.evaluate(); }
-    if (this.spawnTimer <= 0) { this.spawnTimer = 0.35; this.spawnStreet(); }
+    if (this.spawnTimer <= 0) { this.spawnTimer = 0.25; this.spawnStreet(); }
     // visuals with LOD
     const f = g.focus; const cam = g.camera.camera;
     for (const n of this.npcs) {
@@ -167,7 +167,7 @@ export class NpcManager implements GameSystem {
     const pool: Person[] = [];
     for (const b of homes) for (const p of this.census.household(b).members) { const w = this.census.whereabouts(p, hour, weekend); if (w.place === 'street' || w.place === 'leisure') pool.push(p); }
     // keep streets alive at odd hours with a few night owls
-    if (pool.length < 4) for (const b of homes.slice(0, 20)) for (const p of this.census.household(b).members) if (p.age === 'adult' && p.personality.chatty > 0.7) pool.push(p);
+    if (pool.length < 12) for (const b of homes.slice(0, 30)) for (const p of this.census.household(b).members) if ((p.age === 'adult' || p.age === 'teen') && p.personality.chatty > 0.5 && !pool.includes(p)) pool.push(p);
     this.walkerPool = pool; return pool;
   }
 
@@ -181,8 +181,8 @@ export class NpcManager implements GameSystem {
       const k = (cx + Math.floor(Math.random() * (R * 2 + 1)) - R) * 100000 + (cz + Math.floor(Math.random() * (R * 2 + 1)) - R);
       const list = this.nodeCells.get(k); if (!list || !list.length) continue;
       const pick = list[Math.floor(Math.random() * list.length)]; const node = pick.p.nodes[pick.i];
-      const d = Math.hypot(node.x - f.x, node.z - f.z); if (d < 38 || d > 125) continue;
-      if (this.npcs.some((n) => n.position.distanceToSquared(this.tmp.set(node.x, 0, node.z).setY(n.position.y)) < 6 * 6)) continue;
+      const d = Math.hypot(node.x - f.x, node.z - f.z); if (d < 30 || d > 125) continue;
+      if (this.npcs.some((n) => n.position.distanceToSquared(this.tmp.set(node.x, 0, node.z).setY(n.position.y)) < 4 * 4)) continue;
       const person = pool[Math.floor(Math.random() * pool.length)]; if (this.byPerson.has(person.id)) continue;
       const route: Route = { profile: pick.p, s: node.s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: pick.p.halfWidth + 1.4 + Math.random() * 1.4 };
       const pos = this.routePoint(route); const y = g.terrain.groundAt(pos.x, pos.z);

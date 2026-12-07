@@ -11,7 +11,7 @@ const hex = (h: string): [number, number, number] => [lin(parseInt(h.slice(1, 3)
 const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 const GRASS = hex('#7fa85c'), GRASS_DARK = hex('#5f8a46'), MEADOW = hex('#9db86a'), FOREST = hex('#4f7a44'), ROCK = hex('#8a8680'), ROCK_DARK = hex('#5e5b58');
-const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), FIELD_A = hex('#b7a35a'), FIELD_B = hex('#8da357'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
+const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), LATERITE = hex('#b4704a'), LATERITE_DARK = hex('#8f5636'), DUST_GRASS = hex('#9aa85a'), FIELD_A = hex('#b7a35a'), FIELD_B = hex('#8da357'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
 
 export function terrainColor(terrain: Terrain, x: number, z: number, h: number, slope: number): [number, number, number] {
   const n = noise.noise(x * 0.02, z * 0.02) * 0.5 + 0.5;
@@ -36,6 +36,16 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
     const frontage = !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
     const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : mix(ground, COURT_PAVING, 0.4);
     c = mix(c, mix(court, ground, d.grid > 0 ? frontage : 1), 0.9);
+  }
+  if (d.style === 'suburb' && d.grid > 0) {
+    // Lagos-style street verges: red laterite earth beside the pavements, drying to dusty grass away from the road
+    const road = terrain.roadAt(x, z);
+    if (road) {
+      // roadAt only answers within the 5 m shoulder, so the verge fades to nothing just inside it (no hard seam)
+      const edge = road.profile.halfWidth + 2.6; const verge = (1 - smoothstep(edge, edge + 2.2, road.dist)) * (0.75 + 0.25 * n);
+      const earth = mix(mix(LATERITE, LATERITE_DARK, n * 0.6), DUST_GRASS, smoothstep(0.35, 0.8, n) * 0.35);
+      c = mix(c, DUST_GRASS, 0.45 * (1 - verge)); c = mix(c, earth, 0.92 * verge);
+    } else c = mix(c, DUST_GRASS, 0.35);
   }
   if (square) c = mix(c, PLAZA, 0.85); // the city squares stay paved whatever the district tint says
   // relief

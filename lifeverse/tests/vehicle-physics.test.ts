@@ -67,6 +67,16 @@ describe('vehicle physics', () => {
     expect(fork.forwardSpeed).toBeGreaterThan(3); expect(fork.liftHeight).toBeGreaterThan(1.0);
     for (const v of [bike, tractor, fork]) v.dispose(); physics.removeCollider(ground);
   });
+  it('the Lagos trio drive: the three-wheeled keke settles level and pulls away, the danfo and okada reach road speed', () => {
+    const ground = flatGround(0);
+    const keke = make('keke-napep', 0, 60); run(keke, 1.5);
+    expect(keke.wheelsOnGround).toBe(3); expect(Math.abs(keke.rollAngle)).toBeLessThan(0.08); expect(Math.abs(keke.position.y - keke.spec.chassisY)).toBeLessThan(0.5);
+    keke.controls.throttle = 1; run(keke, 5); expect(keke.forwardSpeed).toBeGreaterThan(6); expect(keke.forwardSpeed).toBeLessThan(keke.spec.maxSpeed + 1); expect(Math.abs(keke.heading)).toBeLessThan(0.1);
+    keke.controls.steer = 0.6; run(keke, 2); expect(Math.abs(keke.rollAngle)).toBeLessThan(0.35); expect(keke.position.y).toBeGreaterThan(0.1);
+    const danfo = make('danfo-bus', 30, 0); run(danfo, 1); danfo.controls.throttle = 1; run(danfo, 6); expect(danfo.forwardSpeed).toBeGreaterThan(10); expect(Math.abs(danfo.rollAngle)).toBeLessThan(0.1);
+    const okada = make('okada-bike', -30, 0); run(okada, 1); okada.controls.throttle = 1; run(okada, 5); expect(okada.forwardSpeed).toBeGreaterThan(6); expect(Math.abs(okada.rollAngle)).toBeLessThan(0.25);
+    for (const v of [keke, danfo, okada]) v.dispose(); physics.removeCollider(ground);
+  });
   it('a boat floats on the sea, moves under power and steers; a car hitting a wall takes damage', () => {
     // find open water near Sunset Bay beach
     let wx = -1900, wz = 2300; for (let z = 2100; z < 3200; z += 20) if (terrain.heightAt(-1900, z) < -3) { wz = z; break; }

@@ -21,7 +21,8 @@ const _c = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3
 
 export class GameCamera {
   readonly camera: THREE.PerspectiveCamera;
-  yaw = Math.PI; pitch = 0.22; distance = 4.6; targetDistance = 4.6;
+  // a closer, lower third-person boom: the character reads at street level instead of from a drone
+  yaw = Math.PI; pitch = 0.17; distance = 3.9; targetDistance = 3.9;
   mode: CameraMode = 'third';
   /** first-person eye height above the feet (set from the player's model) */
   eyeHeight = 1.67;

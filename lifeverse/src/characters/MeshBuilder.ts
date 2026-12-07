@@ -23,21 +23,26 @@ const _c = new THREE.Color();
 
 export class MeshBuilder {
   pos: number[] = []; nor: number[] = []; col: number[] = []; mat: number[] = []; si: number[] = []; sw: number[] = []; idx: number[] = [];
+  /** per-vertex fabric pattern (layer, scale) and the pattern's second colour — see Patterns.ts */
+  pat: number[] = []; col2: number[] = [];
   /** per-vertex semantic tags (face morphs); parallel to vertices when used */
   tags: (MorphSpec | null)[] = [];
   private hasNormal: boolean[] = [];
   private r = 1; private g = 1; private b = 1; private rough = 0.85; private metal = 0;
+  private patId = 0; private patScale = 1; private r2 = 1; private g2 = 1; private b2 = 1;
   private tag: MorphSpec | null = null;
   get count() { return this.pos.length / 3; }
 
   color(c: string | number | THREE.Color, shade = 1) { _c.set(c as THREE.ColorRepresentation); if (shade !== 1) _c.multiplyScalar(shade); this.r = _c.r; this.g = _c.g; this.b = _c.b; return this; }
   material(rough: number, metal = 0) { this.rough = rough; this.metal = metal; return this; }
   setTag(tag: string | null, t = 0, u = 0) { this.tag = tag ? { tag, t, u } : null; return this; }
+  /** fabric pattern for the vertices that follow: layer index into the pattern texture (0 = plain), its second colour and a repeat scale */
+  pattern(id = 0, color2: string | number | THREE.Color = '#ffffff', scale = 1) { this.patId = id; this.patScale = scale; _c.set(color2 as THREE.ColorRepresentation); this.r2 = _c.r; this.g2 = _c.g; this.b2 = _c.b; return this; }
 
   vertex(x: number, y: number, z: number, w: Weights, nx = 0, ny = 0, nz = 0): number {
     const i = this.count;
     this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.hasNormal.push(nx !== 0 || ny !== 0 || nz !== 0);
-    this.col.push(this.r, this.g, this.b); this.mat.push(this.rough, this.metal);
+    this.col.push(this.r, this.g, this.b); this.mat.push(this.rough, this.metal); this.pat.push(this.patId, this.patScale); this.col2.push(this.r2, this.g2, this.b2);
     let sum = 0; for (let k = 1; k < w.length; k += 2) sum += w[k]; if (sum <= 0) sum = 1;
     for (let k = 0; k < 4; k++) { const has = k * 2 < w.length; this.si.push(has ? w[k * 2] : 0); this.sw.push(has ? w[k * 2 + 1] / sum : 0); }
     this.tags.push(this.tag);
@@ -98,6 +103,8 @@ export class MeshBuilder {
     const pos = new Float32Array(this.pos); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3));
     g.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(this.mat), 2));
+    g.setAttribute('aPat', new THREE.BufferAttribute(new Float32Array(this.pat), 2));
+    g.setAttribute('aCol2', new THREE.BufferAttribute(new Float32Array(this.col2), 3));
     g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(this.si), 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(this.sw), 4));
     g.setIndex(this.idx);

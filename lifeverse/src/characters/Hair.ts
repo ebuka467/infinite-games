@@ -31,7 +31,10 @@ export function buildHair(hb: MeshBuilder, app: Appearance, m: Measure, H: THREE
       case 'curly': return 0.02 + 0.012 * side + 0.012 * bumps(th, ph, 2.2);
       case 'afro': return 0.06 + 0.02 * side + 0.009 * bumps(th, ph, 1.6);
       case 'bob': case 'long': case 'wavy': case 'pigtails': case 'ponytail': case 'bun': return 0.012 + 0.009 * side + (style === 'wavy' || style === 'pigtails' ? 0.004 * bumps(th, ph, 1.8) : 0.001 * bumps(th, ph));
-      case 'braids': return 0.009 + 0.004 * Math.abs(Math.sin(th * 9 + ph * 2)) + 0.003 * side;
+      case 'braids': case 'box-braids': return 0.009 + 0.004 * Math.abs(Math.sin(th * 9 + ph * 2)) + 0.003 * side;
+      case 'cornrows': { const x = Math.sin(th) * Math.cos(ph); const ridge = 0.5 + 0.5 * Math.cos(x * 26 + Math.sin(ph * 2) * 0.4); return 0.003 + 0.0075 * Math.pow(ridge, 1.6); }
+      case 'twists': return 0.012 + 0.009 * Math.pow(bumps(th, ph, 3.4), 1.4) + 0.004 * side;
+      case 'puff': return 0.012 + 0.006 * side + 0.003 * bumps(th, ph, 2.0);
       case 'locs': return 0.016 + 0.006 * bumps(th, ph, 2.5) + 0.006 * side;
       case 'mohawk': return 0.003 + (Math.abs(Math.sin(th)) < 0.1 ? 0.065 * smooth(0.0, 0.3, ph) : 0);
       case 'undercut': return 0.003 + 0.03 * smooth(0.4, 0.6, ph) * (0.55 + 0.45 * (1 - Math.cos(th)) / 2);
@@ -53,7 +56,22 @@ export function buildHair(hb: MeshBuilder, app: Appearance, m: Measure, H: THREE
     }
     case 'bun': { const c = at(Math.PI, 0.55, 0.032); hb.sphere(c.x, c.y, c.z, 0.043, W(head), 10, 7, 1, 0.9, 1); hb.color(color.clone().multiplyScalar(0.5)); hb.sphere(c.x, c.y, c.z + 0.0, 0.045, W(head), 8, 1, 1, 0.12, 1); hb.color(color); break; }
     case 'pigtails': for (const s of [-1, 1]) { const base = at(s * 1.85, 0.12, 0.012); const pts = [base, base.clone().add(new THREE.Vector3(s * 0.03, -0.005, -0.01)), base.clone().add(new THREE.Vector3(s * 0.045, -0.06, -0.012)), base.clone().add(new THREE.Vector3(s * 0.04, -0.12, -0.01)), base.clone().add(new THREE.Vector3(s * 0.03, -0.16, -0.005))]; strand(hb, pts, [0.026, 0.028, 0.024, 0.018, 0.01], W(head), color, 0); hb.color(color.clone().multiplyScalar(0.45)); tie(hb, pts[0], pts[1], 0.03, W(head)); hb.color(color); } break;
-    case 'braids': for (let k = 0; k < 7; k++) { const th = Math.PI + (k - 3) * 0.42; const base = at(th, -0.02, 0.008); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const pts = [base, base.clone().addScaledVector(out, 0.012).add(new THREE.Vector3(0, -0.05, 0)), base.clone().addScaledVector(out, 0.02).add(new THREE.Vector3(0, -0.11, 0)), base.clone().addScaledVector(out, 0.024).add(new THREE.Vector3(0, -0.17, 0)), base.clone().addScaledVector(out, 0.022).add(new THREE.Vector3(0, -0.22, 0))]; strand(hb, pts, [0.012, 0.013, 0.012, 0.011, 0.007], W(head), color, 0.0035); } break;
+    case 'braids': for (let k = 0; k < 9; k++) { const th = Math.PI + (k - 4) * 0.36; const base = at(th, -0.02, 0.008); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const pts = [base, base.clone().addScaledVector(out, 0.012).add(new THREE.Vector3(0, -0.05, 0)), base.clone().addScaledVector(out, 0.02).add(new THREE.Vector3(0, -0.11, 0)), base.clone().addScaledVector(out, 0.024).add(new THREE.Vector3(0, -0.17, 0)), base.clone().addScaledVector(out, 0.022).add(new THREE.Vector3(0, -0.22, 0))]; strand(hb, pts, [0.012, 0.013, 0.012, 0.011, 0.007], W(head), color, 0.0035); } break;
+    case 'box-braids': { // long box braids all round the head, falling past the shoulders (a loose few in front of the ears)
+      for (let k = 0; k < 16; k++) {
+        const th = 0.7 + (k / 15) * (TAU - 1.4); const ph = 0.02 + 0.05 * Math.sin(k * 2.1); const base = at(th, ph, 0.012); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th));
+        const len = 0.3 + 0.05 * (0.5 + 0.5 * Math.sin(k * 1.3)); const sway = 0.01 * Math.sin(k * 2.7);
+        const pts = [base, base.clone().addScaledVector(out, 0.012).add(new THREE.Vector3(sway, -len * 0.25, 0)), base.clone().addScaledVector(out, 0.02).add(new THREE.Vector3(sway * 1.6, -len * 0.55, 0)), base.clone().addScaledVector(out, 0.022).add(new THREE.Vector3(sway, -len * 0.8, 0)), base.clone().addScaledVector(out, 0.018).add(new THREE.Vector3(0, -len, 0))];
+        const wt: Weights = W(head, 0.7, chest, 0.3); strand(hb, pts, [0.0095, 0.01, 0.0095, 0.009, 0.006], wt, color, 0.003);
+      }
+      break;
+    }
+    case 'cornrows': { // rows gathered into short braids at the nape
+      for (let k = 0; k < 6; k++) { const th = Math.PI + (k - 2.5) * 0.3; const base = at(th, -0.1, 0.006); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const pts = [base, base.clone().addScaledVector(out, 0.01).add(new THREE.Vector3(0, -0.04, 0)), base.clone().addScaledVector(out, 0.014).add(new THREE.Vector3(0, -0.085, 0))]; strand(hb, pts, [0.009, 0.009, 0.005], W(head), color, 0.003); }
+      break;
+    }
+    case 'puff': { const c = at(Math.PI, 0.62, 0.05); hb.sphere(c.x, c.y + 0.015, c.z, 0.062, W(head), 12, 8, 1.05, 0.95, 1); hb.color(color.clone().multiplyScalar(0.5)); hb.sphere(c.x, c.y - 0.02, c.z + 0.02, 0.04, W(head), 8, 1, 1.1, 0.14, 1.1); hb.color(color); break; }
+    case 'twists': for (let k = 0; k < 22; k++) { const th = (k / 22) * TAU + 0.1 * Math.sin(k * 5.3); const ph = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(k * 2.9)); if (ph < 0.3 && Math.cos(th) > 0.5) continue; const base = at(th, ph, 0.014); skullNormal(hp, th, ph, n); const dir = n.clone(); const tilt = new THREE.Vector3(Math.sin(k * 1.7) * 0.5, -0.4, Math.cos(k * 2.3) * 0.5); const pts = [base, base.clone().addScaledVector(dir, 0.018).addScaledVector(tilt, 0.012), base.clone().addScaledVector(dir, 0.028).addScaledVector(tilt, 0.03)]; strand(hb, pts, [0.008, 0.008, 0.005], W(head), color, 0.002); } break;
     case 'locs': for (let k = 0; k < 14; k++) { const th = 0.95 + (k / 13) * (TAU - 1.9); const base = at(th, 0.04 + 0.04 * Math.sin(k * 2.3), 0.012); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const len = 0.17 + 0.06 * (0.5 + 0.5 * Math.sin(k * 1.7)); const sway = 0.012 * Math.sin(k * 3.1); const pts = [base, base.clone().addScaledVector(out, 0.01).add(new THREE.Vector3(sway, -len * 0.3, 0)), base.clone().addScaledVector(out, 0.016).add(new THREE.Vector3(sway * 1.5, -len * 0.65, 0)), base.clone().addScaledVector(out, 0.014).add(new THREE.Vector3(sway, -len, 0))]; strand(hb, pts, [0.011, 0.011, 0.01, 0.007], W(head), color, 0.002); } break;
   }
 }

@@ -74,8 +74,8 @@ export const JOINT: Record<BoneName, THREE.Vector3> = (() => {
 export const BONE_INDEX_OF: Record<BoneName, number> = Object.fromEntries(BONES.map((b, i) => [b, i])) as Record<BoneName, number>;
 
 export type AgeStage = 'toddler' | 'child' | 'teen' | 'adult' | 'elder';
-export type HairStyle = 'none' | 'buzz' | 'fade' | 'short' | 'side-part' | 'curly' | 'afro' | 'bob' | 'long' | 'ponytail' | 'bun' | 'braids' | 'mohawk' | 'undercut' | 'pigtails' | 'wavy' | 'locs';
-export const HAIR_STYLES: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'curly', 'afro', 'bob', 'long', 'ponytail', 'bun', 'braids', 'mohawk', 'undercut', 'pigtails', 'wavy', 'locs'];
+export type HairStyle = 'none' | 'buzz' | 'fade' | 'short' | 'side-part' | 'curly' | 'afro' | 'bob' | 'long' | 'ponytail' | 'bun' | 'braids' | 'mohawk' | 'undercut' | 'pigtails' | 'wavy' | 'locs' | 'cornrows' | 'twists' | 'box-braids' | 'puff';
+export const HAIR_STYLES: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'curly', 'afro', 'bob', 'long', 'ponytail', 'bun', 'braids', 'mohawk', 'undercut', 'pigtails', 'wavy', 'locs', 'cornrows', 'twists', 'box-braids', 'puff'];
 export type HeadShape = 'oval' | 'square' | 'round' | 'long' | 'heart' | 'diamond';
 export type FacialHair = 'none' | 'stubble' | 'moustache' | 'goatee' | 'beard' | 'full-beard';
 
@@ -90,16 +90,24 @@ export interface Appearance {
   top?: string; bottom?: string; shoes?: string; hat?: string; glasses?: string; accessory?: string;
 }
 
-export const SKIN_TONES = ['#f6dcc5', '#f1c9a5', '#e8b58b', '#d9a06f', '#c4875a', '#a86a43', '#8d5a3b', '#6f4530', '#55351f', '#f3d2bd', '#e6bc9b', '#b97a53'];
-export const HAIR_COLORS = ['#1a1412', '#2e211b', '#4a3222', '#6b4a2e', '#8c5a3a', '#b5774b', '#d4a35a', '#e8c98a', '#f1e3c0', '#8a8a8a', '#d8d8d8', '#b23a3a', '#e05a9a', '#3a7bd5', '#2a9d8f', '#8e44ad'];
-export const EYE_COLORS = ['#3b2314', '#5a3b22', '#7a5a2a', '#2f6b3f', '#3b6e8f', '#6a8caf', '#8a8a8a', '#1e1e1e'];
+/** Lagos census: deep browns and ebony dominate, with a few lighter and mixed tones (uniform picks → the list is the distribution) */
+export const SKIN_TONES = ['#5a3a28', '#4a2c1d', '#6b4530', '#3f2418', '#7a4e34', '#55351f', '#8a5a3c', '#45291b', '#6f4a33', '#362016', '#9b6a47', '#5c3b27', '#b07a55', '#7e5236', '#c99370', '#e8b58b'];
+/** natural hair colours first (black and near-black dominate), then greys and dyes */
+export const HAIR_COLORS = ['#141010', '#1a1412', '#1f1715', '#2e211b', '#3a2a20', '#4a3222', '#6b4a2e', '#8c5a3a', '#b5774b', '#d4a35a', '#e8c98a', '#8a8a8a', '#d8d8d8', '#b23a3a', '#e05a9a', '#3a7bd5', '#8e44ad'];
+export const EYE_COLORS = ['#2a1a10', '#3b2314', '#1e1510', '#4a2c18', '#5a3b22', '#1e1e1e', '#2f6b3f', '#6a8caf'];
+/** natural lip tint for a skin tone (darker skin → deeper, more muted lips) */
+export function naturalLips(skin: string): string {
+  const c = new THREE.Color(skin); const l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+  return l > 0.5 ? '#b5675a' : l > 0.3 ? '#8f4f46' : l > 0.15 ? '#6e3a35' : '#4e2a28';
+}
 
 export const AGE_SCALE: Record<AgeStage, number> = { toddler: 0.48, child: 0.66, teen: 0.88, adult: 1, elder: 0.97 };
 /** children keep the bigger-head proportions of the art direction */
 const HEAD_SCALE: Record<AgeStage, number> = { toddler: 1.22, child: 1.12, teen: 1.03, adult: 1, elder: 1 };
 
 export function defaultAppearance(seedColor = 0): Appearance {
-  return { skin: SKIN_TONES[seedColor % SKIN_TONES.length], age: 'adult', height: 1, build: 1, head: 'oval', hair: 'short', hairColor: HAIR_COLORS[2], eyeColor: EYE_COLORS[0], browWeight: 0.5, facialHair: 'none', lips: '#b5675a', frame: 0.5, top: 'tee-teal', bottom: 'jeans-indigo', shoes: 'sneakers-white' };
+  const skin = SKIN_TONES[seedColor % SKIN_TONES.length];
+  return { skin, age: 'adult', height: 1, build: 1, head: 'oval', hair: 'short', hairColor: HAIR_COLORS[1], eyeColor: EYE_COLORS[0], browWeight: 0.5, facialHair: 'none', lips: naturalLips(skin), frame: 0.5, top: 'tee-teal', bottom: 'jeans-indigo', shoes: 'sneakers-white' };
 }
 
 export interface CharacterModel {
@@ -187,9 +195,15 @@ export function occupationOutfit(family: string, title: string | undefined, femi
     case 'garage': case 'fuel': return { top: pick(['overalls-navy', 'overalls-grey', 'overalls-rust']), bottom: undefined, shoes: pick(['boots-black', 'boots-brown']), accessory: r() < 0.6 ? 'toolbelt-black' : undefined, hat: r() < 0.3 ? 'cap-navy' : undefined };
     case 'cafe': case 'bakery': return { top: pick(['apron-flour', 'apron-espresso']), bottom: pick(['jeans-indigo', 'chinos-khaki', 'jeans-black']), shoes: pick(['sneakers-black', 'sneakers-white']), hat: family === 'bakery' && r() < 0.4 ? 'chefhat-white' : undefined };
     case 'restaurant': case 'izakaya': if (t.includes('chef')) return { top: pick(['chef-classic', 'chef-black']), bottom: 'slacks-black', shoes: 'oxfords-black', hat: 'chefhat-white' }; return { top: pick(['apron-espresso', 'apron-ramen-red', 'shirt-white']), bottom: 'slacks-black', shoes: 'oxfords-black' };
-    case 'shop': case 'supermarket': case 'market': return { top: pick(['storeapron-forest', 'storeapron-navy', 'storeapron-cherry']), bottom: pick(['chinos-khaki', 'jeans-indigo', 'chinos-navy']), shoes: pick(['sneakers-white', 'sneakers-black']) };
+    case 'market':
+      if (feminine) return { top: pick(['buba-royal-gold', 'buba-orange-navy', 'buba-emerald-sun', 'buba-fuchsia-white', 'ankara-teal-orange', 'ankara-purple-lime']), bottom: pick(['wrapper-royal-gold', 'wrapper-orange-navy', 'wrapper-emerald-sun', 'wrapper-indigo-adire', 'wrapper-kente']), shoes: pick(['slides-black', 'sandals-tan', 'slides-blue']), hat: r() < 0.7 ? pick(['headscarf-terracotta', 'headscarf-indigo', 'headscarf-emerald', 'gele-orange']) : undefined };
+      return { top: pick(['tee-orange', 'tee-sunflower', 'dashiki-orange-black', 'stripetee-navy-white', 'tank-teal', 'checkshirt-blue']), bottom: pick(['jeans-indigo', 'shorts-navy', 'chinos-khaki', 'ankarapants-royal-gold']), shoes: pick(['slides-black', 'sandals-black', 'sneakers-white']), hat: r() < 0.3 ? pick(['cap-royal', 'kufi-white']) : undefined };
+    case 'shop': case 'supermarket': return { top: pick(['storeapron-forest', 'storeapron-navy', 'storeapron-cherry']), bottom: pick(['chinos-khaki', 'jeans-indigo', 'chinos-navy', 'ankarapants-orange-navy']), shoes: pick(['sneakers-white', 'sneakers-black', 'slides-black']) };
+    case 'traffic': case 'lastma': return { top: 'lasmavest-traffic', bottom: 'workpants-navy', shoes: 'boots-black', hat: r() < 0.7 ? 'cap-wine' : undefined };
+    case 'transport': case 'bus': case 'danfo': case 'keke': case 'okada': return { top: pick(['tee-sunflower', 'tee-black', 'stripetee-black-yellow', 'polo-navy', 'tank-coral']), bottom: pick(['jeans-indigo', 'chinos-khaki', 'joggers-black']), shoes: pick(['slides-black', 'sneakers-black']), hat: family === 'okada' ? pick(['helmet-black', 'helmet-red']) : r() < 0.4 ? 'cap-black' : undefined };
     case 'office': case 'office-tower': case 'bank': case 'courthouse': case 'capitol': case 'hall': case 'hotel': case 'dealer': {
       const formal = r() < 0.55;
+      if (r() < 0.22) return feminine ? { top: pick(['ankara-royal-gold', 'ankara-fuchsia-white', 'ankaradress-indigo-adire', 'ankaradress-teal-orange']), bottom: pick(['slacks-black', 'skirt-black', 'wrapper-indigo-adire']), shoes: pick(['heels-black', 'sandals-black']), accessory: r() < 0.5 ? 'lanyard-blue' : 'bag-black' } : { top: pick(['kaftan-white', 'kaftan-sky', 'kaftan-grey', 'kaftan-royal', 'kaftan-black']), bottom: undefined, shoes: pick(['oxfords-black', 'oxfords-brown']), hat: r() < 0.4 ? pick(['fila-navy', 'kufi-white']) : undefined, accessory: r() < 0.4 ? 'watch-gold' : undefined };
       if (feminine && r() < 0.5) return { top: formal ? pick(['blazer-midnight', 'blazer-black', 'blazer-oxblood']) : 'shirt-white', bottom: pick(['skirt-black', 'skirt-midnight', 'slacks-graphite']), shoes: pick(['heels-black', 'oxfords-black', 'heels-nude']), glasses: r() < 0.3 ? 'squareglasses-black' : undefined, accessory: r() < 0.4 ? 'bag-black' : undefined };
       return { top: formal ? pick(['suit-midnight', 'suit-black', 'suit-graphite']) : pick(['shirt-white', 'shirt-forest', 'shirt-ivory']), bottom: pick(['slacks-midnight', 'slacks-black', 'slacks-graphite']), shoes: pick(['oxfords-black', 'oxfords-brown']), glasses: r() < 0.3 ? 'squareglasses-black' : undefined, accessory: r() < 0.4 ? 'watch-steel' : undefined };
     }
@@ -197,7 +211,9 @@ export function occupationOutfit(family: string, title: string | undefined, femi
     case 'terminal': return { top: t.includes('pilot') ? 'pilot-navy' : 'blazer-midnight', bottom: 'slacks-midnight', shoes: 'oxfords-black', accessory: undefined };
     case 'farm': return { top: pick(['farm-red-check', 'farm-green-check', 'farm-blue-check']), bottom: pick(['jeans-indigo', 'jeans-sand']), shoes: pick(['wellies-green', 'boots-brown']), hat: r() < 0.5 ? pick(['cowboy-brown', 'straw-natural']) : undefined };
     case 'club': return t.includes('bouncer') ? { top: 'suit-black', bottom: 'slacks-black', shoes: 'oxfords-black', glasses: 'shades-black' } : { top: 'shirt-white', bottom: 'slacks-black', shoes: 'oxfords-black' };
-    case 'church': return { top: 'suit-black', bottom: 'slacks-black', shoes: 'oxfords-black' };
+    case 'church': case 'mosque':
+      if (feminine) return { top: pick(['ankaradress-royal-gold', 'ankaradress-fuchsia-white', 'ankaradress-emerald-sun', 'buba-royal-gold', 'buba-wine']), bottom: r() < 0.5 ? pick(['wrapper-royal-gold', 'wrapper-kente', 'wrapper-fuchsia-white']) : undefined, shoes: pick(['heels-gold', 'heels-black', 'sandals-tan']), hat: pick(['gele-gold', 'gele-royal', 'gele-fuchsia', 'gele-emerald', 'gele-wine']), accessory: r() < 0.5 ? 'beads-coral' : undefined };
+      return { top: pick(['agbada-white', 'agbada-royal', 'agbada-wine', 'kaftan-white', 'kaftan-sky', 'kaftan-emerald', 'suit-black']), bottom: undefined, shoes: pick(['oxfords-black', 'oxfords-brown', 'sandals-black']), hat: r() < 0.7 ? pick(['fila-navy', 'fila-wine', 'fila-gold', 'kufi-white']) : undefined, accessory: r() < 0.3 ? 'beads-coral' : undefined };
   }
   return null;
 }
@@ -220,23 +236,27 @@ export function dressForJob(app: Appearance, family: string, title?: string, fem
 export function randomAppearance(rng: { next(): number; pick<T>(a: T[]): T; chance(p: number): boolean; int(a: number, b: number): number }, age: AgeStage = 'adult', style: OutfitStyle = 'casual', feminine = rng.chance(0.5), occupation?: { family: string; title?: string }): Appearance {
   const ageKey = age === 'toddler' ? 'child' : age;
   // dresses, skirts, heels and kimonos are drawn far more often for feminine looks (never forbidden — anyone may wear anything in the shop)
-  const fits = (i: ClothingItem) => feminine || !(i.length === 'dress' || i.length === 'skirt' || i.heels || i.design === 'gown');
+  const fits = (i: ClothingItem) => (feminine || !(i.length === 'dress' || i.length === 'skirt' || i.heels || i.design === 'gown')) && (!feminine || !i.tags.includes('masc'));
   const pickSlot = (slot: string, prefer: string[]) => {
     const pool = WARDROBE.filter((i) => i.slot === slot && i.ages.includes(ageKey as never) && fits(i) && (i.tags.some((t) => prefer.includes(t))));
     const any = WARDROBE.filter((i) => i.slot === slot && i.ages.includes(ageKey as never) && fits(i) && !i.tags.includes('police') && !i.tags.includes('uniform'));
     return (pool.length ? rng.pick(pool) : rng.pick(any)).id;
   };
-  const prefer = style === 'casual' ? ['casual', 'street', 'summer'] : style === 'smart' ? ['smart', 'work'] : style === 'formal' ? ['formal'] : style === 'work' ? ['work'] : style === 'sport' ? ['sport'] : style === 'street' ? ['street', 'casual'] : style === 'school' ? ['school'] : ['uniform'];
-  const femHair: HairStyle[] = ['bob', 'long', 'ponytail', 'bun', 'braids', 'wavy', 'pigtails', 'curly', 'afro', 'locs', 'short'];
-  const mascHair: HairStyle[] = ['short', 'buzz', 'side-part', 'curly', 'afro', 'undercut', 'mohawk', 'locs', 'none', 'wavy'];
-  const hair = age === 'toddler' ? rng.pick<HairStyle>(['short', 'curly', 'pigtails', 'buzz']) : rng.pick(feminine ? femHair : mascHair);
+  const prefer = style === 'casual' ? ['casual', 'street', 'summer'] : style === 'smart' ? ['smart', 'work', 'trad'] : style === 'formal' ? ['formal', 'trad'] : style === 'work' ? ['work'] : style === 'sport' ? ['sport'] : style === 'street' ? ['street', 'casual'] : style === 'school' ? ['school'] : ['uniform'];
+  // Lagos streets: braids, cornrows, locs, afros, buns and low cuts dominate (repeats weight the uniform pick)
+  const femHair: HairStyle[] = ['braids', 'braids', 'box-braids', 'box-braids', 'cornrows', 'cornrows', 'twists', 'locs', 'afro', 'afro', 'puff', 'bun', 'bun', 'ponytail', 'ponytail', 'curly', 'buzz', 'long', 'bob', 'wavy', 'short'];
+  const mascHair: HairStyle[] = ['buzz', 'buzz', 'buzz', 'fade', 'fade', 'fade', 'short', 'short', 'twists', 'twists', 'cornrows', 'curly', 'afro', 'locs', 'locs', 'none', 'none', 'undercut', 'side-part', 'wavy'];
+  const hair = age === 'toddler' ? rng.pick<HairStyle>(['short', 'curly', 'puff', 'buzz']) : rng.pick(feminine ? femHair : mascHair);
   const app: Appearance = {
     skin: rng.pick(SKIN_TONES), age, height: 0.92 + rng.next() * 0.16, build: 0.9 + rng.next() * 0.25,
-    head: rng.pick<HeadShape>(['oval', 'square', 'round', 'long', 'heart', 'diamond']), hair, hairColor: age === 'elder' ? rng.pick(['#8a8a8a', '#d8d8d8', '#f1e3c0']) : rng.pick(HAIR_COLORS.slice(0, 11)),
+    head: rng.pick<HeadShape>(['oval', 'square', 'round', 'long', 'heart', 'diamond']), hair, hairColor: age === 'elder' ? rng.pick(['#8a8a8a', '#d8d8d8', '#4a4a4a', '#2e211b']) : rng.pick(HAIR_COLORS.slice(0, 11)),
     eyeColor: rng.pick(EYE_COLORS), browWeight: rng.next(), facialHair: !feminine && age !== 'child' && age !== 'teen' && age !== 'toddler' && rng.chance(0.4) ? rng.pick<FacialHair>(['stubble', 'moustache', 'goatee', 'beard', 'full-beard']) : 'none',
-    lips: feminine && rng.chance(0.5) ? rng.pick(['#c1121f', '#b5675a', '#e5989b', '#8d3b4a']) : '#b5675a', eyeShape: rng.pick(['wide', 'narrow', 'almond']),
+    lips: feminine && rng.chance(0.5) ? rng.pick(['#c1121f', '#b5675a', '#e5989b', '#8d3b4a', '#5e2a2f', '#a0463f']) : '', eyeShape: rng.pick(['wide', 'narrow', 'almond']),
     top: pickSlot('top', prefer), bottom: pickSlot('bottom', prefer), shoes: pickSlot('shoes', prefer)
   };
+  if (!app.lips) app.lips = naturalLips(app.skin);
+  // dyed hair is rare and mostly a brown or blonde; natural hair on dark skin stays near-black
+  if (age !== 'elder') { const hi = HAIR_COLORS.indexOf(app.hairColor); if (hi > 5) app.hairColor = HAIR_COLORS[(hi * 7) % 4]; }
   const topItem = itemById(app.top); if (topItem?.length === 'dress' || topItem?.length === 'long') app.bottom = undefined;
   if (rng.chance(0.25)) app.hat = pickSlot('hat', prefer);
   if (rng.chance(0.2)) app.glasses = pickSlot('glasses', ['smart', 'casual', 'work']);
@@ -248,6 +268,10 @@ export function randomAppearance(rng: { next(): number; pick<T>(a: T[]): T; chan
   if (age === 'elder') { if (r() < 0.45 && !feminine) app.hair = r() < 0.5 ? 'none' : 'buzz'; app.frame = Math.min(1, app.frame + 0.05); }
   if (!feminine && r() < 0.22 && hair === 'short') app.hair = 'fade';
   if (feminine && hair === 'short' && r() < 0.5) app.hair = 'bob';
+  // a dyed-brown ombré on braids/locs and the occasional bold colour read as Lagos salon work, not a default
+  if (feminine && (app.hair === 'braids' || app.hair === 'box-braids' || app.hair === 'locs' || app.hair === 'twists') && r() < 0.18) app.hairColor = r() < 0.6 ? '#8c5a3a' : r() < 0.5 ? '#b23a3a' : '#d4a35a';
+  // casual street wear often means a headscarf or cap and a bright print
+  if (style === 'casual' && age !== 'toddler' && age !== 'child' && !app.hat && r() < (feminine ? 0.18 : 0.1)) app.hat = feminine ? (r() < 0.75 ? 'headscarf-terracotta' : 'gele-orange') : r() < 0.5 ? 'kufi-white' : 'cap-black';
   if (occupation) {
     const set = occupationOutfit(occupation.family, occupation.title, feminine, r);
     if (set) { app.top = set.top ?? app.top; app.bottom = set.bottom; app.shoes = set.shoes ?? app.shoes; app.hat = set.hat; app.glasses = set.glasses ?? (r() < 0.15 ? app.glasses : undefined); app.accessory = set.accessory; }

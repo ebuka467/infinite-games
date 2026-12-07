@@ -21,17 +21,19 @@ export interface CustomizerOptions {
   onDone: (app: Appearance, name: string, purchases: ClothingItem[]) => void; onCancel?: () => void;
 }
 
-const HAIRS: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'undercut', 'curly', 'wavy', 'afro', 'locs', 'braids', 'bob', 'long', 'ponytail', 'bun', 'pigtails', 'mohawk'];
+const HAIRS: HairStyle[] = ['braids', 'box-braids', 'cornrows', 'twists', 'locs', 'afro', 'puff', 'bun', 'ponytail', 'buzz', 'fade', 'none', 'short', 'curly', 'long', 'bob', 'wavy', 'side-part', 'undercut', 'pigtails', 'mohawk'];
 const MOODS: Expression[] = ['neutral', 'happy', 'smiling', 'laughing', 'sad', 'angry', 'surprised', 'tired'];
 const HEADS: HeadShape[] = ['oval', 'square', 'round', 'long', 'heart', 'diamond'];
 const BEARDS: FacialHair[] = ['none', 'stubble', 'moustache', 'goatee', 'beard', 'full-beard'];
 const PRESETS: { name: string; app: Partial<Appearance> }[] = [
-  { name: 'Classic', app: { hair: 'short', hairColor: '#2e211b', skin: '#e8b58b', top: 'tee-teal', bottom: 'jeans-indigo', shoes: 'sneakers-white' } },
-  { name: 'Smart', app: { hair: 'side-part', hairColor: '#1a1412', skin: '#d9a06f', top: 'shirt-white', bottom: 'chinos-navy', shoes: 'oxfords-brown' } },
-  { name: 'Coastal', app: { hair: 'wavy', hairColor: '#d4a35a', skin: '#f1c9a5', top: 'dress-coral', bottom: undefined, shoes: 'sandals-tan', hat: 'straw-natural' } },
-  { name: 'Street', app: { hair: 'undercut', hairColor: '#1a1412', skin: '#8d5a3b', top: 'hoodie-charcoal', bottom: 'joggers-black', shoes: 'runners-volt', accessory: 'headphones-black' } },
-  { name: 'Braids', app: { hair: 'braids', hairColor: '#1a1412', skin: '#6f4530', top: 'graphic-sunset', bottom: 'skirt-mustard', shoes: 'sneakers-red' } },
-  { name: 'Farmer', app: { hair: 'bun', hairColor: '#8c5a3a', skin: '#c4875a', top: 'farm-red-check', bottom: 'jeans-stonewash', shoes: 'wellies-green', hat: 'cowboy-straw' } }
+  { name: 'Yaba', app: { hair: 'fade', hairColor: '#141010', skin: '#4a2c1d', top: 'tee-orange', bottom: 'shorts-navy', shoes: 'sneakers-white' } },
+  { name: 'Braids', app: { hair: 'box-braids', hairColor: '#1a1412', skin: '#5a3a28', top: 'ankara-royal-gold', bottom: 'jeans-indigo', shoes: 'sandals-tan' } },
+  { name: 'Owambe', app: { hair: 'bun', hairColor: '#141010', skin: '#6b4530', top: 'ankaradress-fuchsia-white', bottom: undefined, shoes: 'heels-gold', hat: 'gele-gold', accessory: 'beads-coral' } },
+  { name: 'Senator', app: { hair: 'buzz', hairColor: '#141010', skin: '#3f2418', top: 'kaftan-white', bottom: undefined, shoes: 'oxfords-black', hat: 'fila-navy', accessory: 'watch-gold' } },
+  { name: 'Street', app: { hair: 'twists', hairColor: '#1a1412', skin: '#7a4e34', top: 'hoodie-black', bottom: 'joggers-black', shoes: 'runners-volt', accessory: 'headphones-black' } },
+  { name: 'Market', app: { hair: 'cornrows', hairColor: '#1a1412', skin: '#55351f', top: 'buba-orange-navy', bottom: 'wrapper-orange-navy', shoes: 'slides-black', hat: 'headscarf-terracotta' } },
+  { name: 'Smart', app: { hair: 'short', hairColor: '#1f1715', skin: '#8a5a3c', top: 'shirt-white', bottom: 'chinos-navy', shoes: 'oxfords-brown' } },
+  { name: 'Coastal', app: { hair: 'wavy', hairColor: '#4a3222', skin: '#c99370', top: 'dress-coral', bottom: undefined, shoes: 'sandals-tan', hat: 'straw-natural' } }
 ];
 type Tab = 'body' | 'face' | 'hair' | 'clothes';
 

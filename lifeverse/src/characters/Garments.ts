@@ -10,6 +10,7 @@ import { MeshBuilder, W, type Weights } from './MeshBuilder';
 import { SURF } from './CharacterMaterial';
 import { box, taperedBox, cylinder, cone, sphere, merge, withColor, facet } from '../render/Geo';
 import { itemById, type ClothingItem } from './Wardrobe';
+import { patternIndex } from './Patterns';
 import { JOINT, type Appearance } from './Rig';
 import { torsoRing, torsoLevel, torsoWeights, armSpecs, legSpecs, footSpecs, tube, skull, skullNormal, EYE_TH, EYE_PH, HALF, B, SEG, smooth, lerp, type Measure, type RingSpec } from './Body';
 
@@ -21,7 +22,7 @@ export function dressCharacter(mb: MeshBuilder, hb: MeshBuilder, app: Appearance
   const top = itemById(app.top), bottom = itemById(app.bottom), shoes = itemById(app.shoes), hat = itemById(app.hat), glasses = itemById(app.glasses), acc = itemById(app.accessory);
   const topThick = top ? topThickness(top.design) : Infinity; const tucked = !top || (isTucked(top.design) && top.length !== 'dress');
   if (bottom) buildBottom(mb, bottom, m, tucked, tucked ? Infinity : topThick);
-  else if (top?.length === 'long') buildBottom(mb, { ...top, design: top.design === 'overalls' ? 'workpants' : 'joggers', length: 'long' }, m);
+  else if (top?.length === 'long') buildBottom(mb, { ...top, design: top.design === 'overalls' ? 'workpants' : top.design === 'kaftan' || top.design === 'agbada' ? 'sokoto' : 'joggers', length: 'long', pattern: undefined }, m);
   if (top) buildTop(mb, top, app, m);
   buildShoes(mb, shoes, app, m);
   if (hat) buildHat(hb, hat, m);
@@ -30,10 +31,10 @@ export function dressCharacter(mb: MeshBuilder, hb: MeshBuilder, app: Appearance
 }
 
 /* ───────────────────────── tops ───────────────────────── */
-function topThickness(d: string) { return d === 'sweater' || d === 'hoodie' || d === 'coat' || d === 'leather' || d === 'jacket' || d === 'onesie' ? 0.02 : d === 'blazer' || d === 'suit' || d === 'pilot' || d === 'school' || d === 'labcoat' || d === 'kimono' ? 0.017 : isTucked(d) ? 0.008 : 0.013; }
+function topThickness(d: string) { return d === 'agbada' ? 0.016 : d === 'sweater' || d === 'hoodie' || d === 'coat' || d === 'leather' || d === 'jacket' || d === 'onesie' ? 0.02 : d === 'buba' ? 0.022 : d === 'blazer' || d === 'suit' || d === 'pilot' || d === 'school' || d === 'labcoat' || d === 'kimono' || d === 'kaftan' ? 0.017 : isTucked(d) ? 0.008 : 0.013; }
 const LEVELS = [0.86, 0.9, 0.98, 1.04, 1.1, 1.17, 1.24, 1.31, 1.37, 1.43, 1.455, 1.475, 1.49];
 /** tops worn tucked into the waistband (the trousers' belt shows) */
-const TUCKED = new Set(['shirt', 'polo', 'police', 'pilot', 'farm', 'school', 'blouse']);
+const TUCKED = new Set(['shirt', 'polo', 'police', 'pilot', 'farm', 'school', 'blouse', 'checkshirt']);
 export const isTucked = (design: string | undefined) => !!design && TUCKED.has(design);
 
 interface TopOpts { hem: number; off: number; mat: readonly [number, number]; neck: 'crew' | 'v' | 'open' | 'high'; yoke?: number; openColor?: string; openDepth?: number; stripeEvery?: number; stripeColor?: string; print?: boolean; printColor?: string; reflect?: string; buttons?: boolean; buttonColor?: string }
@@ -122,6 +123,68 @@ function apron(mb: MeshBuilder, m: Measure, color: string, yTop: number, yBottom
 }
 function chestPocket(mb: MeshBuilder, m: Measure, color: string, x: number, y = 1.33) { const L = torsoLevel(m, y); mb.color(color).material(...SURF.cloth); mb.box(x, y, L.zOff + L.rz * Math.sqrt(1 - (x / (L.rx + 0.02)) ** 2) + 0.016, 0.07, 0.075, 0.008, torsoWeights(y, x)); }
 function epaulettes(mb: MeshBuilder, color: string) { mb.color(color).material(...SURF.cloth); for (const s of [-1, 1]) mb.addGeometry(withColor(box(0.09, 0.012, 0.04, color), color), W(B('chest'), 0.5, s > 0 ? B('clavicleL') : B('clavicleR'), 0.5), new THREE.Matrix4().makeTranslation(s * 0.15, 1.462, 0.0).multiply(new THREE.Matrix4().makeRotationZ(-s * 0.3))); }
+/** gold neck embroidery of a kaftan / agbada: a V of stitched bands around the neckline and down the chest; `offAt(y)` = cloth offset at that height */
+function embroidery(mb: MeshBuilder, m: Measure, color: string, offAt: (y: number) => number, wide = false) {
+  mb.color(color).material(...SURF.silk); const w = torsoWeights(1.4, 0);
+  const n = wide ? 4 : 3;
+  const bw = wide ? 0.014 : 0.008;
+  for (let k = 0; k < n; k++) {
+    const y0 = 1.47 - k * 0.012, y1 = 1.22 - k * 0.05;
+    const hw = 0.06 + k * (wide ? 0.024 : 0.016);
+    // follow the curve of the cloth: the robe is nearly flat across the chest (exponent 2.6), a kaftan is round
+    const zAt = (L: { zOff: number; rx: number; rz: number }, y: number, x: number) => { const t = Math.min(1, Math.abs(x) / (L.rx + offAt(y))); return L.zOff + (L.rz + offAt(y)) * Math.sqrt(Math.max(0, 1 - Math.pow(t, wide ? 2.6 : 2))) + 0.004; };
+    const N = 6; // segments down the chest: the band hugs the bulge instead of chording through it
+    for (const s of [-1, 1]) {
+      const inner: number[] = [], outer: number[] = [];
+      for (let j = 0; j <= N; j++) {
+        const t = j / N; const yi = lerp(y0, y1 + 0.012, t), yo = lerp(y0, y1, t); const xi = lerp(hw, 0, t), xo = lerp(hw + bw, 0.006, t);
+        inner.push(mb.vertex(s * xi, yi, zAt(torsoLevel(m, yi), yi, xi), w)); outer.push(mb.vertex(s * xo, yo, zAt(torsoLevel(m, yo), yo, xo), w));
+      }
+      for (let j = 0; j < N; j++) { if (s > 0) mb.quad(inner[j], inner[j + 1], outer[j + 1], outer[j]); else mb.quad(inner[j], outer[j], outer[j + 1], inner[j + 1]); } // wound to face forward (+z)
+    }
+  }
+  if (wide) { const L = torsoLevel(m, 1.47); const z = L.zOff + L.rz + offAt(1.47) + 0.005; mb.box(0, 1.475, z, 0.19, 0.014, 0.004, w); }
+}
+/** how far the agbada's outer robe stands off the body at height y (it hangs free below the hips) */
+const CAPE_Z = (y: number) => 0.018 + 0.012 * smooth(1.5, 1.3, y) + 0.05 * smooth(1.0, 0.5, y);
+/** weights for a sheet of cloth hanging from the shoulders past the hips */
+function robeWeights(y: number, x: number): Weights {
+  if (y >= 0.86) return torsoWeights(y, x * 0.4);
+  const t = Math.min(0.5, (0.86 - y) / 0.32); return W(B('hips'), 1 - t, x > 0 ? B('upperLegL') : B('upperLegR'), t);
+}
+/** agbada outer robe: two flat panels (front and back) hang from the shoulders to below the knee, wrap the torso and meet at the
+ *  open sides; the wide sleeves are folded back over the shoulders in a thick roll with a flap that hangs down the upper arm, so the
+ *  silhouette is broad at the shoulders and falls in soft vertical folds instead of standing out like a box */
+function agbadaRobe(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], thick: number) {
+  const ROWS = 14, COLS = 10; const yTop = 1.485, yHem = 0.42; const fold = shade(color, 0.93);
+  const shoulder = m.shoulderRx * 1.05;
+  const halfW = (y: number) => (y > 1.42 ? shoulder + 0.01 + (1.485 - y) * 1.4 : Math.min(0.36, shoulder + 0.1 + (1.42 - y) * 0.11));
+  mb.material(...mat);
+  for (const side of [1, -1] as const) {
+    const base = mb.count;
+    for (let r = 0; r <= ROWS; r++) for (let i = 0; i <= COLS; i++) {
+      const y = yTop + (yHem - yTop) * (r / ROWS); const hw = halfW(y); const x = (i / COLS - 0.5) * 2 * hw;
+      const L = torsoLevel(m, Math.max(0.82, y)); const off = thick + CAPE_Z(y); const RX = L.rx + off, RZ = L.rz + off;
+      const inside = Math.min(1, Math.abs(x) / RX); const beyond = Math.max(0, (Math.abs(x) - RX) / Math.max(0.02, hw - RX));
+      const body = RZ * Math.sqrt(Math.max(0, 1 - Math.pow(inside, 2.6))) + (side > 0 ? L.bust * 0.8 * (1 - inside) : 0); // flat across the chest, turning at the sides
+      // past the body the two panels stay apart far enough to hang over the upper arms, then pinch together at the open edge
+      const z = L.zOff + side * Math.max(body, 0.07 * Math.sqrt(Math.max(0, 1 - beyond * beyond)));
+      mb.color(i % 2 === 1 && r > 1 ? fold : color);
+      mb.vertex(x, y, z, robeWeights(y, x));
+    }
+    for (let r = 0; r < ROWS; r++) for (let i = 0; i < COLS; i++) { const a = base + r * (COLS + 1) + i, b = a + 1, c = a + COLS + 1, d = c + 1; if (side > 0) mb.quad(a, c, d, b); else mb.quad(a, b, d, c); }
+  }
+  // the folded sleeves: a roll of cloth along each shoulder reaching out past the arm, and a flap that hangs from it over the upper arm
+  mb.color(color);
+  for (const s of [-1, 1] as const) {
+    const w = W(B('chest'), 0.45, s > 0 ? B('clavicleL') : B('clavicleR'), 0.4, s > 0 ? B('upperArmL') : B('upperArmR'), 0.15);
+    mb.sphere(s * (shoulder + 0.01), 1.458, -0.005, 0.1, w, 10, 6, 1.3, 0.62, 0.95);
+    const x0 = s * (shoulder + 0.12), x1 = s * (shoulder + 0.1), yb = 1.44, ye = 1.14; const wf = W(s > 0 ? B('clavicleL') : B('clavicleR'), 0.5, s > 0 ? B('upperArmL') : B('upperArmR'), 0.5);
+    const a = mb.vertex(x0, yb, -0.1, w), b = mb.vertex(x0, yb, 0.1, w), c = mb.vertex(x1, ye, 0.085, wf), d = mb.vertex(x1, ye, -0.085, wf);
+    const a2 = mb.vertex(x0 - s * 0.03, yb, -0.1, w), b2 = mb.vertex(x0 - s * 0.03, yb, 0.1, w), c2 = mb.vertex(x1 - s * 0.03, ye, 0.085, wf), d2 = mb.vertex(x1 - s * 0.03, ye, -0.085, wf);
+    if (s > 0) { mb.quad(a, b, c, d); mb.quad(b2, a2, d2, c2); mb.quad(d, c, c2, d2); } else { mb.quad(b, a, d, c); mb.quad(a2, b2, c2, d2); mb.quad(c, d, d2, c2); }
+  }
+}
 function zipStrip(mb: MeshBuilder, m: Measure, color: string, yTop: number, yBottom: number, off: number) { mb.color(color).material(...SURF.metal); const n = 6; for (let i = 0; i <= n; i++) { const y = yBottom + (yTop - yBottom) * (i / n); const L = torsoLevel(m, y); mb.box(0, y, L.zOff + L.rz + off, 0.012, (yTop - yBottom) / n + 0.002, 0.004, torsoWeights(y, 0)); } }
 
 function buildTop(mb: MeshBuilder, top: ClothingItem, app: Appearance, m: Measure) {
@@ -130,15 +193,25 @@ function buildTop(mb: MeshBuilder, top: ClothingItem, app: Appearance, m: Measur
   const longSleeve = top.sleeves === 'long', shortSleeve = top.sleeves === 'short';
   const sleeveTo = longSleeve ? 0.9 : shortSleeve ? 0.3 : 0;
   const thick = topThickness(d);
-  const mat = d === 'leather' ? SURF.leather : d === 'sweater' || d === 'onesie' ? SURF.knit : d === 'raincoat' ? SURF.plastic : SURF.cloth;
+  const trad = d === 'kaftan' || d === 'agbada' || d === 'buba';
+  const mat = d === 'leather' ? SURF.leather : d === 'sweater' || d === 'onesie' ? SURF.knit : d === 'raincoat' ? SURF.plastic : d === 'agbada' || d === 'buba' ? SURF.silk : SURF.cloth;
   const openJacket = top.open === true || d === 'labcoat' || d === 'coat' || d === 'kimono';
-  const innerColor = d === 'hiviz' ? '#d9d9d6' : d === 'blazer' || d === 'suit' || d === 'labcoat' || d === 'school' || d === 'pilot' ? '#f4f4f2' : s2;
+  const innerColor = d === 'hiviz' || d === 'lasmavest' ? '#d9d9d6' : d === 'blazer' || d === 'suit' || d === 'labcoat' || d === 'school' || d === 'pilot' ? '#f4f4f2' : s2;
   const tucked = isTucked(d) && !dress && !!itemById(app.bottom);
-  const hem = tucked ? 0.98 : d === 'coat' || d === 'labcoat' || dress ? 0.86 : d === 'kimono' ? 0.86 : d === 'tank' ? 0.95 : d === 'blazer' || d === 'suit' || d === 'jacket' || d === 'leather' ? 0.9 : 0.93;
-  const neck: TopOpts['neck'] = openJacket ? 'open' : d === 'scrubs' || d === 'sweater' ? 'v' : d === 'tracktop' || d === 'raincoat' || d === 'hoodie' ? 'high' : 'crew';
+  const hem = tucked ? 0.98 : d === 'coat' || d === 'labcoat' || dress || trad ? 0.86 : d === 'kimono' ? 0.86 : d === 'tank' ? 0.95 : d === 'blazer' || d === 'suit' || d === 'jacket' || d === 'leather' ? 0.9 : d === 'dashiki' || d === 'ankara' ? 0.9 : 0.93;
+  const neck: TopOpts['neck'] = openJacket ? 'open' : d === 'scrubs' || d === 'sweater' || d === 'dashiki' || d === 'kaftan' ? 'v' : d === 'tracktop' || d === 'raincoat' || d === 'hoodie' ? 'high' : 'crew';
+  // printed fabric: the shader mixes primary → secondary through the pattern mask (rest-pose projection, so it bends with the cloth)
+  mb.pattern(patternIndex(top.pattern), s2, top.patternScale ?? (dress || trad ? 0.8 : 1));
   torsoGarment(mb, m, c, { hem, off: thick, mat, neck, yoke: sleeveTo > 0 ? 0.012 : 0.004, openColor: innerColor, openDepth: d === 'hiviz' ? 0.012 : 0.016, stripeEvery: d === 'farm' ? 2 : d === 'jersey' ? 3 : undefined, stripeColor: d === 'farm' ? s2 : d === 'jersey' ? s2 : undefined, print: d === 'graphic', printColor: s2, reflect: d === 'hiviz' ? s2 : undefined, buttons: d === 'shirt' || d === 'polo' || d === 'police' || d === 'farm' || d === 'chef' || d === 'school' || d === 'storeapron', buttonColor: d === 'chef' ? '#2b2b2b' : undefined });
   // sleeves (none for the hi-viz vest, the tank and the gown)
-  if (sleeveTo > 0) for (const side of ['L', 'R'] as const) sleeve(mb, m, side, sleeveTo, d === 'kimono' ? thick + 0.03 : thick, c, mat, d === 'tracktop' || d === 'jersey' ? s2 : undefined, d === 'shirt' || d === 'suit' || d === 'blazer' || d === 'pilot' || d === 'school' ? shade(c, 0.9) : d === 'sweater' || d === 'hoodie' || d === 'tracktop' ? shade(c, 0.82) : undefined);
+  if (d === 'agbada') { for (const side of ['L', 'R'] as const) sleeve(mb, m, side, 0.9, thick, c, mat); agbadaRobe(mb, m, c, mat, thick); }
+  else if (sleeveTo > 0) for (const side of ['L', 'R'] as const) sleeve(mb, m, side, sleeveTo, d === 'kimono' ? thick + 0.03 : d === 'buba' ? thick + 0.02 : thick, c, mat, d === 'tracktop' || d === 'jersey' ? s2 : undefined, d === 'shirt' || d === 'suit' || d === 'blazer' || d === 'pilot' || d === 'school' ? shade(c, 0.9) : d === 'sweater' || d === 'hoodie' || d === 'tracktop' ? shade(c, 0.82) : undefined);
+  mb.pattern(0);
+  // traditional wear: kaftan/agbada fall straight to the knee; the agbada adds gold neck embroidery
+  if (d === 'kaftan') { skirt(mb, m, c, mat, 0.52, 1.12, thick, 0.86); embroidery(mb, m, s2, () => thick); }
+  if (d === 'agbada') { skirt(mb, m, c, mat, 0.5, 1.1, thick, 0.86); embroidery(mb, m, s2, (y) => thick + CAPE_Z(y), true); }
+  if (d === 'buba') { skirt(mb, m, c, mat, 0.8, 1.18, thick, 0.86); }
+  if (d === 'lasmavest') { mb.color(s2).material(...SURF.cloth); for (const y of [1.05, 1.3]) tube(mb, [torsoRing(m, y - 0.03, thick + 0.003, s2), torsoRing(m, y + 0.03, thick + 0.003, s2)], SEG); }
   if (d === 'tank') { mb.color(c).material(...mat); for (const s of [-1, 1]) mb.box(s * 0.11, 1.46, -0.005, 0.03, 0.03, 0.09, W(B('chest'), 0.5, s > 0 ? B('clavicleL') : B('clavicleR'), 0.5)); }
   // details
   if (top.collar) collar(mb, m, d === 'chef' || d === 'labcoat' ? c : d === 'police' ? c : c, mat, d !== 'coat' && d !== 'labcoat', thick);
@@ -153,17 +226,18 @@ function buildTop(mb: MeshBuilder, top: ClothingItem, app: Appearance, m: Measur
   if (d === 'overalls') { apron(mb, m, c, 1.36, 1.0, m.chestRx * 0.7, 0.085, false); mb.color(c).material(...SURF.cloth); for (const s of [-1, 1]) mb.addGeometry(withColor(box(0.03, 0.26, 0.012, c), c), W(B('chest'), 0.7, s > 0 ? B('clavicleL') : B('clavicleR'), 0.3), new THREE.Matrix4().makeTranslation(s * 0.09, 1.42, torsoLevel(m, 1.42).zOff + torsoLevel(m, 1.42).rz + 0.01).multiply(new THREE.Matrix4().makeRotationX(-0.35))); }
   if (top.apron) apron(mb, m, s2, d === 'storeapron' ? 1.2 : 1.34, 0.58, 0.14, 0.1, true);
   if (top.belt) { mb.color('#3b2a1e').material(...SURF.leather); tube(mb, [torsoRing(m, 1.06, thick + 0.004, '#3b2a1e'), torsoRing(m, 1.1, thick + 0.004, '#3b2a1e')], SEG); }
-  if (dress) skirt(mb, m, c, mat, d === 'gown' ? 0.1 : 0.5, d === 'gown' ? 1.35 : 1.5, thick);
+  if (dress) { mb.pattern(patternIndex(top.pattern), s2, top.patternScale ?? 0.8); skirt(mb, m, c, mat, d === 'gown' ? 0.1 : d === 'ankaradress' ? 0.3 : 0.5, d === 'gown' ? 1.35 : d === 'ankaradress' ? 1.4 : 1.5, thick); mb.pattern(0); }
 }
 
 /* ───────────────────────── bottoms ───────────────────────── */
-function skirt(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], hemY: number, flare: number, off: number) {
+function skirt(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], hemY: number, flare: number, off: number, top = 1.0) {
   mb.color(color).material(...mat);
-  const specs: RingSpec[] = [torsoRing(m, 1.0, off, color, mat), torsoRing(m, 0.95, off, color, mat), torsoRing(m, 0.9, off + 0.002, color, mat)];
-  const L = torsoLevel(m, 0.9); const n = 5;
+  const specs: RingSpec[] = top >= 1.0 ? [torsoRing(m, 1.0, off, color, mat), torsoRing(m, 0.95, off, color, mat), torsoRing(m, 0.9, off + 0.002, color, mat)] : [torsoRing(m, top + 0.01, off, color, mat), torsoRing(m, top, off + 0.002, color, mat)];
+  const L = torsoLevel(m, 0.9); const n = hemY < 0.5 ? 7 : 5; const y0 = Math.min(0.88, top - 0.01);
   for (let i = 1; i <= n; i++) {
-    const t = i / n; const y = lerp(0.88, hemY, t); const k = 1 + (flare - 1) * Math.pow(t, 1.2);
-    const w = (_a: number, x: number): Weights => { const tt = Math.min(0.6, (0.88 - y) / 0.35); return [B('hips'), 1 - tt, x > 0 ? B('upperLegL') : B('upperLegR'), tt]; };
+    const t = i / n; const y = lerp(y0, hemY, t); const k = 1 + (flare - 1) * Math.pow(t, 1.2);
+    // long hems blend down the thighs onto the shins so a wrapper or kaftan follows the stride instead of hanging rigid
+    const w = (_a: number, x: number): Weights => { const leg = x > 0 ? 'L' : 'R'; const tt = Math.min(0.6, (0.88 - y) / 0.35); const shin = y < 0.5 ? Math.min(0.5, (0.5 - y) / 0.3) : 0; return shin > 0 ? [B('hips'), (1 - tt) * (1 - shin), B(`upperLeg${leg}`), tt * (1 - shin), B(`lowerLeg${leg}`), shin] : [B('hips'), 1 - tt, B(`upperLeg${leg}`), tt]; };
     specs.push({ c: [0, y, L.zOff * (1 - t)], rx: (L.rx + off) * k, rz: (L.rz + off) * k * (1 - 0.1 * t), w, color });
   }
   tube(mb, specs, SEG, { lipEnd: 0.012 });
@@ -171,10 +245,11 @@ function skirt(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number
 function buildBottom(mb: MeshBuilder, item: ClothingItem, m: Measure, beltVisible = true, topOff = Infinity) {
   const c = item.primary, s2 = item.secondary; const d = item.design;
   const mat = d === 'jeans' ? SURF.denim : d === 'leggings' ? SURF.knit : SURF.cloth;
-  const off = d === 'leggings' ? 0.004 : d === 'joggers' || d === 'cargo' || d === 'workpants' ? 0.016 : 0.011;
+  const off = d === 'leggings' ? 0.004 : d === 'joggers' || d === 'cargo' || d === 'workpants' || d === 'sokoto' ? 0.016 : 0.011;
   const hipOff = Math.min(off, topOff - 0.004); // never poke through an untucked top
   mb.color(c).material(...mat);
-  if (item.length === 'skirt') { skirt(mb, m, c, mat, d === 'schoolskirt' ? 0.56 : 0.54, d === 'skirt' ? 1.35 : 1.25, hipOff); if (topOff === Infinity) waistband(mb, m, shade(c, 0.9), off); return; }
+  mb.pattern(patternIndex(item.pattern), s2, item.patternScale ?? 0.8);
+  if (item.length === 'skirt') { skirt(mb, m, c, mat, d === 'wrapper' ? 0.16 : d === 'schoolskirt' ? 0.56 : 0.54, d === 'wrapper' ? 1.16 : d === 'skirt' ? 1.35 : 1.25, hipOff); mb.pattern(0); if (topOff === Infinity) waistband(mb, m, d === 'wrapper' ? s2 : shade(c, 0.9), off); return; }
   // pelvis down to the crotch, where it narrows onto the thighs (torsoLevel does the Y)
   const hip: RingSpec[] = [1.03, 0.99, 0.94, 0.89, 0.85, 0.82].map((y) => torsoRing(m, y, y > 0.9 ? hipOff : off, c, mat));
   tube(mb, hip, SEG, { capEnd: 0.01 });
@@ -188,6 +263,7 @@ function buildBottom(mb: MeshBuilder, item: ClothingItem, m: Measure, beltVisibl
     tube(mb, [...specs, hem], 12, { lipEnd: Math.min(0.008, off + 0.002) });
     if (d === 'cargo') { mb.color(shade(c, 0.9)).material(...mat); const H = JOINT[`upperLeg${side}`]; mb.box(H.x + s * (m.legR[0] + off + 0.004), H.y - 0.24, H.z, 0.012, 0.09, 0.08, W(B(`upperLeg${side}`))); }
   }
+  mb.pattern(0);
   if (d === 'jeans' || d === 'chinos' || d === 'workpants' || d === 'cargo') { mb.color(shade(c, 0.9)).material(...mat); const L = torsoLevel(m, 0.95); for (const s of [-1, 1]) mb.box(s * 0.075, 0.95, L.zOff - L.rz - off - 0.002, 0.075, 0.07, 0.006, W(B('hips'))); }
   if (item.belt && beltVisible) { mb.color('#3b2a1e').material(...SURF.leather); tube(mb, [torsoRing(m, 1.0, off + 0.005, '#3b2a1e'), torsoRing(m, 1.035, off + 0.005, '#3b2a1e')], SEG); const L = torsoLevel(m, 1.02); mb.color('#c9ccd1').material(...SURF.metal); mb.box(0, 1.018, L.zOff + L.rz + off + 0.009, 0.03, 0.024, 0.006, W(B('hips'))); }
   void s2;
@@ -196,7 +272,7 @@ function waistband(mb: MeshBuilder, m: Measure, color: string, off: number) { tu
 
 /* ───────────────────────── footwear ───────────────────────── */
 function buildShoes(mb: MeshBuilder, shoes: ClothingItem | undefined, app: Appearance, m: Measure) {
-  const d = shoes?.design ?? 'bare'; const c = shoes?.primary ?? app.skin, s2 = shoes?.secondary ?? shade(app.skin, 0.85);
+  const d0 = shoes?.design ?? 'bare'; const d = d0 === 'slides' ? 'slippers' : d0; const c = shoes?.primary ?? app.skin, s2 = shoes?.secondary ?? shade(app.skin, 0.85);
   const boots = d === 'boots' || d === 'wellies' || d === 'policeboots'; const formal = d === 'oxfords' || d === 'schoolshoes'; const heels = d === 'heels'; const sandals = d === 'sandals'; const bare = d === 'bare';
   const fat = bare || sandals ? 0 : d === 'slippers' ? 0.011 : formal || heels ? 0.004 : boots ? 0.009 : 0.008;
   const sole = bare ? 0 : sandals ? 0.012 : heels ? 0.008 : formal ? 0.012 : boots ? 0.026 : d === 'slippers' ? 0.014 : 0.022;
@@ -249,6 +325,18 @@ function buildHat(hb: MeshBuilder, hat: ClothingItem, m: Measure) {
     case 'headscarf': g = merge([sphere(w * 0.6, 1, c, 0, h - 0.06, -0.005, 1.04, 0.95, 1.04), box(0.03, 0.16, d * 0.85, c).translate(-(w / 2 + 0.012), h - 0.15, -0.02), box(0.03, 0.16, d * 0.85, c).translate(w / 2 + 0.012, h - 0.15, -0.02), taperedBox(w + 0.03, 0.22, 0.04, 0.9, 1, c).translate(0, h - 0.19, -d / 2 - 0.015), box(0.05, 0.03, 0.025, s).translate(0, h - 0.22, -d / 2 - 0.03)]); break;
     case 'beret': g = merge([cylinder(w * 0.5, w * 0.6, 0.05, 10, c, 0, h - 0.02, -0.01).rotateZ(0.15), sphere(0.012, 0, s, 0, h + 0.015, 0)]); break;
     case 'cowboy': g = merge([sphere(w * 0.5, 1, c, 0, h - 0.02, 0, 1, 0.9, 1.1), box(w * 1.5, 0.012, d * 1.3, c).translate(0, h - 0.045, 0), box(w * 0.95, 0.02, d * 0.95, s).translate(0, h - 0.035, 0)]); break;
+    case 'gele': { // stiff headwrap: a wide band around the crown and a pleated fan rising behind it
+      const parts: THREE.BufferGeometry[] = [sphere(w * 0.63, 1, c, 0, h - 0.05, -0.006, 1.06, 0.78, 1.08), cylinder(w * 0.6, w * 0.7, 0.05, 14, c, 0, h + 0.005, -0.012).rotateX(-0.18)];
+      for (let i = 0; i < 4; i++) { const tilt = -1.15 + i * 0.22; const col = i % 2 ? s : c; parts.push(box(w * (1.05 - i * 0.07), 0.065, 0.016, col).rotateX(tilt).translate(0, h + 0.03 + i * 0.02, -0.03 - i * 0.022)); }
+      parts.push(box(w * 0.42, 0.04, 0.02, s).rotateZ(0.5).translate(w * 0.36, h - 0.005, d * 0.28), box(w * 0.38, 0.036, 0.02, s).rotateZ(-0.6).translate(-w * 0.34, h + 0.0, d * 0.24));
+      g = merge(parts); mat = SURF.silk; break;
+    }
+    case 'fila': g = merge([
+      cylinder(w * 0.46, w * 0.53, 0.085, 12, c, 0, 0.0425, 0), // crown, built at the origin and tilted as one piece
+      box(w * 0.78, 0.022, w * 0.72, c).rotateZ(0.42).translate(w * 0.12, 0.095, 0), // the folded-over top, sloping down to one side
+      cylinder(w * 0.54, w * 0.54, 0.014, 12, s, 0, 0.007, 0) // contrasting band at the rim
+    ])!.rotateZ(0.16).translate(-0.004, h - 0.06, 0); break;
+    case 'kufi': g = merge([cylinder(w * 0.5, w * 0.5, 0.075, 14, c, 0, h - 0.015, 0), cylinder(w * 0.5, w * 0.5, 0.012, 14, s, 0, h - 0.035, 0), cylinder(w * 0.3, w * 0.5, 0.012, 14, c, 0, h + 0.025, 0)]); break;
   }
   if (!g) return;
   hb.material(...mat); hb.addGeometry(g, W(B('head')), new THREE.Matrix4().makeTranslation(JOINT.head.x, JOINT.head.y, JOINT.head.z)); g.dispose();
@@ -288,6 +376,8 @@ function buildAccessory(mb: MeshBuilder, hb: MeshBuilder, acc: ClothingItem, m: 
     case 'scarf': g = merge([withColor(facet(new THREE.TorusGeometry(bw(0.11), 0.035, 6, 12)), c).rotateX(Math.PI / 2).translate(0, 0.26, 0), box(0.06, 0.22, 0.03, s).translate(0.05, 0.12, bw(0.13))]); mat = SURF.knit; break;
     case 'watch': g = merge([withColor(facet(new THREE.TorusGeometry(m.wristRx * 1.02, 0.006, 5, 12)), s).rotateX(Math.PI / 2).scale(1, 1, m.wristRz / m.wristRx * 1.1).translate(0, -0.225, 0), box(0.026, 0.008, 0.026, c).translate(0, -0.225, m.wristRz + 0.006)]); bone = 'forearmL'; mat = SURF.metal; break;
     case 'necklace': g = merge([withColor(facet(new THREE.TorusGeometry(0.075, 0.004, 4, 14)), c).rotateX(Math.PI / 2 - 0.5).translate(0, 0.22, 0.07), sphere(0.011, 0, s, 0, 0.17, 0.125)]); mat = SURF.metal; break;
+    case 'beads': g = merge([withColor(facet(new THREE.TorusGeometry(0.062, 0.0075, 6, 18)), c).rotateX(Math.PI / 2 - 0.4).translate(0, 0.235, 0.045), withColor(facet(new THREE.TorusGeometry(0.074, 0.0075, 6, 18)), s).rotateX(Math.PI / 2 - 0.5).translate(0, 0.205, 0.06), withColor(facet(new THREE.TorusGeometry(0.086, 0.0075, 6, 18)), c).rotateX(Math.PI / 2 - 0.58).translate(0, 0.175, 0.075)]); mat = SURF.plastic; break;
+    case 'lanyard': g = merge([box(0.012, 0.22, 0.004, c).translate(0.045, 0.2, bw(0.135)).rotateZ(0.12), box(0.012, 0.22, 0.004, c).translate(-0.045, 0.2, bw(0.135)).rotateZ(-0.12), box(0.055, 0.075, 0.006, s).translate(0, 0.05, bw(0.14))]); mat = SURF.plastic; break;
     case 'earrings': { target = hb; const p = new THREE.Vector3(); const parts: THREE.BufferGeometry[] = []; for (const sg of [-1, 1]) { skull(hp, sg * (HALF + 0.08), -0.02, p); parts.push(sphere(0.009, 0, c, p.x + sg * 0.006, p.y - 0.036, p.z - 0.004), cylinder(0.002, 0.002, 0.02, 3, s, p.x + sg * 0.006, p.y - 0.026, p.z - 0.004)); } g = merge(parts); bone = 'head'; mat = SURF.metal; break; }
     case 'badge': g = merge([box(0.035, 0.04, 0.01, c).translate(-0.09, 0.14, bw(0.135))]); mat = SURF.metal; break;
     case 'headphones': { target = hb; const p = new THREE.Vector3(); skull(hp, HALF, 0, p); g = merge([withColor(facet(new THREE.TorusGeometry(p.x + 0.018, 0.012, 5, 12, Math.PI)), s).translate(0, p.y + 0.01, -0.005), box(0.03, 0.065, 0.055, c).translate(p.x + 0.012, p.y - 0.005, -0.005), box(0.03, 0.065, 0.055, c).translate(-p.x - 0.012, p.y - 0.005, -0.005)]); bone = 'head'; mat = SURF.plastic; break; }

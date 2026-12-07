@@ -38,6 +38,7 @@ export class GameCamera {
   /** mouse-wheel zoom of the chase camera, a multiplier on its natural distance */
   vehicleZoom = 1;
   private followYaw = 0; private lookYaw = 0; private lookPitch = 0; private lookIdle = 9; private speedSmoothed = 0;
+  private deckProto: unknown = null; private deckY = 1;
   private cine = { pos: new THREE.Vector3(), timer: 0, mount: null as null | { offset: THREE.Vector3; at: THREE.Vector3 }, fov: 50 };
   /** portrait phones get a taller field of view and a longer boom so the character does not fill the frame */
   get portrait() { const a = this.camera?.aspect ?? 1; return a < 1 ? clamp((1 - a) / 0.55, 0, 1) : 0; }
@@ -67,7 +68,7 @@ export class GameCamera {
   /* ───────── vehicle rig ───────── */
   /** climb in: the camera settles behind the car at once (the view you last used) */
   enterVehicle(v: Vehicle) {
-    this.vehicle = v; this.mode = 'vehicle'; this.followYaw = v.heading + Math.PI; this.yaw = this.followYaw;
+    this.vehicle = v; this.mode = 'vehicle'; this.followYaw = v.heading + Math.PI; this.yaw = this.followYaw; this.deckProto = null;
     this.lookYaw = 0; this.lookPitch = 0; this.lookIdle = 9; this.lookBack = false; this.speedSmoothed = v.speed;
     v.centreWorld(this.smoothedTarget); this.smoothedTarget.y -= v.spec.chassisY; this.initialised = true;
     if (this.vehicleView === 'cinematic') this.cine.timer = 0;
@@ -96,11 +97,13 @@ export class GameCamera {
     if (base.distanceToSquared(t) > 60 * 60) t.copy(base);
     const back = this.lookBack ? Math.PI : 0;
     if (this.vehicleView === 'bonnet') {
-      // at the foot of the windscreen, looking down the bonnet (a slice of it stays in the bottom of the frame);
-      // rolls and pitches with the body
-      _p.set(0, H * 0.8 - s.chassisY, v.bodyCentreZ + L * 0.2).applyQuaternion(v.quaternion).add(v.position);
-      _e.set(-this.lookPitch + 0.05, this.lookYaw + back, 0, 'YXZ'); _q.copy(v.quaternion).multiply(new THREE.Quaternion().setFromEuler(_e));
-      this.camera.position.copy(_p); this.camera.quaternion.copy(_q); this.pos.copy(_p); _d.set(0, 0, 1).applyQuaternion(_q); this.look.copy(_p).add(_d);
+      // just above the bodywork a third of the way forward of the middle — the bonnet of a car, the roof's leading
+      // edge of a van or bus — looking slightly down the nose; rolls and pitches with the body
+      const zB = v.bodyCentreZ + L * 0.3; if (this.deckProto !== v.visual.proto) { this.deckProto = v.visual.proto; this.deckY = deckHeight(v, zB) + 0.22; }
+      _p.set(0, this.deckY, zB).applyQuaternion(v.quaternion).add(v.position);
+      // a three.js camera looks down its own −z, the body drives along +z: turn it round, then add the free look
+      _e.set(-this.lookPitch - 0.08, this.lookYaw + back + Math.PI, 0, 'YXZ'); _q.copy(v.quaternion).multiply(new THREE.Quaternion().setFromEuler(_e));
+      this.camera.position.copy(_p); this.camera.quaternion.copy(_q); this.pos.copy(_p); _d.set(0, 0, -1).applyQuaternion(_q); this.look.copy(_p).add(_d);
       const fov = this.fovBase + 6 + clamp(this.speedSmoothed * 0.22, 0, 9);
       this.camera.fov = lerp(this.camera.fov, fov, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
       return;
@@ -230,4 +233,20 @@ export class GameCamera {
   }
   /** the direction "forward" means for the player's controls: in a car, the way the chase camera faces */
   get forwardYaw() { return this.mode === 'vehicle' && this.vehicle ? this.followYaw + this.lookYaw + Math.PI : this.yaw + Math.PI; }
+}
+
+/**
+ * Body-space height of the bodywork in a strip across the car at body z (the artwork's highest vertex there): the
+ * bonnet of a saloon, the roof's leading edge of a van or a bus. Falls back to three quarters of the spec height.
+ */
+function deckHeight(v: Vehicle, zBody: number): number {
+  const s = v.spec, root = v.visual.root; root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(); const m = new THREE.Matrix4(); const p = new THREE.Vector3();
+  const zModel = -zBody; let top = -Infinity; // model space: forward −z, x mirrored
+  v.visual.near.traverse((o) => {
+    const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const pos = mesh.geometry.getAttribute('position'); if (!pos) return;
+    m.multiplyMatrices(inv, mesh.matrixWorld); const n = pos.count; const step = n > 60000 ? Math.ceil(n / 60000) : 1;
+    for (let i = 0; i < n; i += step) { p.fromBufferAttribute(pos, i).applyMatrix4(m); if (Math.abs(p.x) < s.width * 0.2 && Math.abs(p.z - zModel) < 0.3 && p.y > top) top = p.y; }
+  });
+  return (top > 0.2 ? Math.min(top, s.height) : s.height * 0.75) - s.chassisY;
 }

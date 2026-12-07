@@ -189,7 +189,7 @@ export const M04: MissionDef = {
           rushAnnounced = true; rush = { left: RUSH_SEC + 6 }; task = null; taskTimer = 5.5;
           void (async () => { await walkVia(hal, [pt.lobbyIn, pt.lobbyOut, pt.myAside], { speed: 1.6, faceAt: pt.mySeat }); say(halloranP, `Rush order. The Port wants ${RUSH_NEED} manifests before eleven, and the Port does not wait — key, initial, stamp, file. Go.`, 4.2); hal.play('talk-animated'); })();
         }
-        if (rush) { rush.left -= dt; if (rushHits >= RUSH_NEED || rush.left <= 0) { rushOk = rushHits >= RUSH_NEED; rush = null; task = null; taskTimer = 3; say(halloranP, rushOk ? `Eleven on the dot. Hm. Good.` : `The Port will live. Barely. Don't make a habit of it.`, 3.2); hal.play(rushOk ? 'nod' : 'shake-head'); void (async () => { await m.waitSeconds(2.5); await walkVia(hal, [pt.lobbyOut, pt.lobbyIn, pt.recepBehind], { speed: 1.4, faceAt: pt.recepFront, end: 'type' }); halBack = true; })(); } }
+        if (rush) { rush.left -= dt; if (rushHits >= RUSH_NEED || rush.left <= 0) { rushOk = rushHits >= RUSH_NEED; rush = null; task = null; taskTimer = 3; say(halloranP, rushOk ? `Eleven on the dot. Hm. Good.` : `The Port will live. Barely. Don't make a habit of it.`, 3.2); hal.play(rushOk ? 'nod' : 'shake-head'); void (async () => { await m.waitSeconds(2.5); say(halloranP, `I'll be in the glass room. Knock.`, 2.2); await walkVia(hal, [pt.meetIn, pt.meetOut, pt.bossSpot], { speed: 1.4, faceAt: pt.guestSpot, end: 'write' }); halBack = true; })(); } }
         // 2. the breakdown: your print run goes in and the copier dies
         if (!jamAnnounced && rushOk !== null && elapsed > 78 && seated) {
           jamAnnounced = true; jam = 'open'; jamStart = g.clock.absoluteMinutes; jamAt = elapsed; task = null;
@@ -198,7 +198,7 @@ export const M04: MissionDef = {
         }
         // Dev does not wait for you to reach the copier: twenty seconds of you dithering and he is up anyway
         if (jam !== 'none' && !stealing && elapsed > jamAt + 20) void devSteals();
-        // 3. Dev's credit: Halloran's voice from the glass room once he has been up
+        // 3. Dev's credit: Halloran's voice from the glass room once he has been up there with your stack
         if (stole && !lovely && halBack && (elapsed > 118 || g.clock.hour >= 15.5)) { lovely = true; stolen = rushHits; say(halloranP, `Dev — the Port manifests, keyed and initialled already? Lovely work. Lovely.`, 3.6); m.toast(`Your rush-order manifests just went upstairs under Dev's name.`, 'warn'); refresh(); }
         // the prompts
         if (seated) {

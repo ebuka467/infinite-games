@@ -10,7 +10,7 @@ import { MAT } from '../render/Materials';
 import { withColor } from '../render/Geo';
 import { buildParts, wheelGeometry, mergeAll, type Parts, type WheelDef } from './ProceduralVehicles';
 import type { VehicleSpec } from './Fleet';
-import { loadMint, mintAvailable, mintFailed, mintStats, mintQuality, MINT_BUDGET, type MintModel } from '../assets/Mint';
+import { loadMint, mintAvailable, mintFailed, mintStats, mintQuality, MINT_BUDGET, reflectSky, forgetReflections, type MintModel } from '../assets/Mint';
 
 export interface WheelVisual { steer: THREE.Object3D; spin: THREE.Object3D; def: WheelDef; restY: number }
 export interface DoorVisual { pivot: THREE.Object3D; side: -1 | 1; open: number }
@@ -171,8 +171,8 @@ export function detectAxles(pos: ArrayLike<number>, zMin: number, zMax: number, 
   return { front, rear };
 }
 /**
- * Mint artwork is one rigid textured mesh (see assets/Mint.ts). Turn its long axis onto z and its front onto −z
- * (read off the roofline for cars: the cabin sits behind the bonnet), scale it to the spec's length, park it on the
+ * Mint artwork is one rigid textured mesh (see assets/Mint.ts). Turn its long axis onto z and its front (+z in the
+ * file) onto −z, scale it to the spec's length, park it on the
  * road with the rear axle at the origin, then look for the axles in the geometry. The wheels the physics needs are
  * placed there (or on the spec's nominal axles when the search fails) and, when the artwork allows it, carry a
  * spinning tyre overlay that is shown while the car rolls.
@@ -185,14 +185,11 @@ export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
   const long = Math.max(m.size.x, m.size.z); const k = spec.length / long;
   apply(new THREE.Matrix4().makeScale(k * cfg.widthScale, k, k));
   const box = new THREE.Box3(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
-  const L = box.max.z - box.min.z, H = box.max.y - box.min.y, W = box.max.x - box.min.x;
-  // which way does it face? +z by default (glTF convention); cars: the roof centroid sits towards the rear
-  let frontPlusZ = cfg.face !== '-z';
-  if (cfg.face === 'auto') {
-    let sum = 0, cnt = 0; const cz = (box.min.z + box.max.z) / 2;
-    for (const g of geos) { const a = g.attributes.position; for (let i = 0; i < a.count; i++) if (a.getY(i) > box.min.y + 0.62 * H) { sum += a.getZ(i) - cz; cnt++; } }
-    const mean = cnt ? sum / cnt : 0; if (Math.abs(mean) > 0.025 * L) frontPlusZ = mean < 0;
-  }
+  const W = box.max.x - box.min.x;
+  // Which way does it face? +z, the glTF convention, which the Mint library follows throughout (checked against the tail
+  // lamps in the textures of ~40 vehicles). A roofline guess used to override this for cars and turned a third of them
+  // round — a sedan with a long bonnet drove backwards. `face: '-z'` remains as a per-spec override.
+  const frontPlusZ = cfg.face !== '-z';
   if (frontPlusZ) apply(new THREE.Matrix4().makeRotationY(Math.PI));
   // park it: feet on the road, centred in x, bounds centre on the spec's collider centre (rear axle ≈ origin)
   box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
@@ -283,6 +280,7 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   const root = new THREE.Group(); root.name = `vehicle:${s.id}`;
   const near = new THREE.Group(), far = new THREE.Group(); far.visible = false; root.add(near, far);
   const paint = new THREE.MeshStandardMaterial({ color: paintHex, roughness: 0.42, metalness: 0.28, flatShading: true, vertexColors: true }); // vertex colours = shading factor (white on procedural parts)
+  reflectSky(paint); // the stand-in's paint reflects the same sky as the artwork
   const mk = (g: THREE.BufferGeometry | null, m: THREE.Material, parent: THREE.Object3D, shadow = true) => { if (!g) return null; const mesh = new THREE.Mesh(g, m); mesh.castShadow = shadow; mesh.receiveShadow = false; mesh.frustumCulled = false; parent.add(mesh); return mesh; };
   const lampM = proto.lamp ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
   const tailM = proto.tail ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x552222 }) : null;
@@ -311,7 +309,7 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
       if (beaconB) beaconB.color.setScalar(phase >= 0 ? (Math.sin(phase * 10) > 0 ? 0.25 : 1.2) : 0.3);
     },
     setLod(isFar) { near.visible = !isFar; far.visible = isFar; },
-    dispose() { root.removeFromParent(); paint.dispose(); lampM?.dispose(); tailM?.dispose(); beaconA?.dispose(); beaconB?.dispose(); sign?.dispose(); }
+    dispose() { root.removeFromParent(); forgetReflections(paint); paint.dispose(); lampM?.dispose(); tailM?.dispose(); beaconA?.dispose(); beaconB?.dispose(); sign?.dispose(); }
   };
   return v;
 }

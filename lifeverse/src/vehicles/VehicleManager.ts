@@ -212,7 +212,7 @@ export class VehicleManager implements GameSystem {
     const anim = this.driveAnim(v, seat);
     p.attachModelTo(v.visual.root, new THREE.Vector3(s[0], s[1] - seatOffsetY(anim), s[2]), Math.PI);
     p.animator.play(anim, 0.25, true);
-    g.camera.mode = 'vehicle'; g.vehicleSize = clamp(v.spec.length / 4.6, 1, 2.8); g.camera.yaw = v.heading + Math.PI;
+    g.camera.enterVehicle(v); g.vehicleSize = clamp(v.spec.length / 4.6, 1, 2.8);
     g.touch?.setMode(v.spec.drivetrain === 'air' ? 'aircraft' : v.spec.kind === 'forklift' ? 'forklift' : 'vehicle');
     v.doorOpen = 0; this.enterCooldown = 0.6;
     events.emit('player:enteredVehicle', { vehicleId: v.id, kind: v.spec.kind });
@@ -230,7 +230,7 @@ export class VehicleManager implements GameSystem {
     const out = v.exitPoint(g.terrain, -1);
     p.attachModelTo(null); p.collider.setCollisionGroups(groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC));
     p.teleport(out.x, out.y, out.z, v.heading); p.mode = v.spec.drivetrain === 'hull' && g.terrain.isWater(out.x, out.z) ? 'swim' : 'walk'; p.animator.play('idle', 0.2);
-    g.camera.mode = g.settings.cameraMode; g.vehicleHeading = undefined; g.vehicleSize = 1; g.hudState.speedKmh = null; g.hudState.inVehicle = false; g.hudState.vehicle = null;
+    g.camera.leaveVehicle(g.settings.cameraMode); g.vehicleHeading = undefined; g.vehicleSize = 1; g.hudState.speedKmh = null; g.hudState.inVehicle = false; g.hudState.vehicle = null;
     g.touch?.setMode('walk'); v.doorOpen = 1; setTimeout(() => { v.doorOpen = 0; }, 900);
     const interact = g.getSystem<InteractSystem>('interact'); if (interact) interact.suppressed = false;
     this.enterCooldown = 0.8;
@@ -266,6 +266,10 @@ export class VehicleManager implements GameSystem {
     const cur = this.current;
     if (cur && this.seatIndex === 0) this.applyPlayerControls(cur, dt);
     else if (cur && g.input.consume('enterVehicle')) { if (!(this.passengerExitHook && this.passengerExitHook(cur))) this.exit(false); }
+    if (cur && g.camera.mode === 'vehicle') { // camera: V cycles the views, hold C (or click the right stick) to look back — driver or passenger
+      if (g.input.consume('camera')) { const view = g.camera.cycleVehicleView(); events.emit('ui:toast', { text: view === 'chase' ? 'Camera: chase' : view === 'chase-far' ? 'Camera: far chase' : view === 'bonnet' ? 'Camera: bonnet' : 'Camera: cinematic' }); }
+      g.camera.lookBack = g.input.isDown('crouch');
+    }
     if (cur) { // never let the player's ride outrun the ground: force-load the chunk it is about to enter
       const vel = cur.body.linvel(); const look = 0.9; const ts = g.terrainStreamer;
       ts.ensurePhysicsAt(cur.position.x, cur.position.z); ts.ensurePhysicsAt(cur.position.x + vel.x * look, cur.position.z + vel.z * look);
@@ -297,7 +301,6 @@ export class VehicleManager implements GameSystem {
     if (inp.isDown('horn')) { if (v.hornTimer <= 0) { v.hornTimer = 0.4; events.emit('vehicle:horn', { vehicleId: v.id }); } c.horn = true; } else c.horn = false;
     if (inp.consume('secondary') && (v.spec.tags.includes('police') || v.spec.tags.includes('emergency'))) { v.sirenOn = !v.sirenOn; v.beacon = v.sirenOn; }
     if (inp.consume('enterVehicle')) this.exit(false);
-    if (inp.consume('camera')) { g.camera.mode = g.camera.mode === 'vehicle' ? 'first' : 'vehicle'; }
   }
   private pedestrianCheck(v: Vehicle, dt: number) {
     const npcs = this.game.getSystem<NpcManager>('npcs'); if (!npcs || v.speed < 1.5) return;
@@ -347,7 +350,7 @@ export class VehicleManager implements GameSystem {
       if (cur.spec.kind === 'bicycle') { const anim = Math.abs(cur.forwardSpeed) < 0.3 ? 'sit' : 'cycle'; p.animator.play(anim, 0.3); }
       g.focus.copy(cur.position); g.vehicleHeading = cur.heading;
       const hs = g.hudState; hs.speedKmh = Math.abs(cur.forwardSpeed) * 3.6; hs.inVehicle = true;
-      hs.vehicle = { name: cur.label ?? cur.spec.name, fuel: cur.spec.fuelTank > 0 ? cur.fuel / cur.spec.fuelTank : null, damage: cur.damage / 100, electric: cur.spec.electric, lights: cur.lightsOn, altitude: cur.spec.drivetrain === 'air' ? Math.max(0, cur.position.y - g.terrain.heightAt(cur.position.x, cur.position.z)) : null };
+      hs.vehicle = { name: cur.label ?? cur.spec.name, fuel: cur.spec.fuelTank > 0 ? cur.fuel / cur.spec.fuelTank : null, damage: cur.damage / 100, electric: cur.spec.electric, lights: cur.lightsOn, altitude: cur.spec.drivetrain === 'air' ? Math.max(0, cur.position.y - g.terrain.heightAt(cur.position.x, cur.position.z)) : null, gear: cur.spec.drivetrain === 'wheels' && cur.spec.kind !== 'bicycle' ? (cur.forwardSpeed < -0.5 ? 0 : cur.gear) : undefined };
       this.servicePrompts(cur);
     }
     if (this.lastSpeedLog > 0) this.lastSpeedLog -= dt;

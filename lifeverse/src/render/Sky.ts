@@ -69,6 +69,31 @@ export class Sky {
     scene.add(this.group);
   }
 
+  /** pre-filtered sky for reflections (see buildEnvironment); null until a renderer has baked it */
+  environment: THREE.Texture | null = null;
+  /** how bright the reflections should be right now: 1 by day, a sliver by night (set in update) */
+  environmentIntensity = 1;
+  /**
+   * Bake a small, fixed reflection environment: a blue-to-haze sky gradient, a warm ground and a sun. Car paint, chrome
+   * and glass pick it up through Mint.reflectSky. One bake per renderer (a few ms on a real GPU); time of day only scales
+   * the intensity, which is cheap and close enough for reflections glimpsed on a moving car.
+   */
+  buildEnvironment(renderer: THREE.WebGLRenderer) {
+    if (this.environment) return this.environment;
+    try {
+      const scene = new THREE.Scene();
+      const dome = new THREE.SphereGeometry(50, 32, 16); const col = new Float32Array(dome.attributes.position.count * 3);
+      const zenith = new THREE.Color(0x3d7fd9), horizon = new THREE.Color(0xd4e6f7), ground = new THREE.Color(0x707a5a), deep = new THREE.Color(0x3f4536), c = new THREE.Color();
+      for (let i = 0; i < col.length / 3; i++) { const y = dome.attributes.position.getY(i) / 50; if (y >= 0) c.copy(horizon).lerp(zenith, Math.pow(y, 0.6)); else c.copy(ground).lerp(deep, Math.min(1, -y * 2)); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+      dome.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      scene.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(16, 15, 13) })); sun.position.set(18, 26, -30); scene.add(sun); // hdr-bright
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(9, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.5, 1.3), transparent: true, opacity: 0.35 })); glow.position.copy(sun.position); scene.add(glow);
+      const pmrem = new THREE.PMREMGenerator(renderer); const rt = pmrem.fromScene(scene, 0.04, 0.1, 200); pmrem.dispose(); dome.dispose();
+      this.environment = rt.texture;
+    } catch { this.environment = null; }
+    return this.environment;
+  }
   setShadows(on: boolean) { this.shadowsEnabled = on; this.sun.castShadow = on; }
   setShadowQuality(size: number) { this.sun.shadow.mapSize.set(size, size); (this.sun.shadow.map as any)?.dispose?.(); (this.sun.shadow as any).map = null; }
 
@@ -104,6 +129,7 @@ export class Sky {
     this.sun.castShadow = this.shadowsEnabled && (daylight > 0.05 || night > 0.6);
     this.hemi.intensity = 0.25 + 0.75 * daylight * (1 - 0.3 * over); this.hemi.color.copy(horizon).lerp(new THREE.Color(0xffffff), 0.3); this.hemi.groundColor.set(0x5b6a45).lerp(new THREE.Color(0x1a1d22), night);
     this.ambient.intensity = 0.08 + 0.1 * night + 0.1 * over;
+    this.environmentIntensity = (0.1 + 0.9 * daylight) * (1 - 0.45 * over);
     // fog
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(horizon);

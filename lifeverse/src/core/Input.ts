@@ -118,7 +118,7 @@ export class Input {
     const dz = (v: number) => (Math.abs(v) < 0.15 ? 0 : v);
     this.gamepadMove = { x: dz(gp.axes[0] ?? 0), y: -dz(gp.axes[1] ?? 0) };
     this.gamepadLook = { x: dz(gp.axes[2] ?? 0) * 0.05, y: dz(gp.axes[3] ?? 0) * 0.05 };
-    const map: [number, Action][] = [[0, 'jump'], [1, 'secondary'], [2, 'interact'], [3, 'enterVehicle'], [9, 'pause'], [8, 'map'], [4, 'talk'], [5, 'sprint'], [7, 'brake'], [6, 'horn'], [12, 'camera'], [13, 'phone']];
+    const map: [number, Action][] = [[0, 'jump'], [1, 'secondary'], [2, 'interact'], [3, 'enterVehicle'], [9, 'pause'], [8, 'map'], [4, 'talk'], [5, 'sprint'], [7, 'brake'], [6, 'horn'], [12, 'camera'], [13, 'phone'], [11, 'crouch']];
     for (const [i, action] of map) {
       const b = gp.buttons[i]; const isDown = !!b && (b.pressed || b.value > 0.5);
       if (isDown && !this.gamepadPrev[i]) this.virtualPressed.add(action);

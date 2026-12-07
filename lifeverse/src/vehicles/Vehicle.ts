@@ -20,6 +20,9 @@ export const noControls = (): VehicleControls => ({ throttle: 0, steer: 0, brake
 const STEER_SIGN = -1;
 /** speed (m/s) at which the steering lock reaches its floor fraction; see stepWheels */
 export const STEER_FADE = { speed: 34, floor: 0.22, power: 1.3 };
+/** upper edge of each gear as a fraction of top speed (the last gear runs out at the top) */
+const GEAR_BANDS: Record<'car' | 'sport' | 'heavy' | 'bicycle', number[]> = { car: [0, 0.14, 0.28, 0.46, 0.68, 1], sport: [0, 0.12, 0.23, 0.36, 0.52, 0.72, 1], heavy: [0, 0.1, 0.2, 0.32, 0.46, 0.62, 0.8, 1], bicycle: [0, 1] };
+const two = (s: VehicleSpec) => s.kind === 'bicycle' || s.kind === 'dirtbike';
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
 
 export class Vehicle {
@@ -34,6 +37,12 @@ export class Vehicle {
   wheelsOnGround = 0; airborne = 0; crashed = 0;
   liftHeight = 0; doorOpen = 0; hornTimer = 0; beaconPhase = -1; wake = 0;
   lastImpact = 0; /** set by the manager when the player is inside */ playerInside = false;
+  /** world-space velocity as of the last physics step (the chase camera looks along it) */
+  readonly velocity = new THREE.Vector3();
+  /** where the steering wheel actually is, −1…1 of full lock: it winds towards `controls.steer` at a finite rate (see stepWheels) */
+  steerState = 0;
+  /** a light gearbox for feel and the HUD: gear 1…n, rpm 0…1 within the gear, a short torque cut while shifting */
+  gear = 1; rpm = 0; private shiftTimer = 0; private gripRear = -1; private gripFront = -1;
   private prevVel = new THREE.Vector3(); private steerVisual = 0; private spinAngle: number[] = []; private time = 0; private farLod = false;
   private wheelOffsets: { x: number; y: number; z: number; steer: boolean; drive: boolean; radius: number; outrigger?: boolean }[] = [];
   private readonly halfExtents: { x: number; y: number; z: number };
@@ -52,7 +61,12 @@ export class Vehicle {
     const centreZ = -modelCentreZ(spec); this.centreZ = centreZ;
     const bottom = spec.drivetrain === 'wheels' ? spec.wheelRadius * 1.0 : spec.drivetrain === 'air' ? spec.chassisY - he.y : 0; // underbody sits at axle height: forgiving on rough ground
     const cy = spec.halfExtents ? spec.chassisY : bottom + he.y; // model-space y of the collider centre
-    const comY = (spec.drivetrain === 'wheels' ? spec.wheelRadius * 0.9 : spec.drivetrain === 'hull' ? cy * 0.6 : cy) - spec.chassisY;
+    // centre of mass: high enough that a soft suspension shows body roll in a bend and a nose dive under the brakes,
+    // but never above half the track ÷ 1.7, so grip alone cannot tip a car (the kit models have wheels tucked well
+    // inside wide fenders — a 2 m wide pickup on a 1.15 m track — and would roll over in a fast bend otherwise)
+    const halfTrack = Math.max(0.3, ...visual.wheels.map((w) => Math.abs(w.def.x)));
+    const comGround = spec.kind === 'supercar' || two(spec) ? spec.wheelRadius * 0.9 : Math.min(spec.wheelRadius * 1.2, halfTrack / 1.7);
+    const comY = (spec.drivetrain === 'wheels' ? comGround : spec.drivetrain === 'hull' ? cy * 0.6 : cy) - spec.chassisY;
     const m = spec.mass; const inertia = { x: (m / 3) * (he.y * he.y + he.z * he.z), y: (m / 3) * (he.x * he.x + he.z * he.z), z: (m / 3) * (he.x * he.x + he.y * he.y) };
     const cd = RAPIER.ColliderDesc.cuboid(he.x, he.y, he.z).setTranslation(0, cy - spec.chassisY, centreZ)
       .setMassProperties(m, { x: 0, y: comY - (cy - spec.chassisY), z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 }) // COM is collider-local
@@ -67,14 +81,21 @@ export class Vehicle {
 
   private setupWheels() {
     const s = this.spec; const c = this.physics.world.createVehicleController(this.body); this.controller = c;
-    const rest = s.drivetrain === 'air' ? 0.4 : s.kind === 'bicycle' || s.kind === 'dirtbike' ? 0.24 : s.kind === 'tractor' ? 0.4 : s.kind === 'supercar' ? 0.3 : 0.38;
-    const stiff = s.kind === 'supercar' ? 55 : s.kind === 'bicycle' ? 40 : s.mass > 5000 ? 30 : 38;
+    // Springs and dampers (per unit of chassis mass, as the controller takes them). Softer, longer-travel suspension
+    // than an arcade racer: the body rolls in a bend, dives under the brakes and squats on the throttle, and a kerb is
+    // a bounce rather than a bang — the heavy, slightly boaty feel of a GTA IV sedan. Rest length = travel; the static
+    // sag is g/k, so each class keeps the same ride height as its stiffness drops. Damping is a fraction of critical
+    // (2√k): ~0.25 in compression (lets the body move) and ~0.35 in rebound (settles without wallowing).
+    const bike = two(s);
+    const stiff = s.drivetrain === 'air' ? 38 : s.kind === 'supercar' ? 40 : bike ? 40 : s.kind === 'tractor' ? 30 : s.mass > 5000 ? 22 : 26;
+    const rest = s.drivetrain === 'air' ? 0.4 : bike ? 0.24 : s.kind === 'tractor' ? 0.47 : s.kind === 'supercar' ? 0.37 : 0.5;
+    const crit = 2 * Math.sqrt(stiff); const compression = crit * (bike || s.drivetrain === 'air' ? 0.36 : 0.25), relaxation = crit * (bike || s.drivetrain === 'air' ? 0.32 : 0.36);
     for (const w of this.visual.wheels) {
       // model → body: (x, z) → (−x, −z); connection point sits above the wheel centre by the rest length
       const bx = -w.def.x, bz = -w.def.z; const by = w.def.radius + rest - s.chassisY;
       c.addWheel({ x: bx, y: by, z: bz }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, rest, w.def.radius);
       const i = c.numWheels() - 1;
-      c.setWheelSuspensionStiffness(i, stiff); c.setWheelSuspensionCompression(i, 4.4); c.setWheelSuspensionRelaxation(i, 4.0); c.setWheelMaxSuspensionTravel(i, rest); c.setWheelMaxSuspensionForce(i, s.mass * 9.81 * 2.2);
+      c.setWheelSuspensionStiffness(i, stiff); c.setWheelSuspensionCompression(i, compression); c.setWheelSuspensionRelaxation(i, relaxation); c.setWheelMaxSuspensionTravel(i, rest); c.setWheelMaxSuspensionForce(i, s.mass * 9.81 * 2.2);
       c.setWheelFrictionSlip(i, s.grip * 1.9); c.setWheelSideFrictionStiffness(i, s.kind === 'bicycle' || s.kind === 'dirtbike' ? 0.5 : 1);
       this.wheelOffsets.push({ x: bx, y: by, z: bz, steer: w.def.steer, drive: w.def.drive, radius: w.def.radius }); this.spinAngle.push(0);
     }
@@ -99,7 +120,7 @@ export class Vehicle {
     const c = this.controls; const vel = b.linvel();
     this.quaternion.set(b.rotation().x, b.rotation().y, b.rotation().z, b.rotation().w);
     _f.set(0, 0, 1).applyQuaternion(this.quaternion); _u.set(0, 1, 0).applyQuaternion(this.quaternion); _r.set(-1, 0, 0).applyQuaternion(this.quaternion);
-    this.forwardSpeed = vel.x * _f.x + vel.y * _f.y + vel.z * _f.z; this.speed = Math.hypot(vel.x, vel.y, vel.z);
+    this.forwardSpeed = vel.x * _f.x + vel.y * _f.y + vel.z * _f.z; this.speed = Math.hypot(vel.x, vel.y, vel.z); this.velocity.set(vel.x, vel.y, vel.z);
     const engineOk = this.engineOn && this.driveable;
     if (b.isSleeping() && (engineOk && (Math.abs(c.throttle) > 0.05 || Math.abs(c.collective) > 0.05 || Math.abs(c.lift) > 0.05) || this.playerInside)) b.wakeUp();
     if (s.drivetrain === 'wheels' || s.drivetrain === 'air') this.stepWheels(dt, engineOk);
@@ -132,16 +153,47 @@ export class Vehicle {
     // slow vehicles (bikes, tractor, forklift, bus) fade over their own speed range instead of a car's
     const vs = clamp(Math.abs(this.forwardSpeed) / Math.min(STEER_FADE.speed, s.maxSpeed * 1.25), 0, 1);
     const steerMax = s.steerMax * (STEER_FADE.floor + (1 - STEER_FADE.floor) * Math.pow(1 - vs, STEER_FADE.power));
-    const steer = STEER_SIGN * c.steer * steerMax * (s.kind === 'forklift' ? -1 : 1);
+    // The wheel winds towards the input at a finite rate — quick at parking speed, slower at speed — and springs back
+    // to centre faster than it winds in; counter-steering is quicker still. A tap of a key becomes a lane change, a
+    // held key a steadily tightening arc, and a slide can be caught.
+    const want = clamp(c.steer, -1, 1) * (s.kind === 'forklift' ? -1 : 1); const cur = this.steerState;
+    const counter = Math.abs(cur) > 0.05 && Math.sign(want) === -Math.sign(cur) && Math.abs(want) > 0.05;
+    const ai = this.driver === 'ai'; // traffic drivers steer and brake like chauffeurs: no wind-in lag, no locked wheels
+    const rate = ai ? 6 : Math.abs(want) < 0.02 ? 4.2 : counter ? 5.0 : two(s) ? 4.5 : 3.4 - 1.7 * vs; // fractions of full lock per second
+    this.steerState = cur + clamp(want - cur, -rate * dt, rate * dt);
+    const steer = STEER_SIGN * this.steerState * steerMax;
     this.steerVisual += (steer - this.steerVisual) * Math.min(1, dt * 10);
     const reverseWanted = c.throttle < -0.05 && this.forwardSpeed < 1.5;
     const forwardWanted = c.throttle > 0.05;
     const braking = (c.throttle < -0.05 && this.forwardSpeed > 1.5) || (c.throttle > 0.05 && this.forwardSpeed < -1.5) || c.brake > 0.05;
     const limit = s.maxSpeed * (1 - this.damage / 250); const over = Math.abs(this.forwardSpeed) / limit;
+    // gearbox: gears split the speed range, a shift cuts the torque for a moment (the lurch you feel and hear);
+    // rpm is the position within the gear band for the HUD / engine note
+    const gears = GEAR_BANDS[s.kind === 'bicycle' ? 'bicycle' : s.mass > 5000 ? 'heavy' : s.kind === 'supercar' ? 'sport' : 'car'];
+    const frac = Math.abs(this.forwardSpeed) / Math.max(1, s.maxSpeed); let g = Math.min(this.gear, gears.length - 1);
+    while (g < gears.length - 1 && frac > gears[g]) g++; // past the top of the band: up a gear
+    while (g > 1 && frac < gears[g - 1] - 0.03) g--; // well under its bottom: down one (the margin stops hunting at the boundary)
+    if (g > this.gear && engineOk && Math.abs(c.throttle) > 0.05 && s.kind !== 'bicycle') this.shiftTimer = 0.17;
+    this.gear = g;
+    const lo = gears[g - 1] ?? 0, hi = gears[g] ?? 1; this.rpm = clamp((frac - lo) / Math.max(0.01, hi - lo), 0, 1);
+    this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     let force = 0;
     if (engineOk) {
       if (forwardWanted && this.forwardSpeed < limit) force = s.engineForce * c.throttle * clamp(1.15 - over, 0, 1);
       else if (reverseWanted && this.forwardSpeed > -limit * 0.35) force = s.engineForce * c.throttle * 0.6;
+      if (this.shiftTimer > 0) force *= 0.12;
+    }
+    // Grip. The controller's tyres have separate forward and side limits, so a locked wheel would still corner at full
+    // grip; real locked rubber slides where it is going. A locked rear axle (handbrake) therefore gives up most of its
+    // side grip and the tail steps out — the handbrake turn; locked fronts under a panic stop give up some of theirs,
+    // so you plough on rather than pivot; a powerful rear-driven car floored at low speed spins up and gets loose.
+    if (this.wheelOffsets.length && !two(s)) {
+      const moving = Math.abs(this.forwardSpeed) > 2;
+      const hb = c.handbrake && moving ? 0.28 : 1;
+      const lockup = c.brake > 0.9 && !c.handbrake && !ai && Math.abs(this.forwardSpeed) > 8 ? 0.7 : 1;
+      const punch = s.engineForce / (s.mass * 9.81); const spin = engineOk && forwardWanted && punch > 0.7 && frac < 0.4 && c.throttle > 0.6 ? clamp(1 - (punch - 0.7) * 0.5 * (1 - frac / 0.4) * (c.throttle - 0.6) / 0.4, 0.72, 1) : 1;
+      const rear = s.grip * 1.9 * hb * spin, front = s.grip * 1.9 * lockup * (c.handbrake && moving ? 1.05 : 1);
+      if (rear !== this.gripRear || front !== this.gripFront) { this.gripRear = rear; this.gripFront = front; for (let i = 0; i < this.wheelOffsets.length; i++) { const w = this.wheelOffsets[i]; if (!w.outrigger) ctl.setWheelFrictionSlip(i, w.steer ? front : rear); } }
     }
     const driveWheels = this.wheelOffsets.filter((w) => w.drive).length || 1;
     // `brakeForce` is the whole vehicle's braking force (≈1 g for cars); the foot brake splits it 60/40 front/rear,
@@ -163,6 +215,23 @@ export class Vehicle {
     ctl.updateVehicle(dt, undefined, groups(GROUP_VEHICLE, GROUP_WORLD | GROUP_PROP), (col) => col !== own);
     this.wheelsOnGround = 0; for (let i = 0; i < this.wheelOffsets.length; i++) if (ctl.wheelIsInContact(i)) this.wheelsOnGround++;
     this.airborne = this.wheelsOnGround === 0 ? this.airborne + dt : 0;
+    // Weight transfer. The controller applies tyre forces (almost) at the centre of mass, so a car would corner flat
+    // and brake level however soft its springs. Put the lever arm back: the body's own horizontal acceleration,
+    // taken from the last step, becomes a roll/pitch torque about the centre of mass — the body leans out of a
+    // bend, dives under the brakes and squats on the throttle, and the loaded wheels press harder (more grip
+    // outside, less inside), which is what makes a fast corner feel like one.
+    if (s.drivetrain === 'wheels' && !two(s) && this.wheelsOnGround >= 2 && this.time > 1) {
+      const v = this.body.linvel(); const ax = (v.x - this.prevVel.x) / dt, az = (v.z - this.prevVel.z) / dt;
+      const aLat = clamp(ax * _r.x + az * _r.z, -9, 9), aLong = clamp(ax * _f.x + az * _f.z, -12, 12); // body-space (right, forward); the lean saturates near 0.9 g
+      const hRoll = s.kind === 'supercar' ? 0.22 : s.mass > 5000 ? 0.55 : 0.5, hPitch = s.kind === 'supercar' ? 0.3 : s.mass > 5000 ? 0.4 : 0.5;
+      // fades out as the inside wheels lift (one wheel up: half; two up: nothing) — this lever must never tip a car over
+      const n = this.wheelOffsets.length - (this.wheelOffsets.some((w) => w.outrigger) ? 2 : 0); const share = clamp((this.wheelsOnGround - (n - 2)) / 2, 0, 1);
+      // _r is the body's right-hand axis (forward is +z, up +y, so right is −x). Turning right (acceleration towards the
+      // right) must roll the body to the left, i.e. lift the right side: a negative torque about the forward axis;
+      // braking (acceleration backwards) must drop the nose: a negative torque about the right axis.
+      const tRoll = -aLat * s.mass * hRoll * share * dt, tPitch = aLong * s.mass * hPitch * share * dt;
+      this.body.applyTorqueImpulse({ x: _f.x * tRoll + _r.x * tPitch, y: _f.y * tRoll + _r.y * tPitch, z: _f.z * tRoll + _r.z * tPitch }, true);
+    }
     // bikes: keep upright (lean into turns) with a corrective torque; everything: mild self-righting when flipped
     const rollErr = this.rollAngle; const upright = _u.y;
     if (s.kind === 'bicycle' || s.kind === 'dirtbike') {
@@ -289,6 +358,10 @@ export class Vehicle {
     if (this.hornTimer > 0) this.hornTimer -= dt;
   }
 
+  /** world-space centre of the body (the origin sits at the rear axle; cameras orbit the middle of the car) */
+  centreWorld(out = new THREE.Vector3()): THREE.Vector3 { return out.set(0, 0, this.centreZ).applyQuaternion(this.quaternion).add(this.position); }
+  /** body-space z of the middle of the car (forward of the origin at the rear axle) */
+  get bodyCentreZ() { return this.centreZ; }
   /** world-space seat position (seat index 0 = driver) */
   seatWorld(index: number, out = new THREE.Vector3()): THREE.Vector3 {
     const s = index === 0 ? this.spec.seat : this.spec.extraSeats[index - 1] ?? this.spec.seat;

@@ -59,8 +59,23 @@ export interface MintModel {
 export type MintQuality = 'low' | 'medium' | 'high';
 let quality: MintQuality = 'medium';
 export function setMintQuality(q: MintQuality) { quality = q; }
-/** texture edge (px) per map at each quality: Mint ships 2048² JPEGs, far more than a car needs at game distances */
+/**
+ * Texture edge (px) per map at each quality: Mint ships 2048² images. Vehicles are the hero objects — the one you drive
+ * fills the lower third of the screen — so they keep more than bins and benches do.
+ */
 const TEX_SIZE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 256, orm: 0, normal: 0 }, medium: { color: 512, orm: 256, normal: 0 }, high: { color: 1024, orm: 512, normal: 512 } };
+const TEX_SIZE_VEHICLE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 512, orm: 256, normal: 0 }, medium: { color: 1024, orm: 512, normal: 0 }, high: { color: 2048, orm: 1024, normal: 1024 } };
+/**
+ * Reflections. Mint paints are metallic (metalness from the ORM map); without an environment a metal in three.js is a
+ * black hole with a sun glint, which is why the cars used to look like dark camouflage. The game hands over a small
+ * pre-filtered sky (Sky.environment) and every tidied material reflects it; the intensity follows daylight.
+ */
+let envMap: THREE.Texture | null = null; let envIntensity = 1; const envUsers = new Set<THREE.MeshStandardMaterial>();
+export function setMintEnvironment(tex: THREE.Texture | null) { envMap = tex; for (const m of envUsers) { m.envMap = tex; m.needsUpdate = true; } }
+export function setMintEnvIntensity(v: number) { if (Math.abs(v - envIntensity) < 0.02) return; envIntensity = v; for (const m of envUsers) m.envMapIntensity = v; }
+/** opt a material (a procedural car's paint, say) into the same reflections as the Mint artwork */
+export function reflectSky(m: THREE.MeshStandardMaterial) { envUsers.add(m); m.envMap = envMap; m.envMapIntensity = envIntensity; }
+export function forgetReflections(m: THREE.MeshStandardMaterial) { envUsers.delete(m); }
 /** how many Mint models may stay resident; vehicles beyond it are evicted least-recently-used (see VehicleModel.evictMint) */
 export const MINT_BUDGET: Record<MintQuality, number> = { low: 60, medium: 110, high: 180 };
 export const mintQuality = () => quality;
@@ -89,13 +104,16 @@ export function decimate(geo: THREE.BufferGeometry, target: number): THREE.Buffe
   if (!index || !pos || pos.itemSize !== 3 || !MeshoptSimplifier.supported) return geo;
   const tris = index.count / 3; if (tris <= target * 1.2) return geo;
   const src = index.array; const idx = src instanceof Uint32Array ? src : Uint32Array.from(src as ArrayLike<number>);
+  // glTF attributes may be interleaved (meshopt pads octahedral normals to a 4-byte stride, so `array` is shared and strided):
+  // read every attribute through its accessors rather than its backing array
+  const tight = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => !(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && (a as THREE.BufferAttribute).array instanceof Float32Array && !a.normalized;
   let xyz: Float32Array;
-  if (pos.array instanceof Float32Array && !pos.normalized) xyz = pos.array;
+  if (tight(pos)) xyz = pos.array as Float32Array;
   else { xyz = new Float32Array(pos.count * 3); for (let i = 0; i < pos.count; i++) { xyz[i * 3] = pos.getX(i); xyz[i * 3 + 1] = pos.getY(i); xyz[i * 3 + 2] = pos.getZ(i); } }
   let out: Uint32Array;
   const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined; let uv: Float32Array | null = null;
   if (uvAttr && uvAttr.itemSize === 2 && uvAttr.count === pos.count) {
-    if (uvAttr.array instanceof Float32Array && !uvAttr.normalized) uv = uvAttr.array;
+    if (tight(uvAttr)) uv = uvAttr.array as Float32Array;
     else { uv = new Float32Array(pos.count * 2); for (let i = 0; i < pos.count; i++) { uv[i * 2] = uvAttr.getX(i); uv[i * 2 + 1] = uvAttr.getY(i); } }
   }
   const want = Math.max(3, Math.floor(target) * 3); const W = [UV_WEIGHT, UV_WEIGHT];
@@ -112,10 +130,13 @@ export function decimate(geo: THREE.BufferGeometry, target: number): THREE.Buffe
   const remap = new Int32Array(pos.count).fill(-1); let n = 0; for (let i = 0; i < out.length; i++) { const v = out[i]; if (remap[v] < 0) remap[v] = n++; }
   const g = new THREE.BufferGeometry();
   for (const [name, attr] of Object.entries(geo.attributes)) {
-    const a = attr as THREE.BufferAttribute; if (!a.array) continue; const size = a.itemSize; const from = a.array as unknown as ArrayLike<number>;
-    const Ctor = from.constructor as unknown as new (n: number) => THREE.TypedArray; const to = new Ctor(n * size);
-    for (let v = 0; v < pos.count; v++) { const r = remap[v]; if (r < 0) continue; for (let k = 0; k < size; k++) to[r * size + k] = from[v * size + k]; }
-    g.setAttribute(name, new THREE.BufferAttribute(to, size, a.normalized));
+    const a = attr as THREE.BufferAttribute | THREE.InterleavedBufferAttribute; if (!a.array || a.count !== pos.count) continue; const size = a.itemSize;
+    // de-interleave through getComponent (normalized ints come back as floats in −1…1 / 0…1, so the copy is plain float)
+    const inter = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute || a.normalized;
+    const Ctor = inter ? Float32Array : (a.array.constructor as unknown as new (n: number) => THREE.TypedArray); const to = new Ctor(n * size);
+    if (inter) { for (let v = 0; v < pos.count; v++) { const r = remap[v]; if (r < 0) continue; for (let k = 0; k < size; k++) to[r * size + k] = a.getComponent(v, k); } }
+    else { const from = a.array as unknown as ArrayLike<number>; for (let v = 0; v < pos.count; v++) { const r = remap[v]; if (r < 0) continue; for (let k = 0; k < size; k++) to[r * size + k] = from[v * size + k]; } }
+    g.setAttribute(name, new THREE.BufferAttribute(to, size, false));
   }
   const ni = n < 65536 ? new Uint16Array(out.length) : new Uint32Array(out.length); for (let i = 0; i < out.length; i++) ni[i] = remap[out[i]];
   g.setIndex(new THREE.BufferAttribute(ni, 1));
@@ -172,11 +193,12 @@ function shrink(tex: THREE.Texture | null, px: number, done: Set<THREE.Texture>)
   } catch { /* keep the original */ }
   return tex;
 }
-function tidyMaterial(m: THREE.Material, done: Set<THREE.Texture>) {
-  const s = m as THREE.MeshStandardMaterial; const t = TEX_SIZE[quality];
+function tidyMaterial(m: THREE.Material, done: Set<THREE.Texture>, group: MintGroup) {
+  const s = m as THREE.MeshStandardMaterial; const t = (group === 'vehicles' ? TEX_SIZE_VEHICLE : TEX_SIZE)[quality];
   if (s.map) s.map = shrink(s.map, t.color, done);
   // without its roughness/metalness maps a glTF material would fall back to the factors (usually 1 / 1 = chrome): pick plain paint instead
   if (t.orm <= 0 && (s.roughnessMap || s.metalnessMap)) { s.roughness = 0.75; s.metalness = 0.08; }
+  if (s.isMeshStandardMaterial) { envUsers.add(s); s.envMap = envMap; s.envMapIntensity = envIntensity; }
   if (s.roughnessMap) s.roughnessMap = shrink(s.roughnessMap, t.orm, done);
   if (s.metalnessMap) s.metalnessMap = shrink(s.metalnessMap, t.orm, done);
   if (s.aoMap) s.aoMap = shrink(s.aoMap, t.orm, done);
@@ -213,10 +235,10 @@ export function bakeScene(scene: THREE.Object3D, slug: string, entry: MintEntry)
   const box = new THREE.Box3(); for (const p of raw) { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox!); }
   const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
   for (const p of raw) { p.geo.translate(-c.x, -box.min.y, -c.z); p.geo.computeBoundingBox(); p.geo.computeBoundingSphere(); }
-  const done = new Set<THREE.Texture>(); for (const p of raw) tidyMaterial(p.mat, done);
+  const done = new Set<THREE.Texture>(); for (const p of raw) tidyMaterial(p.mat, done, entry.g);
   const model: MintModel = {
     slug, entry, parts: raw, size, triangles,
-    dispose() { for (const p of raw) { p.geo.dispose(); const s = p.mat as THREE.MeshStandardMaterial; for (const t of [s.map, s.normalMap, s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap]) t?.dispose(); p.mat.dispose(); } live.delete(slug); cache.delete(slug); }
+    dispose() { for (const p of raw) { p.geo.dispose(); const s = p.mat as THREE.MeshStandardMaterial; envUsers.delete(s); for (const t of [s.map, s.normalMap, s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap]) t?.dispose(); p.mat.dispose(); } live.delete(slug); cache.delete(slug); }
   };
   return model;
 }

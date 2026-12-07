@@ -76,9 +76,10 @@ describe('round 10 · Mint library', () => {
       const front = p.wheels.filter((w) => w.def.steer), rear = p.wheels.filter((w) => !w.def.steer); expect(front.length).toBe(2); expect(rear.length).toBe(2);
       expect(front[0].def.z).toBeLessThan(rear[0].def.z); expect(Math.abs(rear[0].def.z)).toBeLessThan(0.35); // the detected rear axle lands near the spec's
       expect(rear[0].def.z - front[0].def.z).toBeCloseTo(0.66 * s.length, 0); // the toy's wheelbase (0.66 L) was read off the mesh
-      // cabin position decides the facing: the cabin must end up behind the centre (towards +Z) either way
+      // the file's +Z is the front (glTF convention, as Mint ships it) and lands at −Z whatever the roofline says: a toy
+      // with its cabin at the back keeps it behind the centre, a cab-forward one (van, pickup) keeps it ahead
       const pos = p.skins![0].geo.attributes.position; let roofZ = 0, n = 0; for (let i = 0; i < pos.count; i++) if (pos.getY(i) > box.max.y - 0.05) { roofZ += pos.getZ(i); n++; }
-      expect(roofZ / n).toBeGreaterThan((box.min.z + box.max.z) / 2);
+      if (cabinBack) expect(roofZ / n).toBeGreaterThan((box.min.z + box.max.z) / 2); else expect(roofZ / n).toBeLessThan((box.min.z + box.max.z) / 2);
       expect(p.wheels[0].geo.attributes.position.count).toBeGreaterThan(0); // overlay tyres have geometry
     }
     // the detector gives up on a featureless slab rather than inventing axles

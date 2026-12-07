@@ -18,7 +18,7 @@ export interface VehicleSpec {
   id: string; name: string; kind: VehicleKind; drivetrain: Drivetrain;
   source: 'glb' | 'procedural' | 'mint'; path?: string;
   /** Mint artwork (see assets/Mint.ts): one rigid textured mesh scaled to `length`; wheels are detected from the geometry */
-  mint?: { slug: string; /** which way the model's own front points ('auto' = read it off the roofline for cars) */ face: 'auto' | '+z' | '-z'; /** extra x scale when a model is too wide for its length */ widthScale: number; wheels: 2 | 4; /** spinning wheel overlays over the baked wheels while moving */ overlay: boolean };
+  mint?: { slug: string; /** which way the model's own front points (+z, the glTF convention Mint follows; 'auto' means the same, '-z' is a per-model override) */ face: 'auto' | '+z' | '-z'; /** extra x scale when a model is too wide for its length */ widthScale: number; wheels: 2 | 4; /** spinning wheel overlays over the baked wheels while moving */ overlay: boolean };
   color: string; price: number; description: string;
   length: number; width: number; height: number; wheelbase: number; track: number; wheelRadius: number; mass: number;
   /** m/s */ maxSpeed: number; engineForce: number;
@@ -135,9 +135,8 @@ function mint(slug: string, name: string, cls: MintClass, description: string, o
   const width = Math.round(rawW * squeeze * 100) / 100, height = Math.round(dy * k * 100) / 100, wheelbase = Math.round(c.wb * length * 100) / 100;
   const dims: ModelDims = { length, width, height, wheelbase, track: Math.max(0.3, width - 0.34), wheelRadius: c.wheelRadius, seat: [0, 0, 0], paint: '#ffffff', bounds: { min: [-width / 2, 0, -length + (length - wheelbase) / 2], max: [width / 2, height, (length - wheelbase) / 2] } };
   const mass = rest.mass ?? c.mass; const ro = (length - wheelbase) / 2; const kind = rest.kind ?? c.kind;
-  const carLike = kind === 'car' || kind === 'supercar' || kind === 'taxi' || kind === 'police'; // only cars have a roofline that tells the bonnet from the boot
   return {
-    id: slug, name, kind, drivetrain: 'wheels', source: 'mint', mint: { slug, face: face === 'auto' && !carLike ? '+z' : face, widthScale, wheels: c.wheels, overlay }, color: '#ffffff', price: c.price, description,
+    id: slug, name, kind, drivetrain: 'wheels', source: 'mint', mint: { slug, face: face === 'auto' ? '+z' : face, widthScale, wheels: c.wheels, overlay }, color: '#ffffff', price: c.price, description,
     length, width, height, wheelbase, track: dims.track, wheelRadius: c.wheelRadius, mass,
     maxSpeed: c.maxSpeed, engineForce: mass * c.power * (electric ? 1.15 : 1), brakeForce: mass * (mass > 4000 ? 7.5 : 10), steerMax: mass > 4000 ? 0.5 : c.kind === 'supercar' ? 0.44 : 0.46, grip: c.grip,
     fuelTank: electric ? 80 : mass > 4000 ? 200 : 55, consumption: electric ? 18 : mass > 4000 ? 24 : 8, electric,

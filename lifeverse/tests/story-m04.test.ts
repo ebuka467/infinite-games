@@ -99,7 +99,7 @@ describe('story mode · M04 Day One', () => {
     expect(jobs.employment?.jobId).toBe('clerk'); expect(jobs.employment?.buildingId).toBe(work.id); expect(jobs.employment?.lastShiftDay).toBe(g.clock.day);
     const card = document.querySelector('.panel'); expect(card?.textContent).toContain('Mission passed'); expect(card?.textContent).toContain('First payslip'); expect(card?.textContent).toContain('hired as Office clerk'); expect(card?.textContent).toContain('Port'); expect(card?.textContent).toContain('kept it kind');
     panelButtons().find((b) => b.textContent === 'Continue')!.click(); h.tick(0.1);
-    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.length).toBe(0); // M05 is not written yet
+    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.every((k) => k.letter === 'E')).toBe(true); // M05 follows (shown in Tomas's garage hours)
     expect(badgeOn()).toBe(false); // badge off after the mission
     // persistence
     const snap = JSON.parse(JSON.stringify(story.serialize()));

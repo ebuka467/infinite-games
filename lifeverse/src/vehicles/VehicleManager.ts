@@ -130,7 +130,9 @@ export class VehicleManager implements GameSystem {
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
         if (g.terrain.isWater(x, z) || Math.hypot(x - g.player.position.x, z - g.player.position.z) < 12) continue;
         if (this.vehicles.some((v) => (v.position.x - x) ** 2 + (v.position.z - z) ** 2 < 36)) continue;
-        const specId = placeFleetAt(x, z, LOCATIONS, h) ?? trafficPick(districtAt(x, z).id, ((h >>> 6) % 1000) / 1000, ((h >>> 16) % 1000) / 1000); const paint = trafficPaint(FLEET_BY_ID[specId], h >>> 10);
+        let specId = placeFleetAt(x, z, LOCATIONS, h) ?? trafficPick(districtAt(x, z).id, ((h >>> 6) % 1000) / 1000, ((h >>> 16) % 1000) / 1000);
+        if (p.halfWidth <= 3.6 && FLEET_BY_ID[specId].length > 6.2) { specId = trafficPick(districtAt(x, z).id, ((h >>> 6) % 1000) / 1000, ((h >>> 16) % 1000) / 1000); if (FLEET_BY_ID[specId].length > 6.2) continue; } // a bus half on the kerb of a 7 m lane blocks it for everyone
+        const paint = trafficPaint(FLEET_BY_ID[specId], h >>> 10);
         const id = `park-${key}`; this.parkedKeys.set(key, id); this.ambient.add(id);
         void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.controls.handbrake = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
       }
@@ -223,7 +225,7 @@ export class VehicleManager implements GameSystem {
     if (!instant && v.speed > 4 && v.spec.drivetrain !== 'hull') { events.emit('ui:toast', { text: 'Slow down before getting out.', kind: 'warn' }); return; }
     if (!instant && v.spec.drivetrain === 'air' && v.wheelsOnGround === 0) { events.emit('ui:toast', { text: 'Land first.', kind: 'warn' }); return; }
     const seat = this.seatIndex;
-    if (seat === 0) { v.driver = null; v.controls = noControls(); if (v.spec.drivetrain !== 'air') v.engineOn = false; } else v.passengers[seat - 1] = null;
+    if (seat === 0) { v.driver = null; v.controls = noControls(); v.controls.handbrake = v.spec.drivetrain === 'wheels'; if (v.spec.drivetrain !== 'air') v.engineOn = false; } else v.passengers[seat - 1] = null; // handbrake on when you step out: she stays where you left her
     v.playerInside = false; this.current = null;
     const out = v.exitPoint(g.terrain, -1);
     p.attachModelTo(null); p.collider.setCollisionGroups(groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC));
@@ -232,6 +234,7 @@ export class VehicleManager implements GameSystem {
     g.touch?.setMode('walk'); v.doorOpen = 1; setTimeout(() => { v.doorOpen = 0; }, 900);
     const interact = g.getSystem<InteractSystem>('interact'); if (interact) interact.suppressed = false;
     this.enterCooldown = 0.8;
+    const it = this.registry.get(`vehicle:${v.id}`); if (it) { it.x = v.position.x; it.y = v.position.y; it.z = v.position.z; }
     events.emit('player:exitedVehicle', { vehicleId: v.id });
   }
   private witnessCheck(v: Vehicle) {
@@ -285,6 +288,8 @@ export class VehicleManager implements GameSystem {
       else { c.throttle = clamp(c.throttle + (fr.y * 0.6) * dt, 0, 1); if (fr.brake) c.throttle = Math.max(0, c.throttle - 1.2 * dt); c.pitch = fr.pitch + (inp.isDown('back') && v.wheelsOnGround === 0 ? 0.5 : 0) - (inp.isDown('forward') && v.wheelsOnGround === 0 && !inp.isDown('sprint') ? 0 : 0); c.roll = 0; c.yaw = v.wheelsOnGround ? 0 : fr.x * 0.4; c.brake = fr.brake && v.wheelsOnGround ? 1 : 0; }
     } else {
       c.throttle = fr.y; c.brake = fr.brake ? 1 : 0; c.handbrake = fr.brake && Math.abs(v.forwardSpeed) > 6 && v.spec.drivetrain === 'wheels' && v.spec.kind !== 'bicycle';
+      // hill hold: no pedal and (almost) stopped → the brakes hold her, so a car does not roll away down a lane while you read the map
+      if (v.spec.drivetrain === 'wheels' && Math.abs(c.throttle) < 0.05 && Math.abs(v.forwardSpeed) < 0.8) c.brake = 1;
       c.lift = (inp.isDown('liftUp') ? 1 : 0) - (inp.isDown('liftDown') ? 1 : 0);
       if (v.spec.kind === 'bicycle') { if (fr.sprint && g.player.stamina > 1) { c.throttle *= 1.35; g.player.stamina = clamp(g.player.stamina - 6 * dt, 0, 100); } else g.player.stamina = clamp(g.player.stamina + 3 * dt, 0, 100); }
     }
@@ -305,10 +310,11 @@ export class VehicleManager implements GameSystem {
       if (Math.abs(lz) > r || Math.abs(lx) > hw) continue;
       const cd = this.npcHitCooldown.get(n.person.id) ?? 0; if (cd > 0) { this.npcHitCooldown.set(n.person.id, cd - dt); continue; }
       this.npcHitCooldown.set(n.person.id, 4);
-      npcs.hit(n, v.speed, v === this.current || v.playerInside); this.stats.pedestriansHit++;
+      const myFault = v.driver === 'player'; // a passenger in a cab or on a bus is not the one who hit them
+      npcs.hit(n, v.speed, myFault); this.stats.pedestriansHit++;
       // shove the pedestrian out of the way
       const push = clamp(v.speed * 0.4, 1.5, 5); n.position.x += (lx > 0 ? 1 : -1) * (c * push) + s * v.speed * 0.15; n.position.z += (lx > 0 ? -1 : 1) * (s * push) + c * v.speed * 0.15; n.syncBody();
-      if (v === this.current) { this.game.camera.shake = 0.5; events.emit('ui:toast', { text: `You hit ${n.person.name}!`, kind: 'warn' }); }
+      if (v === this.current) { this.game.camera.shake = 0.5; events.emit('ui:toast', { text: myFault ? `You hit ${n.person.name}!` : `The driver clips ${n.person.name}. Everyone pretends not to notice.`, kind: 'warn' }); }
     }
   }
 
@@ -332,7 +338,7 @@ export class VehicleManager implements GameSystem {
     const cam = g.camera.camera.position;
     for (const v of this.vehicles) {
       v.update(dt, night, cam.distanceTo(v.position));
-      if (v !== cur && (v.speed > 0.05 || v.ambient)) { const it = this.registry.get(`vehicle:${v.id}`); if (it) { it.x = v.position.x; it.y = v.position.y; it.z = v.position.z; } }
+      if (v === cur || v.speed > 0.05 || v.ambient) { const it = this.registry.get(`vehicle:${v.id}`); if (it) { it.x = v.position.x; it.y = v.position.y; it.z = v.position.z; } } // the one you are in moves too — its prompt must be where you step out
     }
     if (cur) {
       // the player's own body rides along in the seat; camera + streaming follow the vehicle

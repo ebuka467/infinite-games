@@ -243,7 +243,8 @@ export class Game {
     if (this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
     this.dynTimer = 0; let scale = this.renderScale;
     const floor = this.settings.quality === 'low' ? 0.5 : 0.6;
-    if (this.fps < 26 && scale > floor) scale = Math.max(floor, scale - 0.1);
+    if (this.fps < 12 && scale > floor) scale = floor; // far too slow: one jump (each resize is itself a long frame on a weak GPU)
+    else if (this.fps < 26 && scale > floor) scale = Math.max(floor, scale - 0.1);
     else if (this.fps > 56 && scale < 1) scale = Math.min(1, scale + 0.1);
     if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); }
     if (this.fps < 20 && scale <= floor + 1e-6 && this.settings.quality !== 'low') {

@@ -2,7 +2,8 @@
  * Small procedural props that missions hand to actors or drop into the world: grocery bags that sit
  * in the player's arms, an extension ladder that rides in a pickup bed and later leans on a wall, a
  * pie dish, a handwritten list, a purse, a loaf, market crates and stalls for a chase, a staff badge,
- * a stack of manifests and a first payslip. Nothing here touches physics — these are set dressing for
+ * a stack of manifests and a first payslip, a bunch of car keys, a mechanic's creeper and a child's car seat.
+ * Nothing here touches physics — these are set dressing for
  * the acted beats.
  */
 import * as THREE from 'three';
@@ -118,5 +119,40 @@ export function makePayslip(): THREE.Group {
   for (let i = 0; i < 9; i++) { const w = 0.07 + ((i * 5) % 4) * 0.02; const line = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.005), ink); line.position.set(-0.095 + w / 2, 0.25 - i * 0.02, 0.0005); g.add(line); const num = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.005), ink); num.position.set(0.075, 0.25 - i * 0.02, 0.0005); g.add(num); }
   const box = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshStandardMaterial({ color: 0xe9eefb, roughness: 1, side: THREE.DoubleSide })); box.position.set(0.045, 0.045, 0.0005); g.add(box);
   const net = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.009), ink); net.position.set(0.055, 0.045, 0.001); g.add(net);
+  return g;
+}
+
+/** A bunch of car keys on a ring with a leather fob; origin at the ring's centre, keys hanging along −y. */
+export function makeCarKeys(): THREE.Group {
+  const g = new THREE.Group(); const steel = mat(0xb8bcc2, { rough: 0.35, metal: 0.8 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.003, 6, 16), steel); g.add(ring);
+  for (const [dx, rz] of [[-0.012, 0.25], [0.012, -0.2]] as const) {
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.003), steel); key.position.set(dx, -0.048, 0); key.rotation.z = rz; g.add(key);
+    const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.003, 10), steel); bow.rotation.x = Math.PI / 2; bow.position.set(dx - Math.sin(rz) * 0.026, -0.024, 0); g.add(bow);
+  }
+  const fob = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.045, 0.006), mat(0x5a3a22, { rough: 0.9 })); fob.position.set(0, -0.05, 0.006); fob.rotation.z = -0.1; g.add(fob);
+  return g;
+}
+
+/** A mechanic's creeper: a padded board on four castors, lying along +z; origin at the floor under its centre. */
+export function makeCreeper(): THREE.Group {
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 1.05), mat(0xb3261e, { rough: 0.7 })); board.position.y = 0.085; board.castShadow = true; g.add(board);
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.3), mat(0x2a2a2e, { rough: 0.95 })); pad.position.set(0, 0.13, 0.36); g.add(pad);
+  for (const [dx, dz] of [[-0.18, -0.42], [0.18, -0.42], [-0.18, 0.42], [0.18, 0.42]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 10), mat(0x1c1c1c, { rough: 0.6 })); w.rotation.z = Math.PI / 2; w.position.set(dx, 0.035, dz); g.add(w); }
+  return g;
+}
+
+/** A child's car seat: moulded shell, headrest and a harness; origin at the bottom centre, facing +z. */
+export function makeChildSeat(): THREE.Group {
+  const g = new THREE.Group(); const shell = mat(0x3b3f4a, { rough: 0.85 }); const cloth = mat(0x9b2d2d, { rough: 0.95 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.42), shell); base.position.set(0, 0.07, 0); base.castShadow = true; g.add(base);
+  const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.34), cloth); cushion.position.set(0, 0.165, 0.02); g.add(cushion);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.58, 0.12), shell); back.position.set(0, 0.42, -0.19); back.rotation.x = -0.18; back.castShadow = true; g.add(back);
+  const backPad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.03), cloth); backPad.position.set(0, 0.4, -0.125); backPad.rotation.x = -0.18; g.add(backPad);
+  for (const dx of [-0.21, 0.21]) { const wing = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.2), shell); wing.position.set(dx, 0.62, -0.1); wing.rotation.x = -0.18; g.add(wing); }
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.05), cloth); head.position.set(0, 0.7, -0.085); head.rotation.x = -0.18; g.add(head);
+  for (const dx of [-0.08, 0.08]) { const strap = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.36, 0.01), mat(0x14161a, { rough: 0.9 })); strap.position.set(dx, 0.36, -0.1); strap.rotation.x = -0.22; g.add(strap); }
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.02), mat(0xc0c4cc, { rough: 0.4, metal: 0.6 })); buckle.position.set(0, 0.2, 0.06); g.add(buckle);
   return g;
 }

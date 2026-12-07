@@ -17,6 +17,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import manifest from './mint-manifest.json';
 
 export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools';
@@ -63,6 +64,63 @@ const TEX_SIZE: Record<MintQuality, { color: number; orm: number; normal: number
 /** how many Mint models may stay resident; vehicles beyond it are evicted least-recently-used (see VehicleModel.evictMint) */
 export const MINT_BUDGET: Record<MintQuality, number> = { low: 60, medium: 110, high: 180 };
 export const mintQuality = () => quality;
+/**
+ * Triangles a baked model keeps per quality. Mint ships everything at ~20k triangles — a litter bin, a pigeon and a
+ * supercar alike — and the island plants thousands of bins and benches, so without this the street furniture alone
+ * put 20–30 million triangles in front of the camera every frame. Meshes are decimated once at bake time
+ * (meshoptimizer's simplifier, ~10–30 ms per model); instanced users trim further for their own purpose (see PROP_TRIS).
+ */
+export const TRI_BUDGET: Record<MintQuality, Record<MintGroup, number>> = {
+  low: { vehicles: 5000, animals: 1500, houses: 5000, props: 3000, tools: 800 },
+  medium: { vehicles: 10000, animals: 3000, houses: 10000, props: 6000, tools: 1500 },
+  high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000 }
+};
+export const triBudget = (g: MintGroup) => TRI_BUDGET[quality][g];
+/** street / garden furniture: triangles for a ~1 m piece; bigger pieces (sheds, gazebos) get up to 2.5× (PropSystem) */
+export const PROP_TRIS: Record<MintQuality, number> = { low: 1200, medium: 2500, high: 6000 };
+let simplifierReady: Promise<boolean> | null = null;
+const simplifier = () => simplifierReady ??= (MeshoptSimplifier.supported ? MeshoptSimplifier.ready.then(() => true, () => false) : Promise.resolve(false));
+/** weight of the UV error against the position error while collapsing: keeps texture islands from smearing across seams */
+const UV_WEIGHT = 4;
+
+/** Collapse an indexed geometry down to about `target` triangles (in place semantics: the old geometry is disposed). No-op when it is already small enough or the simplifier is unavailable. */
+export function decimate(geo: THREE.BufferGeometry, target: number): THREE.BufferGeometry {
+  const index = geo.index; const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+  if (!index || !pos || pos.itemSize !== 3 || !MeshoptSimplifier.supported) return geo;
+  const tris = index.count / 3; if (tris <= target * 1.2) return geo;
+  const src = index.array; const idx = src instanceof Uint32Array ? src : Uint32Array.from(src as ArrayLike<number>);
+  let xyz: Float32Array;
+  if (pos.array instanceof Float32Array && !pos.normalized) xyz = pos.array;
+  else { xyz = new Float32Array(pos.count * 3); for (let i = 0; i < pos.count; i++) { xyz[i * 3] = pos.getX(i); xyz[i * 3 + 1] = pos.getY(i); xyz[i * 3 + 2] = pos.getZ(i); } }
+  let out: Uint32Array;
+  const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined; let uv: Float32Array | null = null;
+  if (uvAttr && uvAttr.itemSize === 2 && uvAttr.count === pos.count) {
+    if (uvAttr.array instanceof Float32Array && !uvAttr.normalized) uv = uvAttr.array;
+    else { uv = new Float32Array(pos.count * 2); for (let i = 0; i < pos.count; i++) { uv[i * 2] = uvAttr.getX(i); uv[i * 2 + 1] = uvAttr.getY(i); } }
+  }
+  const want = Math.max(3, Math.floor(target) * 3); const W = [UV_WEIGHT, UV_WEIGHT];
+  try {
+    // pass 1 respects every attribute seam (no texture distortion at all) — on Mint meshes, stitched from hundreds of
+    // texture islands, that stalls at 20–40 % of the triangles; pass 2 may then collapse across seams (Permissive), the
+    // UV weight steering it towards collapses the texture survives
+    const S = MeshoptSimplifier;
+    [out] = uv ? S.simplifyWithAttributes(idx, xyz, 3, uv, 2, W, null, want, 0.1, ['Prune']) : S.simplify(idx, xyz, 3, want, 0.1, ['Prune']);
+    if (out.length > want * 1.25) [out] = uv ? S.simplifyWithAttributes(out, xyz, 3, uv, 2, W, null, want, 0.1, ['Permissive', 'Prune']) : S.simplify(out, xyz, 3, want, 0.1, ['Permissive', 'Prune']);
+  } catch { return geo; }
+  if (!out.length || out.length >= idx.length) return geo;
+  // compact to the vertices still referenced
+  const remap = new Int32Array(pos.count).fill(-1); let n = 0; for (let i = 0; i < out.length; i++) { const v = out[i]; if (remap[v] < 0) remap[v] = n++; }
+  const g = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(geo.attributes)) {
+    const a = attr as THREE.BufferAttribute; if (!a.array) continue; const size = a.itemSize; const from = a.array as unknown as ArrayLike<number>;
+    const Ctor = from.constructor as unknown as new (n: number) => THREE.TypedArray; const to = new Ctor(n * size);
+    for (let v = 0; v < pos.count; v++) { const r = remap[v]; if (r < 0) continue; for (let k = 0; k < size; k++) to[r * size + k] = from[v * size + k]; }
+    g.setAttribute(name, new THREE.BufferAttribute(to, size, a.normalized));
+  }
+  const ni = n < 65536 ? new Uint16Array(out.length) : new Uint32Array(out.length); for (let i = 0; i < out.length; i++) ni[i] = remap[out[i]];
+  g.setIndex(new THREE.BufferAttribute(ni, 1));
+  geo.dispose(); return g;
+}
 
 type SceneLoader = (url: string) => Promise<THREE.Object3D>;
 let override: SceneLoader | null = null;
@@ -150,6 +208,8 @@ export function bakeScene(scene: THREE.Object3D, slug: string, entry: MintEntry)
     const merged = same ? mergeGeometries(geos, false) : null;
     if (merged) { for (const g of geos) g.dispose(); raw.push({ geo: merged, mat }); } else for (const g of geos) raw.push({ geo: g, mat });
   }
+  // trim to the quality budget (see TRI_BUDGET); the share is split between parts when a file has several
+  const budget = triBudget(entry.g); if (triangles > budget * 1.2) { for (const p of raw) p.geo = decimate(p.geo, Math.max(200, Math.round(budget * ((p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3) / triangles))); triangles = 0; for (const p of raw) triangles += p.geo.index ? p.geo.index.count / 3 : p.geo.attributes.position.count / 3; }
   const box = new THREE.Box3(); for (const p of raw) { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox!); }
   const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
   for (const p of raw) { p.geo.translate(-c.x, -box.min.y, -c.z); p.geo.computeBoundingBox(); p.geo.computeBoundingSphere(); }
@@ -179,6 +239,7 @@ export function loadMint(slug: string): Promise<MintModel | null> {
         console.warn(`[mint] ${slug}: vendored copy failed (${(e as Error)?.message ?? e}) — falling back to the CDN`);
         (await vendoredIndex()).delete(slug); scene = await loadScene(cdn);
       }
+      await simplifier();
       const m = bakeScene(scene, slug, entry); live.set(slug, m); noteNet(true); retryAfter.delete(slug); return m;
     } catch (e) {
       const msg = String((e as Error)?.message ?? e); lastError = `${slug}: ${msg}`.slice(0, 200);
@@ -208,13 +269,13 @@ export function mintGroup(m: MintModel, scale = 1, yaw = 0): THREE.Group {
   for (const p of m.parts) { const mesh = new THREE.Mesh(p.geo, p.mat); mesh.castShadow = true; mesh.receiveShadow = false; g.add(mesh); }
   g.scale.setScalar(scale); g.rotation.y = yaw; return g;
 }
-/** Merge the parts into one geometry (for instancing); world transform baked in. Keeps the first material. */
-export function mintMerged(m: MintModel, scale = 1, yaw = 0): { geo: THREE.BufferGeometry; mat: THREE.Material } {
+/** Merge the parts into one geometry (for instancing); world transform baked in. Keeps the first material. `maxTris` trims it further (a cabin used as a garden shed needs far less than a house). */
+export function mintMerged(m: MintModel, scale = 1, yaw = 0, maxTris = Infinity): { geo: THREE.BufferGeometry; mat: THREE.Material } {
   const mat4 = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
-  const list = m.parts.map((p) => { const g = p.geo.clone(); g.applyMatrix4(mat4); return g.index ? g.toNonIndexed() : g; });
   let geo: THREE.BufferGeometry;
-  if (list.length === 1) geo = list[0];
+  if (m.parts.length === 1) { geo = m.parts[0].geo.clone(); geo.applyMatrix4(mat4); if (Number.isFinite(maxTris)) geo = decimate(geo, maxTris); } // indexed stays indexed: a third of the vertex data of the unrolled mesh
   else { // hand-rolled merge: Mint files are single meshes, this is only a safety net
+    const list = m.parts.map((p) => { const g = p.geo.clone(); g.applyMatrix4(mat4); return g.index ? g.toNonIndexed() : g; });
     let count = 0; for (const g of list) count += g.attributes.position.count;
     const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2); let o = 0;
     for (const g of list) { const n = g.attributes.position.count; pos.set(g.attributes.position.array as Float32Array, o * 3); if (g.attributes.normal) nor.set(g.attributes.normal.array as Float32Array, o * 3); if (g.attributes.uv) uv.set(g.attributes.uv.array as Float32Array, o * 2); o += n; }

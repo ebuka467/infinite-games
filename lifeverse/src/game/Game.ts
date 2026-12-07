@@ -3,11 +3,12 @@
  * Systems (vehicles, NPCs, interiors, economy, household, story…) register through `systems`.
  */
 import * as THREE from 'three';
-import { Physics, FIXED_STEP } from '../core/Physics';
+import { Physics, FIXED_STEP, MAX_STEP, MAX_STEPS } from '../core/Physics';
 import { Clock } from '../core/Clock';
 import { Input } from '../core/Input';
 import { Settings, defaultSettings, sanitizeSettings } from '../core/Settings';
 import { events } from '../core/Events';
+import { setMintQuality } from '../assets/Mint';
 import { buildCityPlan, type CityPlanData } from '../world/CityPlan';
 import { Terrain } from '../world/Terrain';
 import { TerrainStreamer, LOD_PRESETS } from '../world/TerrainStreamer';
@@ -93,7 +94,9 @@ export class Game {
     this.renderer.shadowMap.enabled = s.quality !== 'low';
     if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
-    if (this.buildings) { this.buildings.detailRadius = s.quality === 'high' ? 5 : s.quality === 'medium' ? 4 : 3; }
+    // detailed buildings within N chunks (the massing boxes stand in beyond): 25 / 49 / 121 chunks of ~50k triangles each
+    if (this.buildings) { this.buildings.detailRadius = s.quality === 'high' ? 5 : s.quality === 'medium' ? 3 : 2; this.buildings.physicsRadius = s.quality === 'high' ? 2 : 1; }
+    setMintQuality(s.quality); // texture sizes, triangle budgets and the furniture view radius of artwork loaded from now on
     this.clock.dayLengthMinutes = s.dayLengthMinutes;
     this.input.sensitivity = 0.0022 * s.sensitivity; this.input.invertY = s.invertY;
     for (const [k, v] of Object.entries(s.bindings)) if (v) this.input.bindings[k as keyof typeof this.input.bindings] = v;
@@ -187,15 +190,19 @@ export class Game {
     if (!this.paused) {
       this.camera.applyLook(frame.lookX, frame.lookY);
       this.clock.tick(dt);
+      // Fixed 60 Hz steps while the machine keeps up. When a frame takes longer than four steps the simulation
+      // used to drop the remainder, so below 15 fps everything ran in slow motion and a key press took seconds to
+      // show: instead the step grows (to at most 1/15 s) so game time keeps pace with the clock on slow hardware.
       this.accumulator += dt; let steps = 0;
-      while (this.accumulator >= FIXED_STEP && steps < 4) {
+      const step = Math.min(MAX_STEP, Math.max(FIXED_STEP, this.accumulator / MAX_STEPS));
+      while (this.accumulator >= step && steps < MAX_STEPS) {
         const hasGround = this.terrainStreamer.hasPhysicsAt(this.player.position.x, this.player.position.z);
-        this.guarded('player', () => this.player.step(FIXED_STEP, frame, this.camera.forwardYaw, hasGround));
-        for (const s of this.systems) if (s.fixedUpdate) this.guarded(s.name, () => s.fixedUpdate!(FIXED_STEP));
-        this.guarded('physics', () => this.physics.step());
-        this.accumulator -= FIXED_STEP; steps++;
+        this.guarded('player', () => this.player.step(step, frame, this.camera.forwardYaw, hasGround));
+        for (const s of this.systems) if (s.fixedUpdate) this.guarded(s.name, () => s.fixedUpdate!(step));
+        this.guarded('physics', () => this.physics.step(step));
+        this.accumulator -= step; steps++;
       }
-      if (steps === 4) this.accumulator = 0;
+      if (steps === MAX_STEPS && this.accumulator > step) this.accumulator = 0; // still behind (a hitch longer than 0.25 s): drop the rest rather than spiral
       for (const s of this.systems) if (s.update) this.guarded(s.name, () => s.update!(dt));
       for (const f of this.onFrame) this.guarded('frame', () => f(dt));
       this.guarded('player', () => this.player.updateVisual(dt, this.camera.forwardYaw));
@@ -225,14 +232,26 @@ export class Game {
       this.hud.update(dt, hs, this.terrain);
     });
   }
-  /** Keeps phones and weak GPUs smooth: after a warm-up, a sustained low frame rate lowers the render scale (down to 60 %), headroom raises it again. */
+  /**
+   * Keeps phones and weak GPUs smooth: after a warm-up, a sustained low frame rate lowers the render scale (down to 60 %,
+   * 50 % on Low), headroom raises it again. A machine that still cannot hold 20 fps at the lowest scale is switched to
+   * Low quality once (with a toast) rather than left to crawl.
+   */
+  private slowChecks = 0; private autoLowered = false;
   private adaptResolution(dt: number) {
     this.runSeconds += dt; this.dynTimer += dt;
     if (this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
     this.dynTimer = 0; let scale = this.renderScale;
-    if (this.fps < 26 && scale > 0.6) scale = Math.max(0.6, scale - 0.1);
+    const floor = this.settings.quality === 'low' ? 0.5 : 0.6;
+    if (this.fps < 26 && scale > floor) scale = Math.max(floor, scale - 0.1);
     else if (this.fps > 56 && scale < 1) scale = Math.min(1, scale + 0.1);
     if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); }
+    if (this.fps < 20 && scale <= floor + 1e-6 && this.settings.quality !== 'low') {
+      if (++this.slowChecks >= 3 && !this.autoLowered) {
+        this.autoLowered = true; this.settings.quality = 'low'; this.saveSettings();
+        events.emit('ui:toast', { text: 'Graphics switched to Low for a smoother frame rate — change it any time in Menu → Settings.' });
+      }
+    } else this.slowChecks = 0;
   }
   /** overridden by vehicle system when driving */
   cameraTarget(): THREE.Vector3 { return this.player.position; }

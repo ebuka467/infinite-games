@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 
 export const FIXED_STEP = 1 / 60;
+/** the simulation step may stretch to this when frames are slow (see Game.frame) and runs at most this many times per frame */
+export const MAX_STEP = 1 / 15; export const MAX_STEPS = 4;
 
 /** Collision groups: bit layout used by filters. */
 export const GROUP_WORLD = 0x0001;
@@ -20,7 +22,7 @@ export class Physics {
     this.world.timestep = FIXED_STEP;
   }
   static async create(): Promise<Physics> { await RAPIER.init(); return new Physics(); }
-  step() { this.world.step(); }
+  step(dt = FIXED_STEP) { if (this.world.timestep !== dt) this.world.timestep = dt; this.world.step(); }
   /** Collider → gameplay tag (building id, vehicle id, prop id…). */
   readonly tags = new Map<number, Record<string, unknown>>();
   tag(c: RAPIER.Collider, data: Record<string, unknown>) { this.tags.set(c.handle, data); }

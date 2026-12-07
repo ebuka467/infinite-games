@@ -249,7 +249,10 @@ export class Fauna implements GameSystem {
         if (d2 > FAR * FAR) { if (a.spot.near === false || d2 > FAR * FAR * 2) { this.hide(flock, a); continue; } }
         this.step(a, def, dt, p, terrain); this.pose(flock, a, def); dirty = true;
       }
-      if (dirty || flock.animals.length) { for (const m of Object.values(flock.meshes)) m.instanceMatrix.needsUpdate = true; for (const sk of flock.skins) if (sk) sk.instanceMatrix.needsUpdate = true; }
+      // only the slots in use are drawn: the meshes are sized to the kind's cap, and a hidden (zero-scale) instance still costs its vertices
+      const n = flock.animals.length;
+      for (const m of Object.values(flock.meshes)) { m.count = n; m.visible = n > 0; if (dirty || n) m.instanceMatrix.needsUpdate = true; }
+      for (const sk of flock.skins) if (sk) { sk.count = n; sk.visible = n > 0; if (dirty || n) sk.instanceMatrix.needsUpdate = true; }
       void kind;
     }
     if (this.feedTimer > 0) this.feedTimer -= dt;

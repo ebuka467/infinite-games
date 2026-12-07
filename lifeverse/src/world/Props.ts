@@ -17,7 +17,7 @@ import { frontDoor } from './CityPlan';
 import { LOCATIONS, districtAt, rotateLocal } from './WorldMap';
 import { Rng } from '../core/Random';
 import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
-import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, type MintModel } from '../assets/Mint';
+import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, PROP_TRIS, type MintModel } from '../assets/Mint';
 
 /** one prop kind: the Mint slug, how it is sized (height or length in metres), its collider footprint, and how it faces */
 interface PropDef { slug: string; height?: number; length?: number; /** collider half extents (x, y, z) in metres, none = walk-through */ solid?: [number, number, number]; /** the model's front is +Z; a bench faces the road, a shelter turns its back on it */ facing: 'road' | 'away' | 'along' | 'any' }
@@ -93,23 +93,38 @@ const YARDS: string[][] = [
 ];
 
 interface Spot { kind: string; x: number; y: number; z: number; rot: number; scale: number }
+/** instanced meshes are built per 512 m sector (one draw call per kind and sector) so distant furniture is culled as a block */
 const SECTOR = 512;
+const sectorKey = (x: number, z: number) => Math.floor((x + 4096) / SECTOR) * 1000 + Math.floor((z + 4096) / SECTOR);
+/** how far (m) street furniture is drawn at each quality — beyond that a bench is a few pixels; small clutter (pots, grills, gnomes) only within SMALL_RADIUS */
+const VIEW_RADIUS = { low: 300, medium: 450, high: 1200 } as const;
+const SMALL_RADIUS = { low: 0, medium: 140, high: 300 } as const;
+const isSmall = (def: PropDef) => !def.solid && (def.height ?? def.length ?? 0) < 1.2;
+/** colliders are streamed on a finer 256 m grid: the 3 × 3 cells around the focus */
+const PHYS_SECTOR = 256; const PHYSICS_RING = 1;
+const physKey = (x: number, z: number) => Math.floor((x + 4096) / PHYS_SECTOR) * 1000 + Math.floor((z + 4096) / PHYS_SECTOR);
 
 export class PropSystem implements GameSystem {
   readonly name = 'props';
   readonly group = new THREE.Group();
   private spots: Spot[] = [];
   private byKind = new Map<string, Spot[]>();
-  private meshes: THREE.InstancedMesh[] = [];
-  private colliders: RAPIER.Collider[] = [];
+  /** one instanced mesh per kind and sector; `mats` holds every instance's matrix, the mesh only draws the ones within the view radius (see compact) */
+  private meshes: { im: THREE.InstancedMesh; x: number; z: number; r: number; spots: Spot[]; mats: Float32Array; small: boolean }[] = [];
+  /** solid spots per sector (physics is streamed: only the sectors around the player carry colliders) */
+  private solidBySector = new Map<number, Spot[]>();
+  private sectorColliders = new Map<number, RAPIER.Collider[]>();
+  private physicsSector = NaN;
   private requested = false; private disposed = false;
 
   constructor(private game: Game) {
     this.plant();
-    for (const s of this.spots) { let arr = this.byKind.get(s.kind); if (!arr) { arr = []; this.byKind.set(s.kind, arr); } arr.push(s); }
-    this.attachPhysics();
+    for (const s of this.spots) { let arr = this.byKind.get(s.kind); if (!arr) { arr = []; this.byKind.set(s.kind, arr); } arr.push(s); if (PROPS[s.kind]?.solid) { const k = physKey(s.x, s.z); let b = this.solidBySector.get(k); if (!b) { b = []; this.solidBySector.set(k, b); } b.push(s); } }
+    const f = game.focus; this.syncPhysics(f.x, f.z);
     game.scene.add(this.group);
   }
+  /** colliders currently in the physics world (tests / diagnostics) */
+  get colliderCount() { let n = 0; for (const l of this.sectorColliders.values()) n += l.length; return n; }
 
   /** counts per kind (tests and the debug overlay) */
   census(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, v] of this.byKind) o[k] = v.length; o.total = this.spots.length; return o; }
@@ -118,6 +133,9 @@ export class PropSystem implements GameSystem {
 
   private dressed = new Set<string>(); private inflight = new Set<string>(); private retry = 0;
   update(dt: number) {
+    const f = this.game.focus;
+    this.syncPhysics(f.x, f.z);
+    this.cull(f.x, f.z, dt);
     // the artwork is requested once the world is running (not in the constructor, so the boot screen is not held up);
     // kinds that did not arrive (network down, CDN suspended) are asked for again every minute until they do or fail for good
     this.retry -= dt; if (this.requested && this.retry > 0) return; this.requested = true; this.retry = 60;
@@ -125,7 +143,7 @@ export class PropSystem implements GameSystem {
     const low = mintQuality() === 'low';
     for (const [kind, list] of this.byKind) {
       const def = PROPS[kind]; if (!def || !mintEntry(def.slug) || this.dressed.has(kind) || this.inflight.has(kind) || mintFailed(def.slug)) continue;
-      if (low && !def.solid && (def.height ?? def.length ?? 0) < 1.2) continue; // low quality skips the small clutter
+      if (low && isSmall(def)) continue; // low quality skips the small clutter
       this.inflight.add(kind);
       void loadMint(def.slug).then((m: MintModel | null) => { this.inflight.delete(kind); if (m && !this.disposed) { this.dressed.add(kind); this.dress(kind, def, m, list); } });
     }
@@ -133,26 +151,64 @@ export class PropSystem implements GameSystem {
 
   private dress(kind: string, def: PropDef, m: MintModel, list: Spot[]) {
     const scale = def.length ? fitLength(m, def.length) : fitHeight(m, def.height ?? 1);
-    const { geo, mat } = mintMerged(m, scale, 0);
-    // one instanced mesh per sector so distant furniture is frustum culled away
+    // furniture budget scaled by real size: a bin keeps PROP_TRIS, a 3 m shed 2.5× that (sheds and gazebos come from Mint's houses group)
+    const worldSize = Math.max(m.size.x, m.size.y, m.size.z) * scale; const budget = Math.round(PROP_TRIS[mintQuality()] * Math.min(2.5, Math.max(0.5, worldSize / 1.2)));
+    const { geo, mat } = mintMerged(m, scale, 0, budget);
+    // one instanced mesh per sector so distant furniture is frustum culled away (and switched off beyond the view radius)
     const sectors = new Map<number, Spot[]>();
-    for (const s of list) { const k = Math.floor((s.x + 4096) / SECTOR) * 1000 + Math.floor((s.z + 4096) / SECTOR); let arr = sectors.get(k); if (!arr) { arr = []; sectors.set(k, arr); } arr.push(s); }
+    for (const s of list) { const k = sectorKey(s.x, s.z); let arr = sectors.get(k); if (!arr) { arr = []; sectors.set(k, arr); } arr.push(s); }
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), T = new THREE.Vector3(), S = new THREE.Vector3(); const Y = new THREE.Vector3(0, 1, 0);
+    const f = this.game.focus; const small = isSmall(def); const view = small ? SMALL_RADIUS[mintQuality()] : VIEW_RADIUS[mintQuality()];
     for (const arr of sectors.values()) {
-      const im = new THREE.InstancedMesh(geo, mat, arr.length); im.name = `props:${kind}`; im.castShadow = true; im.receiveShadow = true;
-      arr.forEach((s, i) => { Q.setFromAxisAngle(Y, s.rot); T.set(s.x, s.y, s.z); S.setScalar(s.scale); M.compose(T, Q, S); im.setMatrixAt(i, M); });
-      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
-      this.meshes.push(im); this.group.add(im);
+      const im = new THREE.InstancedMesh(geo, mat, arr.length); im.name = `props:${kind}`; im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const mats = new Float32Array(arr.length * 16); let cx = 0, cz = 0;
+      arr.forEach((s, i) => { Q.setFromAxisAngle(Y, s.rot); T.set(s.x, s.y, s.z); S.setScalar(s.scale); M.compose(T, Q, S); M.toArray(mats, i * 16); cx += s.x; cz += s.z; });
+      cx /= arr.length; cz /= arr.length; let r = 0; for (const s of arr) r = Math.max(r, Math.hypot(s.x - cx, s.z - cz));
+      const e = { im, x: cx, z: cz, r, spots: arr, mats, small }; this.meshes.push(e); this.group.add(im);
+      this.compact(e, f.x, f.z, view);
     }
   }
-
-  private attachPhysics() {
-    const ph = this.game.physics; if (!ph?.world) return;
-    for (const s of this.spots) {
-      const def = PROPS[s.kind]; if (!def?.solid) continue; const [hx, hy, hz] = def.solid;
-      const desc = RAPIER.ColliderDesc.cuboid(hx * s.scale, hy * s.scale, hz * s.scale).setTranslation(s.x, s.y + hy * s.scale, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
-      const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: s.kind }); this.colliders.push(c);
+  /**
+   * Every half second each sector mesh is repacked to the instances within the view radius (and switched off when none
+   * are): frustum culling alone drew every shed in the half of the city in front of the camera, and a 512 m sector is
+   * too coarse a unit to cull by distance.
+   */
+  private cullTimer = 0;
+  private cull(fx: number, fz: number, dt: number) {
+    this.cullTimer -= dt; if (this.cullTimer > 0) return; this.cullTimer = 0.5;
+    const q = mintQuality();
+    for (const e of this.meshes) {
+      const view = e.small ? SMALL_RADIUS[q] : VIEW_RADIUS[q];
+      const dx = e.x - fx, dz = e.z - fz; const reach = view + e.r;
+      if (dx * dx + dz * dz > reach * reach) { if (e.im.visible) { e.im.visible = false; e.im.count = 0; } continue; }
+      this.compact(e, fx, fz, view);
     }
+  }
+  private compact(e: { im: THREE.InstancedMesh; spots: Spot[]; mats: Float32Array }, fx: number, fz: number, view: number) {
+    const v2 = view * view; const dst = e.im.instanceMatrix.array as Float32Array; let k = 0;
+    for (let i = 0; i < e.spots.length; i++) { const s = e.spots[i]; const dx = s.x - fx, dz = s.z - fz; if (dx * dx + dz * dz > v2) continue; dst.set(e.mats.subarray(i * 16, i * 16 + 16), k * 16); k++; }
+    e.im.count = k; e.im.visible = k > 0;
+    if (k) { e.im.instanceMatrix.needsUpdate = true; e.im.computeBoundingSphere(); }
+  }
+
+  /** Colliders only for the 3 × 3 sectors around the focus: a city's worth of bins and benches (thousands of cuboids) made every physics step crawl through them. */
+  private syncPhysics(fx: number, fz: number) {
+    const ph = this.game.physics; if (!ph?.world) return;
+    const sx = Math.floor((fx + 4096) / PHYS_SECTOR), sz = Math.floor((fz + 4096) / PHYS_SECTOR); const here = sx * 1000 + sz;
+    if (here === this.physicsSector) return; this.physicsSector = here;
+    const wanted = new Set<number>();
+    for (let dz = -PHYSICS_RING; dz <= PHYSICS_RING; dz++) for (let dx = -PHYSICS_RING; dx <= PHYSICS_RING; dx++) {
+      const k = (sx + dx) * 1000 + (sz + dz); const list = this.solidBySector.get(k); if (!list) continue; wanted.add(k);
+      if (this.sectorColliders.has(k)) continue;
+      const cols: RAPIER.Collider[] = [];
+      for (const s of list) {
+        const def = PROPS[s.kind]; if (!def?.solid) continue; const [hx, hy, hz] = def.solid;
+        const desc = RAPIER.ColliderDesc.cuboid(hx * s.scale, hy * s.scale, hz * s.scale).setTranslation(s.x, s.y + hy * s.scale, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
+        const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: s.kind }); cols.push(c);
+      }
+      this.sectorColliders.set(k, cols);
+    }
+    for (const [k, cols] of this.sectorColliders) if (!wanted.has(k)) { for (const c of cols) ph.removeCollider(c); this.sectorColliders.delete(k); }
   }
 
   /* ───────── where things go ───────── */
@@ -264,7 +320,7 @@ export class PropSystem implements GameSystem {
     }
   }
 
-  dispose() { this.disposed = true; this.group.removeFromParent(); for (const m of this.meshes) m.dispose(); const ph = this.game.physics; if (ph?.world) for (const c of this.colliders) ph.world.removeCollider(c, false); this.colliders = []; }
+  dispose() { this.disposed = true; this.group.removeFromParent(); for (const m of this.meshes) m.im.dispose(); const ph = this.game.physics; if (ph?.world) for (const cols of this.sectorColliders.values()) for (const c of cols) ph.removeCollider(c); this.sectorColliders.clear(); }
 }
 
 /* ───────── helpers ───────── */

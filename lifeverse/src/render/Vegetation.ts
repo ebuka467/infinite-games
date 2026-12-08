@@ -25,16 +25,18 @@ function birch(): THREE.BufferGeometry {
   ])!;
 }
 function palm(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 6; i++) parts.push(cylinder(0.16, 0.24, 1.1, 5, '#8c6b45', Math.sin(i * 0.25) * 0.35, 0.55 + i * 1.0, 0));
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2;
-    const leaf = withColor(new THREE.BoxGeometry(0.5, 0.05, 2.8), '#3f9a4b');
-    leaf.translate(0, 0, 1.3); leaf.rotateX(-0.45); leaf.rotateY(a);
-    leaf.translate(Math.sin(5 * 0.25) * 0.35, 6.4, 0);
-    parts.push(leaf);
+  // coconut palm: a leaning ringed trunk, nine drooping two-segment fronds and a cluster of nuts under the crown
+  const parts: THREE.BufferGeometry[] = []; const lean = (y: number) => Math.sin(y * 0.22) * 0.5;
+  for (let i = 0; i < 8; i++) { const y = 0.5 + i * 0.95; parts.push(cylinder(0.14 - i * 0.004, 0.2 - i * 0.004, 1.0, 6, i % 2 ? '#8c6b45' : '#7d5e3c', lean(y), y, 0)); }
+  const top = 8.1, tx = lean(top);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + (i % 2) * 0.15; const col = i % 3 === 0 ? '#3f9a4b' : i % 3 === 1 ? '#479f4d' : '#357f3f';
+    const inner = withColor(new THREE.BoxGeometry(0.42, 0.04, 1.7), col); inner.translate(0, 0, 0.85); inner.rotateX(-0.25);
+    const outer = withColor(new THREE.BoxGeometry(0.34, 0.03, 1.9), col); outer.translate(0, 0, 0.95); outer.rotateX(0.55); outer.translate(0, Math.sin(0.25) * 1.7, Math.cos(0.25) * 1.7);
+    for (const g of [inner, outer]) { g.rotateY(a); g.translate(tx, top, 0); parts.push(g); }
   }
-  parts.push(sphere(0.35, 0, '#a87c3e', Math.sin(5 * 0.25) * 0.35, 6.2, 0));
+  parts.push(sphere(0.3, 0, '#a87c3e', tx, top - 0.1, 0));
+  for (let i = 0; i < 4; i++) { const a = i * 1.6; parts.push(sphere(0.13, 0, '#8a7a3a', tx + Math.cos(a) * 0.28, top - 0.35, Math.sin(a) * 0.28)); }
   return merge(parts)!;
 }
 function bush(): THREE.BufferGeometry {

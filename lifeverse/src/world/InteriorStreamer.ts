@@ -18,7 +18,7 @@ import { CHUNK, WORLD_HALF } from './WorldMap';
 
 export interface InteriorUse { action: string; label: string; buildingId: string; building: PlacedBuilding; furnitureId: string; piece: PlacedFurniture; x: number; y: number; z: number; rot: number }
 
-interface Loaded { b: PlacedBuilding; layout: InteriorLayout; uses: InteriorUse[]; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; door: THREE.Group | null; doorOpen: number; colliders: RAPIER.Collider[]; ids: string[]; matrix: THREE.Matrix4; roomCentres: THREE.Vector3[] }
+interface Loaded { b: PlacedBuilding; layout: InteriorLayout; uses: InteriorUse[]; solid: THREE.Mesh | null; floor: THREE.Mesh | null; emissive: THREE.Mesh | null; door: THREE.Group | null; doorOpen: number; colliders: RAPIER.Collider[]; ids: string[]; matrix: THREE.Matrix4; roomCentres: THREE.Vector3[] }
 
 const LIGHT_POOL = 4;
 
@@ -165,18 +165,18 @@ export class InteriorStreamer implements GameSystem {
   private load(b: PlacedBuilding) {
     const layout = this.layout(b); const pal = layout.palette;
     const M = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rot), new THREE.Vector3(1, 1, 1));
-    const solid: THREE.BufferGeometry[] = [], emissive: THREE.BufferGeometry[] = [];
+    const solid: THREE.BufferGeometry[] = [], emissive: THREE.BufferGeometry[] = [], floors: THREE.BufferGeometry[] = [];
     const cols: { x: number; y: number; z: number; hx: number; hy: number; hz: number; rotY: number; rotX?: number; tag?: Record<string, unknown> }[] = [];
     const { hw, hd, floorY, floorHeight: fh } = layout;
     // floor + ceiling slabs per floor
     for (let f = 0; f < layout.floors; f++) {
       const y = floorY + f * fh;
-      if (f === 0) { solid.push(box(hw * 2, 0.05, hd * 2, pal.floor, 0, y + 0.02, 0)); if (floorY > 0.05) cols.push({ x: 0, y: y / 2 + 0.02, z: 0, hx: hw, hy: y / 2 + 0.02, hz: hd, rotY: 0 }); else cols.push({ x: 0, y: 0.02, z: 0, hx: hw, hy: 0.03, hz: hd, rotY: 0 }); }
+      if (f === 0) { floors.push(box(hw * 2, 0.05, hd * 2, pal.floor, 0, y + 0.02, 0)); if (floorY > 0.05) cols.push({ x: 0, y: y / 2 + 0.02, z: 0, hx: hw, hy: y / 2 + 0.02, hz: hd, rotY: 0 }); else cols.push({ x: 0, y: 0.02, z: 0, hx: hw, hy: 0.03, hz: hd, rotY: 0 }); }
       else {
         // upper slab with stair hole
         const s = layout.stairs!; const sx0 = s.x - s.width / 2 - 0.1, sx1 = s.x + s.width / 2 + 0.1, sz0 = s.z - s.length + 0.02, sz1 = s.z + 0.2; // the hole ends where the top step meets the slab
         const pieces: [number, number, number, number][] = [[-hw, -hd, sx0, hd], [sx1, -hd, hw, hd], [sx0, -hd, sx1, sz0], [sx0, sz1, sx1, hd]];
-        for (const [x0, z0, x1, z1] of pieces) { if (x1 - x0 < 0.05 || z1 - z0 < 0.05) continue; solid.push(box(x1 - x0, 0.25, z1 - z0, pal.floor, (x0 + x1) / 2, y - 0.125, (z0 + z1) / 2)); cols.push({ x: (x0 + x1) / 2, y: y - 0.125, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: 0.125, hz: (z1 - z0) / 2, rotY: 0 }); }
+        for (const [x0, z0, x1, z1] of pieces) { if (x1 - x0 < 0.05 || z1 - z0 < 0.05) continue; floors.push(box(x1 - x0, 0.25, z1 - z0, pal.floor, (x0 + x1) / 2, y - 0.125, (z0 + z1) / 2)); cols.push({ x: (x0 + x1) / 2, y: y - 0.125, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: 0.125, hz: (z1 - z0) / 2, rotY: 0 }); }
         // ceiling colour underside for the ground floor comes from the slab itself
         // railing around the hole
         const rail = (x0: number, z0: number, x1: number, z1: number) => { solid.push(box(Math.max(0.04, x1 - x0), 0.9, Math.max(0.04, z1 - z0), pal.wood, (x0 + x1) / 2, y + 0.45, (z0 + z1) / 2)); cols.push({ x: (x0 + x1) / 2, y: y + 0.45, z: (z0 + z1) / 2, hx: Math.max(0.02, (x1 - x0) / 2), hy: 0.45, hz: Math.max(0.02, (z1 - z0) / 2), rotY: 0 }); };
@@ -242,6 +242,7 @@ export class InteriorStreamer implements GameSystem {
     const door: THREE.Group | null = null;
     // meshes
     const sg = merge(solid); let solidMesh: THREE.Mesh | null = null; if (sg) { sg.applyMatrix4(M); solidMesh = new THREE.Mesh(sg, MAT.flat); solidMesh.castShadow = false; solidMesh.receiveShadow = true; solidMesh.matrixAutoUpdate = false; this.group.add(solidMesh); }
+    const fg = merge(floors); let floorMesh: THREE.Mesh | null = null; if (fg) { fg.applyMatrix4(M); floorMesh = new THREE.Mesh(fg, pal.floorStyle === 'terrazzo' ? MAT.terrazzo : pal.floorStyle === 'tile' ? MAT.tile : MAT.flat); floorMesh.castShadow = false; floorMesh.receiveShadow = true; floorMesh.matrixAutoUpdate = false; this.group.add(floorMesh); }
     const eg = merge(emissive); let emissiveMesh: THREE.Mesh | null = null; if (eg) { eg.applyMatrix4(M); emissiveMesh = new THREE.Mesh(eg, MAT.emissive); emissiveMesh.matrixAutoUpdate = false; this.group.add(emissiveMesh); }
     // colliders
     const colliders: RAPIER.Collider[] = [];
@@ -252,7 +253,7 @@ export class InteriorStreamer implements GameSystem {
       const col = this.game.physics.world.createCollider(desc); if (c.tag) this.game.physics.tag(col, c.tag); colliders.push(col);
     }
     const roomCentres = layout.rooms.map((r) => { const [wx, wz] = InteriorStreamer.world(b, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); return new THREE.Vector3(wx, b.y + floorY + r.floor * fh + fh - 0.4, wz); });
-    this.loaded.set(b.id, { b, layout, uses, solid: solidMesh, emissive: emissiveMesh, door, doorOpen: 0, colliders, ids, matrix: M, roomCentres });
+    this.loaded.set(b.id, { b, layout, uses, solid: solidMesh, floor: floorMesh, emissive: emissiveMesh, door, doorOpen: 0, colliders, ids, matrix: M, roomCentres });
     this.liftPlayerOntoFloor(b, layout);
     events.emit('interior:loaded', { buildingId: b.id });
   }
@@ -274,6 +275,7 @@ export class InteriorStreamer implements GameSystem {
 
   private unload(L: Loaded) {
     if (L.solid) { this.group.remove(L.solid); L.solid.geometry.dispose(); }
+    if (L.floor) { this.group.remove(L.floor); L.floor.geometry.dispose(); }
     if (L.emissive) { this.group.remove(L.emissive); L.emissive.geometry.dispose(); }
     if (L.door) { this.group.remove(L.door); (L.door.children[0] as THREE.Mesh).geometry.dispose(); }
     for (const c of L.colliders) this.game.physics.world.removeCollider(c, false);

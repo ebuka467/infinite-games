@@ -95,6 +95,7 @@ export class Game {
     if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
     // detailed buildings within N chunks (the massing boxes stand in beyond): 25 / 49 / 121 chunks of ~50k triangles each
+    if (this.roads) this.roads.furnitureRadius = s.quality === 'high' ? 520 : s.quality === 'medium' ? 420 : 240;
     if (this.buildings) { this.buildings.detailRadius = s.quality === 'high' ? 5 : s.quality === 'medium' ? 3 : 2; this.buildings.physicsRadius = s.quality === 'high' ? 2 : 1; }
     setMintQuality(s.quality); // texture sizes, triangle budgets and the furniture view radius of artwork loaded from now on
     this.clock.dayLengthMinutes = s.dayLengthMinutes;
@@ -138,7 +139,7 @@ export class Game {
     this.focus.copy(this.player.position);
     this.hud = new Hud(this.uiRoot, this.input); this.touch = new TouchControls(this.uiRoot, this.input);
     this.applySettings();
-    this.terrainStreamer.update(this.focus.x, this.focus.z); this.buildings.update(this.focus.x, this.focus.z, 0);
+    this.terrainStreamer.update(this.focus.x, this.focus.z); this.buildings.update(this.focus.x, this.focus.z, 0); this.roads.updateFurniture(this.focus.x, this.focus.z);
     this.canvas.addEventListener('wheel', (e) => { if (!this.input.blocked) this.camera.zoom(Math.sign(e.deltaY)); }, { passive: true });
     this.canvas.addEventListener('click', () => { if (!this.input.isTouch && !this.input.blocked && this.settings.cameraMode === 'first') this.canvas.requestPointerLock?.(); });
     this.resizeObs = () => this.resize(); window.addEventListener('resize', this.resizeObs); this.resize();
@@ -213,6 +214,7 @@ export class Game {
     this.guarded('world', () => {
       this.terrainStreamer.update(this.focus.x, this.focus.z);
       this.buildings.update(this.focus.x, this.focus.z, dt);
+      this.roads.updateFurniture(this.focus.x, this.focus.z);
       const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
       this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
       setMintEnvIntensity(this.sky.environmentIntensity);

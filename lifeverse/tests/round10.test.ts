@@ -121,7 +121,7 @@ describe('round 10 · Mint library', () => {
       expect(v.visual.root.parent).toBeTruthy(); expect(v.visual.wheels.length).toBe(4); expect(v.visual.overlay).toBe(true);
       await settle(h, 50, 40); expect(v.visual.proto.skins?.length).toBe(1); // and it stays swapped
     } finally { setMintSceneLoader(null); vm.remove(v); g.dispose(); }
-  }, 60000);
+  }, 120000); // a whole headless world (now with street furniture) takes most of a minute on a loaded machine
 
   it('the world gets a fire station, a works depot, farm paddocks, foxes and herons, and street furniture off the roads', async () => {
     const h = await createHeadlessGame(); const g = h.game; await settle(h, 100, 6);

@@ -249,6 +249,17 @@ function genCivic(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   steps(parts, hw, hd + 4.5 * k, porticoW + 2, nSteps, '#b8b1a4');
   // sign / crest
   parts.emissive.push(quad(Math.min(10, hw), 0.9, rng.pick(['#f6e7b4', '#dfe9ff']), 0, 0.9 + fh - 0.4, hd + 0.06));
+  // flag poles flanking the steps (the Capital flies the city colours; the hospital and school a plain white one)
+  if (b.district === 'capital' && id !== 'church' && id !== 'station' && id !== 'studio' && (b.apron ?? 6.3) > 3) {
+    const poles = id === 'capitol' ? [-1, 1] : [1]; const fz = Math.min(hd + 4.5 * k + 1.2, hd + (b.apron ?? 6.3) - 0.8);
+    for (const side of poles) {
+      const fx = side * (porticoW / 2 + 2.2); const H = id === 'capitol' ? 12 : 8.5;
+      parts.solid.push(cylinder(0.05, 0.08, H, 5, '#d9dbe0', fx, 0.9 + H / 2, fz), sphere(0.12, 0, '#e3c565', fx, 0.9 + H + 0.1, fz));
+      const flag = id === 'hospital' || id === 'school' || id === 'clinic' ? ['#f4f4f0', '#f4f4f0'] : ['#1d4ed8', '#f4f4f0'];
+      parts.solid.push(box(1.6, 0.55, 0.03, flag[0], fx + 0.85, 0.9 + H - 0.42, fz), box(1.6, 0.5, 0.03, flag[1], fx + 0.85, 0.9 + H - 0.95, fz));
+      parts.colliders.push({ x: fx, y: 0.9 + H / 2, z: fz, hx: 0.1, hy: H / 2, hz: 0.1 });
+    }
+  }
   roofFor(parts, b.type.roof === 'dome' ? 'dome' : b.type.roof === 'gable' ? 'gable' : 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
   if (id === 'hospital') { parts.emissive.push(quad(3, 3, '#ff5a5a', 0, top - 2, hd + 0.08)); parts.solid.push(box(4, 0.3, 4, '#8c9aa6', hw - 6, top + 0.15, -hd + 6)); parts.emissive.push(quad(3.2, 3.2, '#ffd166', hw - 6, top + 0.32, -hd + 6, 0)); parts.emissive[parts.emissive.length - 1].rotateX(-Math.PI / 2); parts.emissive[parts.emissive.length - 1].translate(hw - 6, top + 0.32, -hd + 6); }
   if (id === 'police') parts.emissive.push(quad(6, 1.2, '#4c8dff', 0, 0.9 + fh + 1.8, hd + 4.6 * k + 0.2));
@@ -256,6 +267,31 @@ function genCivic(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   if (id === 'station') parts.emissive.push(quad(5, 1.4, '#ffdd55', 0, 0.9 + fh - 0.6, hd + 0.06));
   if (id === 'studio') { parts.solid.push(cylinder(0.15, 0.2, 14, 4, '#c8ccd0', hw - 3, top + 7, -hd + 3)); parts.animated.push({ kind: 'radar', x: -hw + 4, y: top + 1.2, z: -hd + 4 }); }
   parts.height = top + 4;
+}
+
+/** New York fire escape on the street face: a railed platform per floor and a diagonal ladder zig-zagging between them. */
+function fireEscape(parts: BuildingParts, x: number, hd: number, gfh: number, fh: number, floors: number, iron: string) {
+  const W = 3.0, D = 0.95, z = hd + D / 2 + 0.05;
+  for (let f = 1; f < floors; f++) {
+    const y = gfh + (f - 1) * fh + 0.08;
+    parts.solid.push(box(W, 0.06, D, iron, x, y, z));
+    parts.solid.push(box(W, 0.04, 0.04, iron, x, y + 1.0, hd + D + 0.03), box(W, 0.04, 0.04, iron, x, y + 0.5, hd + D + 0.03));
+    for (const sx of [-1, 1]) parts.solid.push(box(0.04, 1.0, D, iron, x + sx * (W / 2 - 0.02), y + 0.5, z), box(0.04, 1.0, 0.04, iron, x + sx * (W / 2 - 0.02), y + 0.5, hd + D + 0.03));
+    for (let i = -1; i <= 1; i++) parts.solid.push(box(0.03, 1.0, 0.03, iron, x + i * 0.75, y + 0.5, hd + D + 0.03));
+    if (f < floors - 1) { // ladder up to the next platform, alternating direction
+      const dir = f % 2 ? 1 : -1; const len = Math.hypot(fh, W - 0.8); const ang = Math.atan2(fh, W - 0.8) * dir;
+      const g = box(len, 0.05, 0.5, iron, 0, 0, 0); g.rotateZ(ang); g.translate(x, y + fh / 2 + 0.05, z); parts.solid.push(g);
+      for (let r = 0; r < 5; r++) { const t = (r + 0.5) / 5; parts.solid.push(box(0.04, 0.04, 0.46, iron, x - dir * (W - 0.8) / 2 + dir * (W - 0.8) * t, y + 0.1 + fh * t, z)); }
+    }
+  }
+}
+
+/** Rooftop water tank on a steel stand with a conical lid — the New York skyline in miniature. */
+function waterTank(parts: BuildingParts, x: number, top: number, z: number, rng: Rng) {
+  const wood = rng.pick(['#5a4030', '#6b4a2e', '#4e3b2b']); const legH = 2.2, r = 1.25, h = 2.4;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.solid.push(box(0.14, legH, 0.14, '#3a3a3a', x + sx * 0.9, top + legH / 2, z + sz * 0.9));
+  parts.solid.push(box(2.2, 0.12, 2.2, '#3a3a3a', x, top + legH, z), cylinder(r, r, h, 9, wood, x, top + legH + h / 2, z), cone(r + 0.1, 0.9, 9, '#4a4a4a', x, top + legH + h + 0.45, z));
+  for (const yy of [0.5, 1.3, 2.0]) parts.solid.push(cylinder(r + 0.05, r + 0.05, 0.08, 9, '#2a2a2a', x, top + legH + yy, z));
 }
 
 function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
@@ -289,9 +325,23 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
     windowsRow(parts, rng, hw, hd, y, 1.6, 1.2, 2.6, 3, 0.45, trim, 0, false, cbars);
   }
   // neon verticals
-  if (neon) { const n = rng.int(1, 3); for (let i = 0; i < n; i++) { const x = rng.pick([-1, 1]) * (hw - 0.6); const h = Math.min(top - 4.5, 2 + rng.range(2, 8)); parts.emissive.push(quad(0.9, h, rng.pick(pal.accent), x, gfh + h / 2, hd + 0.5, 0)); parts.solid.push(box(0.15, h, 0.6, '#2b2f36', x, gfh + h / 2, hd + 0.2)); } if (rng.chance(0.5)) parts.solid.push(box(1.0, 1.9, 0.9, rng.pick(['#e63946', '#2a9d8f', '#f4a261']), hw + 0.6, 0.95, hd - 0.8)), parts.emissive.push(quad(0.6, 1.0, '#ffffff', hw + 0.6, 1.2, hd - 0.34)); }
+  if (neon) {
+    // kanban stacks: a column of individually coloured sign boxes on a bracket, one per floor, the way Tokyo's side streets read
+    const n = rng.int(1, 3); const tokyoInk = ['#ff3b5c', '#ffd23f', '#3ddc97', '#4cc9f0', '#ff8c42', '#f6f1e4', '#c77dff', '#ff5fa2'];
+    for (let i = 0; i < n; i++) {
+      const x = (i === 0 ? rng.pick([-1, 1]) : i === 1 ? -1 : 1) * (hw - 0.7); const h = Math.min(top - 4.5, 2 + rng.range(2, 8)); if (h < 1.2) continue;
+      parts.solid.push(box(0.15, h, 0.6, '#2b2f36', x, gfh + h / 2, hd + 0.2));
+      const segs = Math.max(1, Math.floor(h / 1.15));
+      for (let k = 0; k < segs; k++) { const sy = gfh + 0.1 + k * 1.15 + 0.5; const bright = rng.chance(0.3); parts.solid.push(box(1.0, 1.0, 0.2, bright ? '#f6f1e4' : '#1b1d22', x, sy, hd + 0.5)); parts.emissive.push(quad(0.86, 0.86, bright ? rng.pick(['#1b1d22', '#c93c2e', '#1d4ed8']) : rng.pick(tokyoInk), x, sy, hd + 0.61, 0)); }
+    }
+    // horizontal fascia over the first floor and a lit strip under the eaves
+    parts.solid.push(box(Math.min(hw * 2 - 1.6, 8), 0.8, 0.14, rng.pick(['#1b1d22', '#c93c2e', '#f6f1e4', '#1d4ed8']), 0, gfh + 2.0, hd + 0.1)); parts.emissive.push(quad(Math.min(hw * 2 - 2.0, 7.6), 0.5, rng.pick(tokyoInk), 0, gfh + 2.0, hd + 0.18));
+    if (id === 'izakaya' || id === 'ramen' || id === 'restaurant' || id === 'cafe') { const m = Math.min(5, Math.floor(hw)); for (let k = 0; k < m; k++) { const lx = -(m - 1) * 0.6 + k * 1.2; parts.solid.push(cylinder(0.03, 0.03, 0.3, 4, '#2b2f36', lx, 2.95, hd + 0.75)); parts.emissive.push(sphere(0.2, 0, rng.chance(0.8) ? '#ff3b2f' : '#f6f1e4', lx, 2.65, hd + 0.75, 1, 1.25, 1)); } }
+    if (rng.chance(0.6)) { const ax = rng.pick([-1, 1]) * (hw - 1.3); parts.solid.push(box(1.0, 1.9, 0.9, rng.pick(['#e63946', '#1d4ed8', '#f6f1e4']), ax, 0.95, hd + 0.75)); parts.emissive.push(quad(0.6, 1.4, '#e8f0ff', ax - 0.1, 1.15, hd + 1.21, 0)); } // a lit vending machine against the wall
+ if (rng.chance(0.5)) parts.solid.push(box(1.0, 1.9, 0.9, rng.pick(['#e63946', '#2a9d8f', '#f4a261']), hw + 0.6, 0.95, hd - 0.8)), parts.emissive.push(quad(0.6, 1.0, '#ffffff', hw + 0.6, 1.2, hd - 0.34)); }
   // NY fire escapes / water tank
-  if (b.district === 'ny-quarter' && floors > 3 && rng.chance(0.6)) for (let f = 1; f < floors; f++) parts.solid.push(box(3.2, 0.1, 1.0, '#2b2b2b', hw * 0.4, gfh + (f - 1) * fh + 0.1, hd + 0.5), box(3.2, 0.9, 0.05, '#2b2b2b', hw * 0.4, gfh + (f - 1) * fh + 0.55, hd + 1.0));
+  if (b.district === 'ny-quarter' && floors > 3 && rng.chance(0.7)) fireEscape(parts, rng.pick([-1, 1]) * Math.min(hw * 0.45, hw - 2.2), hd, gfh, fh, floors, '#262626');
+  if (b.district === 'ny-quarter' && floors >= 3 && rng.chance(0.55)) waterTank(parts, rng.range(-hw * 0.4, hw * 0.4), top, rng.range(-hd * 0.5, -hd * 0.1), rng);
   if (id === 'fuel') { // canopy + pumps
     parts.solid.push(box(hw * 2, 0.5, 10, accent, 0, 5.5, hd + 7), ...[-hw * 0.5, hw * 0.5].map((x) => cylinder(0.3, 0.3, 5.3, 6, trim, x, 2.65, hd + 7)));
     for (const x of [-hw * 0.5, 0, hw * 0.5]) { parts.solid.push(box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 5), box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 9)); parts.colliders.push({ x, y: 0.85, z: hd + 5, hx: 0.45, hy: 0.85, hz: 0.3 }, { x, y: 0.85, z: hd + 9, hx: 0.45, hy: 0.85, hz: 0.3 }); }
@@ -341,6 +391,7 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   else if (crown === 2) { parts.solid.push(box(thw * 1.2, 2.2, thd * 1.2, mullion, 0, y + 1.1, 0)); parts.solid.push(cylinder(3.5, 3.5, 0.3, 8, '#5a6068', 0, y + 2.35, 0)); parts.emissive.push(quad(1.2, 1.2, '#ffd166', 0, y + 2.52, 0).rotateX(-Math.PI / 2).translate(0, y + 2.52, 0)); }
   else parts.solid.push(box(thw * 1.0, 3.5, thd * 1.0, mullion, 0, y + 1.75, 0));
   parts.animated.push({ kind: 'beacon', x: 0, y: y + (crown === 0 ? 14 : 4), z: 0 });
+  if (b.district === 'ny-quarter' && floors < 16 && rng.chance(0.5)) waterTank(parts, thw * 0.5, y, -thd * 0.4, rng);
   if (id === 'tower-glass') parts.emissive.push(quad(thw * 2, 1.0, rng.pick(pal.accent), 0, y - 2, thd + 0.1));
   parts.height = y + 6;
 }

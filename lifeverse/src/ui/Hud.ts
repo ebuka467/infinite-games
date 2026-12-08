@@ -46,7 +46,16 @@ export class Hud {
 
   constructor(parent: HTMLElement, readonly input: Input) {
     this.minimap = el('canvas', { width: 380, height: 380 }); this.mctx = this.minimap.getContext('2d')!;
-    const bars = el('div', { class: 'hud-bars' }, (['health', 'stamina', 'energy', 'hunger'] as const).map((k) => el('div', {}, [el('div', { class: 'bar-label' }, [k[0].toUpperCase() + k.slice(1)]), el('div', { class: `bar ${k}` }, [this.bars[k]])])));
+    const ICONS: Record<string, string> = { // small inline glyphs so the needs read at a glance (heart, bolt, moon, fork & knife)
+      health: '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2 0 3.5 1.1 4.3 2.4.8-1.3 2.3-2.4 4.3-2.4 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"/></svg>',
+      stamina: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>',
+      energy: '<svg viewBox="0 0 24 24"><path d="M14.5 2.5A9.5 9.5 0 1 0 21.5 15a7.5 7.5 0 0 1-7-12.5z"/></svg>',
+      hunger: '<svg viewBox="0 0 24 24"><path d="M7 2v8a3 3 0 0 0 2 2.8V22h2V12.8A3 3 0 0 0 13 10V2h-2v7H9.5V2zm9 0c-1.7 0-3 2.5-3 6 0 2.2.8 3.6 2 4v10h2V2z"/></svg>'
+    };
+    const bars = el('div', { class: 'hud-bars' }, (['health', 'stamina', 'energy', 'hunger'] as const).map((k) => {
+      const ico = el('span', { class: 'need-ico' }); ico.innerHTML = ICONS[k];
+      return el('div', { class: `need ${k}` }, [ico, el('div', { class: 'need-body' }, [el('div', { class: 'bar-label' }, [k[0].toUpperCase() + k.slice(1)]), el('div', { class: `bar ${k}` }, [this.bars[k]])])]);
+    }));
     this.topLeft = el('div', { class: 'hud-top-left' }, [el('div', { class: 'hud-card' }, [this.time, this.date, this.district, bars])]);
     this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted])]);
     this.minimapWrap = el('div', { class: 'hud-minimap' }, [this.minimap, el('div', { class: 'compass' }, ['N'])]);
@@ -80,7 +89,7 @@ export class Hud {
     this.bars.health.style.width = `${s.health}%`; this.bars.stamina.style.width = `${s.stamina}%`; this.bars.energy.style.width = `${s.energy}%`; this.bars.hunger.style.width = `${s.hunger}%`;
     if (this.wanted.children.length !== 5) { clear(this.wanted); for (let i = 0; i < 5; i++) this.wanted.append(el('span', { class: 'star' }, ['★'])); }
     for (let i = 0; i < 5; i++) this.wanted.children[i].classList.toggle('on', i < s.wanted);
-    this.wanted.classList.toggle('flash', s.wantedFlash);
+    this.wanted.classList.toggle('flash', s.wantedFlash); this.wanted.classList.toggle('none', s.wanted <= 0); // the star row only takes space once the police care
     if (s.prompt) { clear(this.prompt); const code = s.prompt.action ? this.input.bindings[s.prompt.action]?.[0] : undefined; if (code && !this.input.isTouch) this.prompt.append(el('span', { class: 'key' }, [keyLabel(code)])); this.prompt.append(s.prompt.text); this.prompt.classList.remove('hidden'); } else this.prompt.classList.add('hidden');
     if (s.objective) { clear(this.objective); const dist = s.objective.x !== undefined ? Math.hypot(s.objective.x - s.x, (s.objective.z ?? 0) - s.z) : null; this.objective.append(el('div', { class: 'title' }, [s.objective.title]), el('div', { class: 'text' }, [s.objective.text])); if (dist !== null) this.objective.append(el('div', { class: 'dist' }, [dist > 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`])); this.objective.classList.toggle('hidden', s.cinematic); } else this.objective.classList.add('hidden');
     if (this.subtitleTimer > 0) { this.subtitleTimer -= dt; if (this.subtitleTimer <= 0) this.nextSubtitle(); }

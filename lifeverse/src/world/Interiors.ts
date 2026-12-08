@@ -66,6 +66,11 @@ export function buildInterior(b: PlacedBuilding): InteriorLayout {
       { floor: '#8f8779', wall: '#efe6cf', accent: '#e07a2a', wood: '#3f2a18', fabric: '#4a6d8c' }
     ]);
     if (family !== 'hospital' && family !== 'clinic' && family !== 'club') Object.assign(palette, lagos, { trim: '#f7f3ea' });
+    palette.floorStyle = rng.chance(0.6) ? 'terrazzo' : 'tile';
+  }
+  if (!palette.floorStyle) {
+    const tiled = family === 'hospital' || family === 'clinic' || family === 'bank' || family === 'police' || family === 'courthouse' || family === 'capitol' || family === 'shop' || family === 'supermarket' || family === 'pharmacy' || family === 'school' || family === 'hotel';
+    palette.floorStyle = tiled ? (rng.chance(0.5) ? 'tile' : 'terrazzo') : 'plain';
   }
   const hw = b.hw - 0.4, hd = b.hd - 0.4; // inside the shell walls
   const floorY = FLOOR_Y[look] ?? 0; const floorHeight = FLOOR_H[look] ?? 3.4;

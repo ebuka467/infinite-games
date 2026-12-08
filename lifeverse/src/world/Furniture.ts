@@ -17,7 +17,7 @@ export interface FurnitureDef {
   solid: boolean;
   build(pal: InteriorPalette, seed: number): { solid: THREE.BufferGeometry[]; emissive: THREE.BufferGeometry[] };
 }
-export interface InteriorPalette { floor: string; wall: string; trim: string; accent: string; wood: string; fabric: string; metal: string }
+export interface InteriorPalette { floor: string; wall: string; trim: string; accent: string; wood: string; fabric: string; metal: string; /** how the floor slab is finished (shader detail); plain = flat colour */ floorStyle?: 'plain' | 'terrazzo' | 'tile' }
 
 const WHITE = '#f4f1ea', DARK = '#2b2b2f', GLASS = '#cfe6ff', SCREEN = '#4cc9f0', WARM = '#ffd98a';
 const def = (id: string, label: string, w: number, d: number, h: number, solid: boolean, build: FurnitureDef['build'], interact?: FurnitureDef['interact']): FurnitureDef => ({ id, label, w, d, h, solid, build, interact });

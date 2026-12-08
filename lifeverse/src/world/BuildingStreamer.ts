@@ -127,7 +127,7 @@ export class BuildingStreamer {
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       c.doors = im; c.doorInfo = infos; this.group.add(im);
     }
-    const sg = merge(solid); if (sg) { c.solid = new THREE.Mesh(sg, MAT.flat); c.solid.castShadow = true; c.solid.receiveShadow = true; c.solid.matrixAutoUpdate = false; this.group.add(c.solid); }
+    const sg = merge(solid); if (sg) { c.solid = new THREE.Mesh(sg, MAT.building); c.solid.castShadow = true; c.solid.receiveShadow = true; c.solid.matrixAutoUpdate = false; this.group.add(c.solid); }
     const eg = merge(emissive); if (eg) { c.emissive = new THREE.Mesh(eg, MAT.emissive); c.emissive.matrixAutoUpdate = false; this.group.add(c.emissive); }
     c.built = true;
   }

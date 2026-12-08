@@ -101,4 +101,14 @@ describe('roads & vegetation', () => {
     for (const g of protos.values()) expect(g.attributes.position.count).toBeGreaterThan(0);
     void THREE;
   });
+  it('streams street furniture (lamps, trees, poles) per cell around the focus and drops it again when far', () => {
+    const r = new RoadNetwork(terrain); const base = r.group.children.length;
+    expect(r.furnitureJobCount).toBeGreaterThan(2000); // every city street carries lamps; the Capital and New York trees, Tokyo and the suburbs power poles
+    for (let i = 0; i < 12; i++) r.updateFurniture(0, -300); // the Capital: one cell per call, so a few calls fill the neighbourhood
+    const built = r.group.children.length - base; expect(built).toBeGreaterThan(3);
+    let tris = 0; for (const o of r.group.children.slice(base)) tris += (o as THREE.Mesh).geometry.attributes.position.count / 3;
+    expect(tris).toBeGreaterThan(20000); expect(tris).toBeLessThan(400000); // visible from the street, but never a static city's worth of geometry
+    for (let i = 0; i < 12; i++) r.updateFurniture(600, -2500); // the pine wilderness: nothing to build, and the Capital's furniture is disposed
+    expect(r.group.children.length).toBe(base);
+  });
 });

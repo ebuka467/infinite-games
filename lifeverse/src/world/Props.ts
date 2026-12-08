@@ -236,8 +236,12 @@ export class PropSystem implements GameSystem {
         const d = districtAt(x, z).id; const toRoad = Math.atan2(-at.nx * side, -at.nz * side); // +Z of the model towards the carriageway
         const urban = d === 'capital' || d === 'ny-quarter' || d === 'tokyo-street';
         const pick = rng.next();
-        const kind = urban
-          ? pick < 0.22 ? 'bench' : pick < 0.4 ? 'bin' : pick < 0.5 ? 'hydrant' : pick < 0.62 ? 'meter' : pick < 0.7 ? 'bike-rack' : pick < 0.76 ? 'planter' : pick < 0.82 ? 'news-box' : pick < 0.86 ? 'mailbox' : pick < 0.9 ? 'phone' : pick < 0.94 ? 'ev-charger' : pick < 0.97 ? 'vending' : 'ad-column'
+        const kind = d === 'tokyo-street' // Tokyo: vending machines on every corner, bike racks, the odd phone box
+          ? pick < 0.3 ? 'vending' : pick < 0.42 ? 'bike-rack' : pick < 0.56 ? 'bin' : pick < 0.66 ? 'bench' : pick < 0.74 ? 'phone' : pick < 0.82 ? 'planter' : pick < 0.9 ? 'ad-column' : pick < 0.95 ? 'meter' : 'ev-charger'
+          : d === 'ny-quarter' // New York: hydrants, news boxes, mailboxes and parking meters
+          ? pick < 0.18 ? 'hydrant' : pick < 0.32 ? 'news-box' : pick < 0.44 ? 'bin' : pick < 0.56 ? 'meter' : pick < 0.66 ? 'bench' : pick < 0.74 ? 'mailbox' : pick < 0.82 ? 'bike-rack' : pick < 0.88 ? 'phone' : pick < 0.94 ? 'vending' : 'ad-column'
+          : urban // the Capital: planters, bollards and benches along tidy avenues
+          ? pick < 0.26 ? 'bench' : pick < 0.4 ? 'planter' : pick < 0.52 ? 'bin' : pick < 0.6 ? 'bollard' : pick < 0.68 ? 'bike-rack' : pick < 0.76 ? 'meter' : pick < 0.82 ? 'mailbox' : pick < 0.88 ? 'ev-charger' : pick < 0.94 ? 'news-box' : 'clock'
           : pick < 0.3 ? 'bench' : pick < 0.5 ? 'bin' : pick < 0.62 ? 'hydrant' : pick < 0.72 ? 'mailbox' : pick < 0.8 ? 'planter' : pick < 0.88 ? 'bike-rack' : pick < 0.94 ? 'recycling' : 'bench-concrete';
         const def = PROPS[kind]; const rot = def.facing === 'road' ? toRoad : def.facing === 'away' ? toRoad + Math.PI : def.facing === 'along' ? toRoad + Math.PI / 2 : rng.range(0, Math.PI * 2);
         add(kind, x, z, rot, 1.2);

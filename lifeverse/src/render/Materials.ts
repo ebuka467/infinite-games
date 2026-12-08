@@ -3,38 +3,92 @@ import * as THREE from 'three';
 /** Shared materials (marked `shared` so chunk disposal keeps them alive). */
 function shared<T extends THREE.Material>(m: T): T { m.userData.shared = true; return m; }
 
-/**
- * Street-level surface detail for the road material, computed from the world position so no UVs are needed:
- * light vertex colours (pavements) become staggered interlocking pavers with grout lines and a red/grey
- * mix of stones; dark colours (asphalt) get patchy wear. Both fade out past ~40 m so nothing shimmers.
- */
-function streetSurface(m: THREE.MeshStandardMaterial) {
+/* ───────────────────────── procedural surface detail ─────────────────────────
+ * The world is vertex-coloured with no UVs, so surface texture comes from a small fragment-shader pass keyed on the
+ * world position: plaster grain and sun-bleached patches on walls, corrugation on pitched roofs, patchy dusty ground,
+ * interlocking pavers and worn asphalt on the streets, terrazzo chips and ceramic tile grids on interior floors.
+ * Everything fades out with distance so the detail never shimmers, and the far world keeps its clean flat colours. */
+const DETAIL_VERT = (s: THREE.WebGLProgramParametersWithUniforms) => {
+  s.vertexShader = s.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;')
+    .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+};
+const DETAIL_PRELUDE = `#include <common>
+varying vec3 vWorldP;
+float lvHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float lvNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(lvHash(i), lvHash(i + vec2(1.0, 0.0)), f.x), mix(lvHash(i + vec2(0.0, 1.0)), lvHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+/* the face's own plane: project the world position onto the axis plane the face mostly lies in */
+vec2 lvPlane(vec3 p, vec3 n) { vec3 a = abs(n); return a.y > max(a.x, a.z) ? p.xz : (a.x > a.z ? p.zy : p.xy); }`;
+function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;\nfloat lvHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-      {
-        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        float fade = 1.0 - smoothstep(22.0, 48.0, distance(cameraPosition, vWorldP));
-        vec2 wp = vWorldP.xz;
-        float row = floor(wp.y / 0.11); float ox = mod(row, 2.0) * 0.11;
-        vec2 cell = vec2(floor((wp.x + ox) / 0.22), row);
-        vec2 f = vec2(fract((wp.x + ox) / 0.22), fract(wp.y / 0.11));
-        float grout = smoothstep(0.0, 0.07, f.x) * smoothstep(1.0, 0.93, f.x) * smoothstep(0.0, 0.12, f.y) * smoothstep(1.0, 0.88, f.y);
-        float h = lvHash(cell);
-        vec3 stone = mix(vec3(0.96, 0.98, 1.0), vec3(1.1, 0.9, 0.82), step(0.58, h)) * (0.9 + 0.2 * lvHash(cell + 7.0));
-        vec3 paver = mix(vec3(0.72), stone, grout);
-        // asphalt: broad patches of repair and dust plus a fine grain, so the tarmac is not one flat grey
-        float wear = 0.9 + 0.22 * lvHash(floor(wp * 0.45)) * lvHash(floor(wp * 0.45 + 31.0)) + 0.06 * (lvHash(floor(wp * 2.5)) - 0.5);
-        vec3 detail = mix(vec3(wear), paver, smoothstep(0.1, 0.22, lum));
-        diffuseColor.rgb *= mix(vec3(1.0), detail, fade);
-      }`);
+    DETAIL_VERT(s);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', DETAIL_PRELUDE).replace('#include <color_fragment>', `#include <color_fragment>\n{\n float lvDist = distance(cameraPosition, vWorldP);\n${body}\n}`);
   };
-  m.customProgramCacheKey = () => 'lifeverse-street-v2';
+  m.customProgramCacheKey = () => key;
   return m;
+}
+/** streets: light vertex colours (pavements) become staggered interlocking pavers, dark colours (asphalt) get patchy wear */
+function streetSurface(m: THREE.MeshStandardMaterial) {
+  return detail(m, 'lv-street-v3', `
+    float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    float fade = 1.0 - smoothstep(22.0, 48.0, lvDist);
+    vec2 wp = vWorldP.xz;
+    float row = floor(wp.y / 0.11); float ox = mod(row, 2.0) * 0.11;
+    vec2 cell = vec2(floor((wp.x + ox) / 0.22), row);
+    vec2 f = vec2(fract((wp.x + ox) / 0.22), fract(wp.y / 0.11));
+    float grout = smoothstep(0.0, 0.07, f.x) * smoothstep(1.0, 0.93, f.x) * smoothstep(0.0, 0.12, f.y) * smoothstep(1.0, 0.88, f.y);
+    float h = lvHash(cell);
+    vec3 stone = mix(vec3(0.96, 0.98, 1.0), vec3(1.1, 0.9, 0.82), step(0.58, h)) * (0.9 + 0.2 * lvHash(cell + 7.0));
+    vec3 paver = mix(vec3(0.72), stone, grout);
+    // asphalt: broad patches of repair and dust, a fine grain, and the odd dark oil stain
+    float wear = 0.9 + 0.22 * lvHash(floor(wp * 0.45)) * lvHash(floor(wp * 0.45 + 31.0)) + 0.06 * (lvHash(floor(wp * 2.5)) - 0.5);
+    wear *= 1.0 - 0.18 * smoothstep(0.62, 0.9, lvNoise(wp * 0.7)) * smoothstep(0.5, 0.8, lvNoise(wp * 0.13 + 9.0));
+    vec3 det = mix(vec3(wear), paver, smoothstep(0.1, 0.22, lum));
+    diffuseColor.rgb *= mix(vec3(1.0), det, fade);`);
+}
+/** buildings: rendered-plaster grain, broad bleached / damp patches, and corrugation across pitched roofs */
+function plasterSurface(m: THREE.MeshStandardMaterial) {
+  return detail(m, 'lv-plaster-v1', `
+    vec3 n = normalize(cross(dFdx(vWorldP), dFdy(vWorldP)));
+    vec2 uv = lvPlane(vWorldP, n);
+    float near = 1.0 - smoothstep(30.0, 80.0, lvDist), mid = 1.0 - smoothstep(80.0, 220.0, lvDist);
+    float g1 = lvNoise(uv * 3.1) * 0.6 + lvNoise(uv * 9.0) * 0.4, g2 = lvNoise(uv * 0.33);
+    float d = 1.0 + 0.10 * (g1 - 0.5) * near + 0.12 * (g2 - 0.5) * mid;
+    // pitched roofs (sloping faces): corrugated sheet, ridges running down the slope
+    float slope = step(0.25, abs(n.y)) * step(abs(n.y), 0.93);
+    if (slope > 0.5) { vec2 nh = normalize(n.xz + 1e-5); float across = dot(vWorldP.xz, vec2(-nh.y, nh.x)); d *= 1.0 + 0.09 * sin(across * 82.7) * (1.0 - smoothstep(14.0, 34.0, lvDist)); d *= 0.94 + 0.12 * lvNoise(uv * 0.8) * mid; }
+    diffuseColor.rgb *= d;`);
+}
+/** terrain: patchy dusty ground — big soft patches, a mid grain and fine grit underfoot */
+function groundSurface(m: THREE.MeshStandardMaterial) {
+  return detail(m, 'lv-ground-v1', `
+    vec2 uv = vWorldP.xz;
+    float near = 1.0 - smoothstep(15.0, 45.0, lvDist), mid = 1.0 - smoothstep(60.0, 180.0, lvDist);
+    float g1 = lvNoise(uv * 1.3), g2 = lvNoise(uv * 0.11) * 0.65 + lvNoise(uv * 0.29) * 0.35, g3 = lvNoise(uv * 7.0);
+    float d = 1.0 + 0.09 * (g1 - 0.5) * mid + 0.16 * (g2 - 0.5) * mid + 0.06 * (g3 - 0.5) * near;
+    diffuseColor.rgb *= d;`);
+}
+/** interior floors: terrazzo — a plain ground with white, terracotta and dark chips set in it */
+function terrazzoSurface(m: THREE.MeshStandardMaterial) {
+  return detail(m, 'lv-terrazzo-v1', `
+    vec2 uv = vWorldP.xz * 48.0; vec2 c = floor(uv); vec2 f = fract(uv) - 0.5;
+    float fade = 1.0 - smoothstep(8.0, 18.0, lvDist);
+    float h = lvHash(c); vec2 o = (vec2(lvHash(c + 1.7), lvHash(c + 3.1)) - 0.5) * 0.5;
+    float r = 0.16 + 0.17 * lvHash(c + 5.3);
+    float chip = step(length(f - o), r) * step(0.42, h);
+    float kind = lvHash(c + 9.0);
+    vec3 chipCol = kind < 0.42 ? vec3(0.97, 0.96, 0.92) : (kind < 0.72 ? vec3(0.78, 0.5, 0.36) : (kind < 0.88 ? vec3(0.32, 0.3, 0.28) : vec3(0.55, 0.62, 0.5)));
+    chipCol *= 0.85 + 0.3 * lvHash(c + 2.2);
+    diffuseColor.rgb = mix(diffuseColor.rgb * (0.97 + 0.06 * lvNoise(vWorldP.xz * 2.0)), chipCol, chip * fade);`);
+}
+/** interior floors: ceramic tiles on a 0.4 m grid with slightly varied glaze and dark grout */
+function tileSurface(m: THREE.MeshStandardMaterial) {
+  return detail(m, 'lv-tile-v1', `
+    vec2 uv = vWorldP.xz / 0.4; vec2 c = floor(uv); vec2 f = fract(uv);
+    float fade = 1.0 - smoothstep(10.0, 24.0, lvDist);
+    float grout = smoothstep(0.0, 0.035, f.x) * smoothstep(1.0, 0.965, f.x) * smoothstep(0.0, 0.035, f.y) * smoothstep(1.0, 0.965, f.y);
+    float glaze = 0.96 + 0.08 * lvHash(c);
+    diffuseColor.rgb *= mix(1.0, mix(0.72, glaze, grout), fade);`);
 }
 
 export const MAT = {
@@ -43,6 +97,8 @@ export const MAT = {
   flatSmooth: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 })),
   /** emissive vertex-coloured surfaces (windows at night, neon, lamp heads). Intensity is driven per frame. */
   emissive: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })),
+  /** additive light pools under street lamps: invisible by day, opacity follows the night factor */
+  pool: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 })),
   glass: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.15, metalness: 0.6, transparent: true, opacity: 0.55 })),
   /** opaque tinted panes for imported vehicle artwork that has no interior behind its windows */
   window: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.22, metalness: 0.45 })),
@@ -50,6 +106,12 @@ export const MAT = {
   character: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0.02 })),
   characterSmooth: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.8, metalness: 0.02 })),
   eye: shared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.0 })),
+  /** buildings and interiors: flat shading plus plaster grain and corrugated roofs */
+  building: shared(plasterSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
+  /** terrain chunks: smooth shading plus patchy ground grain */
+  ground: shared(groundSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 }))),
+  terrazzo: shared(terrazzoSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.0 }))),
+  tile: shared(tileSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.0 }))),
   road: shared(streetSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))),
   marking: shared(new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })),
   line: shared(new THREE.LineBasicMaterial({ color: 0x4cc9f0, linewidth: 2, transparent: true, opacity: 0.9 }))
@@ -57,7 +119,8 @@ export const MAT = {
 
 /** Night factor 0..1 scales emissive window brightness. */
 export function setNightFactor(f: number) {
-  (MAT.emissive as THREE.MeshBasicMaterial).color.setScalar(0.25 + 1.6 * f);
+  (MAT.emissive as THREE.MeshBasicMaterial).color.setScalar(0.25 + 1.2 * f);
+  (MAT.pool as THREE.MeshBasicMaterial).opacity = Math.max(0, f - 0.15) * 0.75;
 }
 
 export function applyColorMode(mode: string) {

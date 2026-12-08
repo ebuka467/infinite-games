@@ -156,7 +156,7 @@ export class TerrainStreamer {
     const [ox, oz] = chunkOrigin(s.cx, s.cz);
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(ox + CHUNK / 2, (d.minY + d.maxY) / 2, oz + CHUNK / 2), Math.hypot(CHUNK / 2, CHUNK / 2, (d.maxY - d.minY) / 2 + 6) + 1);
     geo.boundingBox = new THREE.Box3(new THREE.Vector3(ox, d.minY - 6, oz), new THREE.Vector3(ox + CHUNK, d.maxY, oz + CHUNK));
-    const mesh = new THREE.Mesh(geo, MAT.flatSmooth);
+    const mesh = new THREE.Mesh(geo, MAT.ground);
     mesh.receiveShadow = true; mesh.castShadow = d.res >= 32; mesh.matrixAutoUpdate = false; mesh.updateMatrix();
     mesh.userData.chunk = { cx: s.cx, cz: s.cz, res: d.res };
     if (s.mesh) { this.group.remove(s.mesh); s.mesh.geometry.dispose(); }

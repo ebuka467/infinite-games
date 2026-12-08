@@ -193,7 +193,12 @@ export function buildCityPlan(): CityPlanData {
       const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
       const blockRng = rng.fork(`${i},${j}`);
       // Occasional park/plaza blocks keep the city breathable.
-      if (d.style !== 'port' && blockRng.chance(d.style === 'suburb' ? 0.08 : 0.05)) { const [wx, wz] = fromDistrictLocal(d, cx, cz); plazas.push({ x: wx, z: wz, r: Math.min(bw, bd) / 2, district: d.id }); continue; }
+      if (d.style !== 'port' && blockRng.chance(d.style === 'suburb' ? 0.08 : 0.05)) {
+        const [wx, wz] = fromDistrictLocal(d, cx, cz);
+        // a block that already lies inside one of the named squares is part of that square, not a second one with its own centrepiece
+        if (!plazas.some((pz) => Math.hypot(pz.x - wx, pz.z - wz) < pz.r + Math.min(bw, bd) / 2)) plazas.push({ x: wx, z: wz, r: Math.min(bw, bd) / 2, district: d.id });
+        continue;
+      }
       const palette = stylePalette(d);
       // lots along the four edges; the building's front (+Z local) faces outward to the street
       const edges: { axis: 'x' | 'z'; sign: 1 | -1 }[] = [{ axis: 'z', sign: -1 }, { axis: 'z', sign: 1 }, { axis: 'x', sign: -1 }, { axis: 'x', sign: 1 }];

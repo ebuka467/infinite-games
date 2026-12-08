@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import * as THREE from 'three';
 import { buildCityPlan, type CityPlanData } from '../src/world/CityPlan';
 import { Terrain } from '../src/world/Terrain';
-import { buildChunk } from '../src/world/ChunkBuilder';
+import { buildChunk, scatterChunk, SCATTER_KIND, SCATTER_STRIDE } from '../src/world/ChunkBuilder';
+import { CHUNK, WORLD_HALF, farmPlot } from '../src/world/WorldMap';
 import { buildBuilding } from '../src/render/Buildings';
 import { BUILDING_TYPES } from '../src/world/BuildingTypes';
 import { buildCharacter, randomAppearance, defaultAppearance } from '../src/characters/Rig';
@@ -25,7 +26,7 @@ describe('terrain chunks', () => {
       expect(finite(d.positions) && finite(d.normals) && finite(d.colors) && finite(d.heights)).toBe(true);
       expect(d.indices.length % 3).toBe(0);
       for (let i = 0; i < d.indices.length; i++) expect(d.indices[i]).toBeLessThan(d.positions.length / 3);
-      if (d.scatter.length) expect(d.scatter.length % 6).toBe(0);
+      if (d.scatter.length) expect(d.scatter.length % SCATTER_STRIDE).toBe(0);
     }
   });
 });
@@ -97,7 +98,7 @@ describe('roads & vegetation', () => {
     const r = new RoadNetwork(terrain);
     expect(r.group.children.length).toBeGreaterThan(20);
     expect(r.bridges.length).toBeGreaterThan(0);
-    const protos = vegetationPrototypes(); expect(protos.size).toBe(10);
+    const protos = vegetationPrototypes(); expect(protos.size).toBe(12);
     for (const g of protos.values()) expect(g.attributes.position.count).toBeGreaterThan(0);
     void THREE;
   });
@@ -110,5 +111,43 @@ describe('roads & vegetation', () => {
     expect(tris).toBeGreaterThan(20000); expect(tris).toBeLessThan(400000); // visible from the street, but never a static city's worth of geometry
     for (let i = 0; i < 12; i++) r.updateFurniture(600, -2500); // the pine wilderness: nothing to build, and the Capital's furniture is disposed
     expect(r.group.children.length).toBe(base);
+  });
+  it('dresses every city square and the outdoor set pieces, each on its own ground', () => {
+    const r = new RoadNetwork(terrain);
+    // the squares never overlap: a grid block inside a named square is part of it, not a second centrepiece
+    for (const a of plan.plazas) for (const b of plan.plazas) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(Math.max(a.r, b.r));
+    expect(terrain.plazaAt(0, -60)!.plaza.district).toBe('capital'); expect(terrain.plazaAt(0, -60 + 94)!.u).toBeGreaterThan(0.95); expect(terrain.plazaAt(0, -60 - 100)).toBeNull();
+    // the campsite moved off the hillside pin onto flat dry ground beside the lake
+    const camp = r.campsite!; expect(camp).toBeTruthy(); expect(Math.hypot(camp.x - 140, camp.z + 1930)).toBeLessThan(90);
+    const h = terrain.heightAt(camp.x, camp.z); expect(terrain.isWater(camp.x, camp.z)).toBe(false);
+    for (const [sx, sz] of [[7, 0], [-7, 0], [0, 7], [0, -7]]) expect(Math.abs(terrain.heightAt(camp.x + sx, camp.z + sz) - h)).toBeLessThan(2.5);
+    // every square's furniture builds without throwing and sits on the ground (no slab left floating by a bad height lookup)
+    const base = r.group.children.length; // static roads; everything after it is the streamed furniture of the current neighbourhood
+    const check = (x: number, z: number) => {
+      for (let i = 0; i < 9; i++) r.updateFurniture(x, z);
+      for (const o of r.group.children.slice(base)) { const g = (o as THREE.Mesh).geometry; g.computeBoundingBox(); const b = g.boundingBox!; expect(b.min.y).toBeGreaterThan(-5); expect(b.max.y - b.min.y).toBeLessThan(60); }
+      return r.group.children.length - base;
+    };
+    for (const pz of plan.plazas.slice(0, 4)) expect(check(pz.x, pz.z)).toBeGreaterThan(0);
+    expect(check(camp.x, camp.z)).toBeGreaterThan(0); expect(check(-1900, 2030)).toBeGreaterThan(0); expect(check(-400, 2500)).toBeGreaterThan(0);
+    // the beach set piece stands on the graded sand shelf: dry, a metre or so above the sea, sloping gently down to the water
+    const beach = r.beach!; expect(beach).toBeTruthy(); expect(terrain.isWater(beach.x, beach.z)).toBe(false);
+    for (const dx of [-32, -16, 0, 16, 32]) { const hb = terrain.heightAt(beach.x + dx, beach.z); expect(hb).toBeGreaterThan(0.5); expect(hb).toBeLessThan(2.6); expect(terrain.roadAt(beach.x + dx, beach.z)).toBeNull(); }
+    expect(terrain.heightAt(beach.x, beach.z + 14)).toBeLessThan(terrain.heightAt(beach.x, beach.z) - 0.6); expect(terrain.isWater(beach.x, beach.z + 22)).toBe(true);
+  });
+  it('plants the terrace fields as crop rows between grass headlands, with bales on the cut plots', () => {
+    const cx = Math.floor((-1500 + WORLD_HALF) / CHUNK), cz = Math.floor((-1200 + WORLD_HALF) / CHUNK);
+    const counts = new Map<number, number>(); let minSpacing = Infinity; const rows: number[][] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const sc = scatterChunk(terrain, cx + dx, cz + dz);
+      expect(sc.length % SCATTER_STRIDE).toBe(0);
+      for (let i = 0; i < sc.length; i += SCATTER_STRIDE) { const k = sc[i + 3]; counts.set(k, (counts.get(k) ?? 0) + 1); if (k === SCATTER_KIND.crop) rows.push([sc[i], sc[i + 2], sc[i + 5], sc[i + 6], sc[i + 7]]); else expect(sc[i + 6] === 0 && sc[i + 7] === 0 || k === SCATTER_KIND.wheat).toBe(true); }
+    }
+    expect(counts.get(SCATTER_KIND.crop)!).toBeGreaterThan(800); expect(counts.get(SCATTER_KIND.wheat)!).toBeGreaterThan(800); expect(counts.get(SCATTER_KIND.bale)!).toBeGreaterThan(5); expect(counts.get(SCATTER_KIND.oak)!).toBeGreaterThan(20); // leafy rows, grain, bales, hedgerow oaks
+    let tilted = 0;
+    for (const [x, z, rot, gx, gz] of rows) { const plot = farmPlot(x, z); expect(rot).toBeCloseTo(plot.alongX ? 0 : Math.PI / 2, 5); expect(plot.crop === 1 || plot.crop === 3).toBe(true); expect(terrain.lotAt(x, z)).toBeNull(); expect(Math.hypot(gx, gz)).toBeLessThan(0.8); if (Math.hypot(gx, gz) > 0.05) tilted++; }
+    expect(tilted).toBeGreaterThan(rows.length * 0.2); // the terrace fields are hilly: a good share of the rows lie tilted to the slope
+    for (let i = 1; i < 200; i++) minSpacing = Math.min(minSpacing, Math.hypot(rows[i][0] - rows[i - 1][0], rows[i][1] - rows[i - 1][1]));
+    expect(minSpacing).toBeGreaterThanOrEqual(4); // segments butt into rows 4 m apart, never stacked
   });
 });

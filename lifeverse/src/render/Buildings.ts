@@ -93,7 +93,7 @@ function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: numb
 }
 
 /** Windows on a face. `face` 0=+Z front,1=-Z back,2=+X,3=-X. */
-function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false, bars: string | null = null) {
+function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false, bars: string | null = null, shutters: string | null = null) {
   const len = face < 2 ? hw * 2 : hd * 2;
   const count = Math.max(1, Math.floor((len - 1.2) / spacing));
   const start = -((count - 1) * spacing) / 2;
@@ -109,6 +109,16 @@ function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: n
       // sill + lintel bars for a chiselled look
       const fx = face < 2 ? x : x + (face === 2 ? 0.08 : -0.08), fz = face < 2 ? z + (face === 0 ? 0.08 : -0.08) : z;
       parts.solid.push(box(ww + 0.2, 0.12, 0.18, frame, fx, y - wh / 2 - 0.05, fz, rot));
+    }
+    if (shutters) {
+      // Venetian shutters either side of the window, one of them sometimes half-closed, and a flower box on the sill
+      const sx = face < 2 ? x : x + (face === 2 ? 0.07 : -0.07), sz = face < 2 ? z + (face === 0 ? 0.07 : -0.07) : z; const half = ww / 2 + 0.22;
+      for (const side of [-1, 1]) {
+        const open = rng.chance(0.8); const w = open ? 0.42 : 0.3; const off = open ? side * half : side * (ww / 2 - 0.15);
+        const ox = face < 2 ? off : 0, oz = face < 2 ? 0 : (face === 2 ? -off : off);
+        parts.solid.push(box(w, wh - 0.05, 0.06, shutters, sx + ox, y, sz + oz, rot));
+      }
+      if (rng.chance(0.45)) { const fx = face < 2 ? x : x + (face === 2 ? 0.2 : -0.2), fz = face < 2 ? z + (face === 0 ? 0.2 : -0.2) : z; parts.solid.push(box(ww - 0.1, 0.22, 0.3, '#8a4b32', fx, y - wh / 2 + 0.1, fz, rot)); parts.solid.push(box(ww - 0.2, 0.18, 0.26, rng.pick(['#d9345b', '#e8788a', '#f2c14e', '#4f8a3c']), fx, y - wh / 2 + 0.3, fz, rot)); }
     }
     if (bars) {
       // burglary-proof bars: a frame plus two uprights and a cross bar standing just off the glass
@@ -160,13 +170,14 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   // floor band
   if (floors > 1) parts.solid.push(box(hw * 2 + 0.3, 0.25, hd * 2 + 0.3, trim, 0, 0.3 + fh, 0));
   const lagos = b.district === 'sunset-bay'; const bars = lagos ? rng.pick(['#2c3138', '#1d4ed8', '#f4f4f2', '#3b3b3b']) : null;
+  const shutters = b.district === 'venice-canals' ? rng.pick(['#2d6a4f', '#1d4e89', '#6b4a2e', '#4a5a3a', '#7b3f3f']) : null;
   // windows
   for (let f = 0; f < floors; f++) {
     const y = 0.3 + f * fh + 1.7;
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 0, 0.6, trim, f === 0 ? 1.6 : 0, false, bars);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 1, 0.5, trim, 0, false, bars);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 2, 0.5, trim, 0, false, bars);
-    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim, 0, false, bars);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 0, 0.6, trim, f === 0 ? 1.6 : 0, false, bars, shutters);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.2, 1, 0.5, trim, 0, false, bars, shutters);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 2, 0.5, trim, 0, false, bars, shutters);
+    windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim, 0, false, bars, shutters);
   }
   roofFor(parts, b.type.roof ?? 'gable', hw, hd, top, roof, rng);
   // chimney (not in the tropics: Lagos roofs carry a black water tank on a stand and a satellite dish instead)

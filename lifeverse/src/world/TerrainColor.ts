@@ -1,7 +1,7 @@
 /** Per-vertex terrain colouring (headless; used by the terrain worker). */
 import { Noise2D } from '../core/Noise';
 import { clamp, lerp, smoothstep } from '../core/Random';
-import { districtAt, zonesAt } from './WorldMap';
+import { districtAt, zonesAt, farmPlot } from './WorldMap';
 import type { Terrain } from './Terrain';
 
 const noise = new Noise2D(99);
@@ -11,7 +11,9 @@ const hex = (h: string): [number, number, number] => [lin(parseInt(h.slice(1, 3)
 const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 const GRASS = hex('#7fa85c'), GRASS_DARK = hex('#5f8a46'), MEADOW = hex('#9db86a'), FOREST = hex('#4f7a44'), ROCK = hex('#8a8680'), ROCK_DARK = hex('#5e5b58');
-const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), LATERITE = hex('#b4704a'), LATERITE_DARK = hex('#8f5636'), DUST_GRASS = hex('#9aa85a'), FIELD_A = hex('#b7a35a'), FIELD_B = hex('#8da357'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
+const DIRT_DARK = hex('#6b4a30');
+const FIELD_CROPS: [number, number, number][] = [hex('#c9b161'), hex('#86a24e'), hex('#8e6c48'), hex('#6f9a4b'), hex('#b8ad64')]; // wheat, maize, ploughed, greens, barley
+const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), LATERITE = hex('#b4704a'), LATERITE_DARK = hex('#8f5636'), DUST_GRASS = hex('#9aa85a'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
 
 export function terrainColor(terrain: Terrain, x: number, z: number, h: number, slope: number): [number, number, number] {
   const n = noise.noise(x * 0.02, z * 0.02) * 0.5 + 0.5;
@@ -25,7 +27,13 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
   const d = districtAt(x, z); let square = false;
   for (const zn of zonesAt(x, z)) {
     if (zn.kind === 'forest') c = mix(c, FOREST, 0.75 * (1 - smoothstep(zn.r * 0.8, zn.r, Math.hypot(x - zn.x, z - zn.z))));
-    if (zn.kind === 'farm') { const row = Math.floor((x * 0.7 + z * 0.3) / 6) % 2 === 0; c = mix(c, row ? FIELD_A : FIELD_B, 0.8 * (1 - smoothstep(zn.r * 0.7, zn.r, Math.hypot(x - zn.x, z - zn.z)))); }
+    if (zn.kind === 'farm') {
+      // a patchwork of plots, each its own crop, with 8 m furrow stripes (two lattice cells, so they survive the mesh) running the plot's way
+      const plot = farmPlot(x, z); const along = plot.alongX ? z : x; const furrow = Math.floor(along / 8) % 2 === 0;
+      const base = FIELD_CROPS[plot.crop]; const col = mix(base, plot.crop === 2 ? DIRT_DARK : GRASS_DARK, furrow ? 0.4 : 0);
+      const edge = Math.min(((x + 20000) % 48 + 48) % 48, ((z + 20000) % 44 + 44) % 44); // a grass headland between plots
+      c = mix(c, mix(col, MEADOW, 1 - smoothstep(1.5, 4.5, edge)), 0.85 * (1 - smoothstep(zn.r * 0.7, zn.r, Math.hypot(x - zn.x, z - zn.z))));
+    }
     if (zn.kind === 'beach') c = mix(c, SAND, 0.9 * (1 - smoothstep(0.5, 4.5, h)));
     if (zn.kind === 'square') square = true;
   }
@@ -48,6 +56,21 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
     } else c = mix(c, DUST_GRASS, 0.35);
   }
   if (square) c = mix(c, PLAZA, 0.85); // the city squares stay paved whatever the district tint says
+  // designed squares: each city lays its park block out its own way (the furniture and centrepieces are built in Roads.ts)
+  const pq = terrain.plazaAt(x, z);
+  if (pq) {
+    const { plaza, u } = pq; const dx = x - plaza.x, dz = z - plaza.z; const st = districtAt(plaza.x, plaza.z).style;
+    const onCross = Math.abs(dx) < 1.6 || Math.abs(dz) < 1.6, onDiag = Math.abs(Math.abs(dx) - Math.abs(dz)) < 1.4;
+    const lawn = mix(GRASS, GRASS_DARK, n * 0.4), gravel = hex('#c4bba6'), pale = hex('#d8d2c4');
+    if (st === 'civic') { // parterres cut by paths round a central fountain, a ring of flower beds about it
+      const bed = u >= 0.17 && u < 0.23 && !onCross && !onDiag; const bloom = mix(hex('#c9435a'), hex('#e8b24a'), n2);
+      c = mix(c, u < 0.16 || u > 0.78 || onCross || onDiag ? pale : bed ? mix(lawn, bloom, 0.55 + 0.3 * n) : lawn, 0.9);
+    }
+    else if (st === 'towers') c = mix(c, u > 0.86 ? COURT_PAVING : mix(PLAZA, COURT_PAVING, 0.3), 0.92); // granite under the chequered slabs (Roads.buildPlazas lays those as geometry)
+    else if (st === 'neon') c = mix(c, u > 0.82 ? lawn : Math.abs(dx) < 1.3 ? pale : gravel, 0.92); // shrine garden: raked gravel, a stone path, a green border
+    else if (st === 'suburb') c = mix(c, onCross || u < 0.1 ? pale : mix(lawn, MEADOW, 0.3), 0.85); // neighbourhood park: two paths crossing at the bandstand
+    else c = mix(c, u > 0.9 ? c : PLAZA, 0.6);
+  }
   // relief
   const rocky = smoothstep(0.55, 0.95, slope);
   c = mix(c, mix(ROCK, ROCK_DARK, n), rocky);

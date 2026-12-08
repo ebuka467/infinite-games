@@ -4,7 +4,7 @@
  */
 import { Noise2D } from '../core/Noise';
 import { clamp, lerp, smoothstep } from '../core/Random';
-import { DISTRICTS, LAKES, SEA_LEVEL, toDistrictLocal } from './WorldMap';
+import { BEACH_SHELF, DISTRICTS, LAKES, SEA_LEVEL, toDistrictLocal } from './WorldMap';
 
 export const ISLAND_R = 3960;
 const BAYS = [
@@ -82,6 +82,14 @@ export class Relief {
       if (d > lake.r + 90) continue;
       if (d < lake.r) { const bed = lake.level - 1.5 - 11 * (1 - (d / lake.r) * (d / lake.r)); h = Math.min(h, bed); }
       else { const w = smoothstep(lake.r + 90, lake.r, d); h = lerp(h, Math.max(h, lake.level + 1.2), w); }
+    }
+    { // the Sunset Bay beach shelf: a gentle sand ramp cut into the bank and built out into the shallows
+      const b = BEACH_SHELF; const ox = Math.abs(x - b.x) - b.hx, oz = Math.abs(z - b.z) - b.hz;
+      if (ox < 12 && oz < 8) {
+        const w = (1 - smoothstep(0, 12, Math.max(ox, 0))) * (1 - smoothstep(0, 8, Math.max(oz, 0)));
+        const target = SEA_LEVEL + b.back - b.grade * (z - (b.z - b.hz)) + 0.12 * this.n2.noise(x * 0.05, z * 0.05);
+        h = lerp(h, target, w);
+      }
     }
     return h;
   }

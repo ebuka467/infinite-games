@@ -373,14 +373,21 @@ export class Terrain {
       const vx = bx - ax, vz = bz - az, len2 = vx * vx + vz * vz;
       const t = clamp(((x - ax) * vx + (z - az) * vz) / len2, 0, 1);
       const d = Math.hypot(x - (ax + vx * t), z - (az + vz * t));
-      if (d > CANAL_WIDTH / 2 + 4) continue;
-      const w = 1 - smoothstep(CANAL_WIDTH / 2 - 1, CANAL_WIDTH / 2 + 4, d);
+      // the cut is the width of the channel: the quay walls (Roads.buildCanals) stand at ±(CANAL_WIDTH/2 + 0.3) with a
+      // 4.6 m stone quay behind them, so the ground is back at quay level under that deck, not sagging into a moat
+      if (d > CANAL_WIDTH / 2 + 1.4) continue;
+      const w = 1 - smoothstep(CANAL_WIDTH / 2 - 0.6, CANAL_WIDTH / 2 + 1.4, d);
       h = lerp(h, -2.2, w);
     }
     return h;
   }
 
   /** The lot (building footprint + margin) covering a point, if any. */
+  /** The city square / park block containing (x, z), with `u` = distance from its centre as a fraction of its radius. */
+  plazaAt(x: number, z: number): { plaza: CityPlanData['plazas'][number]; u: number } | null {
+    for (const pz of this.plan.plazas) { const d = Math.hypot(x - pz.x, z - pz.z); if (d <= pz.r) return { plaza: pz, u: d / pz.r }; }
+    return null;
+  }
   lotAt(x: number, z: number, margin = 1.5): Lot | null {
     const lots = this.lotGrid.get(this.key(Math.floor(x / GRID), Math.floor(z / GRID)));
     if (!lots) return null;

@@ -2,7 +2,7 @@
  * Builds terrain chunk mesh data + physics heights + vegetation scatter. Headless; runs
  * inside the terrain worker (and in tests).
  */
-import { CHUNK, WORLD_HALF, districtAt, zonesAt } from './WorldMap';
+import { CHUNK, WORLD_HALF, districtAt, zonesAt, farmPlot, ZONES } from './WorldMap';
 import type { Terrain } from './Terrain';
 import { terrainColor } from './TerrainColor';
 import { Rng, hash2, smoothstep } from '../core/Random';
@@ -13,12 +13,13 @@ export interface ChunkData {
   /** (res+1)^2 heights for the Rapier heightfield (column-major: index = ix*(res+1)+iz) */
   heights: Float32Array;
   minY: number; maxY: number; hasWater: boolean; hasLand: boolean;
-  /** scatter tuples [x, y, z, kind, scale, rot] */
+  /** scatter tuples of SCATTER_STRIDE floats: [x, y, z, kind, scale, rot, tiltX, tiltZ] (the tilt is the ground gradient for things that lie on the slope: crop rows and grain tiles; 0 for everything that stands up) */
   scatter: Float32Array;
 }
 
-export const SCATTER_KIND = { pine: 0, oak: 1, palm: 2, bush: 3, rock: 4, crop: 5, reed: 6, birch: 7, flower: 8, cactus: 9 } as const;
+export const SCATTER_KIND = { pine: 0, oak: 1, palm: 2, bush: 3, rock: 4, crop: 5, reed: 6, birch: 7, flower: 8, cactus: 9, bale: 10, wheat: 11 } as const;
 export type ScatterKind = keyof typeof SCATTER_KIND;
+export const SCATTER_STRIDE = 8;
 
 export const SKIRT_DEPTH = 6;
 
@@ -95,11 +96,11 @@ export function scatterChunk(terrain: Terrain, cx: number, cz: number): Float32A
   for (let i = 0; i < tries; i++) {
     const x = ox + rng.next() * CHUNK, z = oz + rng.next() * CHUNK;
     const h = terrain.heightAt(x, z); const water = terrain.waterLevelAt(x, z);
-    if (h < water + 0.4) { if (h > water - 1.2 && rng.chance(0.25) && Math.abs(water) < 0.01) out.push(x, water, z, SCATTER_KIND.reed, 0.8 + rng.next() * 0.6, rng.next() * 6.28); continue; }
+    if (h < water + 0.4) { if (h > water - 1.2 && rng.chance(0.25) && Math.abs(water) < 0.01) out.push(x, water, z, SCATTER_KIND.reed, 0.8 + rng.next() * 0.6, rng.next() * 6.28, 0, 0); continue; }
     const road = terrain.roadAt(x, z); if (road && road.dist < road.profile.halfWidth + road.profile.shoulder + 2.5) continue;
     const d = districtAt(x, z);
     // skip lots/buildings
-    if (terrain.lotAt(x, z)) continue;
+    if (terrain.lotAt(x, z) || terrain.plazaAt(x, z)) continue;
     const n = terrain.normalAt(x, z); const slope = Math.sqrt(1 - n[1] * n[1]) / Math.max(n[1], 0.05);
     let kind = -1; let density = 0; let scale = 1;
     const zones = zonesAt(x, z);
@@ -109,17 +110,45 @@ export function scatterChunk(terrain: Terrain, cx: number, cz: number): Float32A
     if (h > 240 - smoothstep(0, 1, slope) * 40) { if (slope > 0.9) { kind = SCATTER_KIND.rock; density = 0.25; } else continue; }
     else if (slope > 1.1) { kind = SCATTER_KIND.rock; density = 0.35; scale = 0.8 + rng.next() * 1.4; }
     else if (inBeach || (h < 3 && Math.abs(water) < 0.01 && !urban)) { kind = SCATTER_KIND.palm; density = 0.12; scale = 0.9 + rng.next() * 0.5; }
-    else if (inFarm) { kind = SCATTER_KIND.crop; density = 0.95; scale = 1; }
+    else if (inFarm) { if (!rng.chance(0.08) || farmPlot(x, z).crop !== 2) continue; kind = SCATTER_KIND.bale; density = 1; scale = 0.9 + rng.next() * 0.3; } // round bales on the ploughed stubble; the crop rows come from the dense pass below
     else if (inForest || d.id === 'pine-wilderness') { kind = h > 150 || d.id === 'pine-wilderness' ? SCATTER_KIND.pine : SCATTER_KIND.oak; density = inForest ? 0.7 : 0.35; scale = 0.8 + rng.next() * 0.8; if (rng.chance(0.1)) kind = SCATTER_KIND.birch; if (rng.chance(0.12)) { kind = SCATTER_KIND.rock; scale = 0.5 + rng.next(); } }
     else if (inPark) { kind = rng.chance(0.6) ? SCATTER_KIND.oak : SCATTER_KIND.flower; density = 0.35; scale = 0.9 + rng.next() * 0.4; }
     else if (urban && d.id === 'sunset-bay') { kind = rng.chance(0.45) ? SCATTER_KIND.palm : rng.chance(0.55) ? SCATTER_KIND.oak : SCATTER_KIND.bush; density = 0.22; scale = kind === SCATTER_KIND.palm ? 0.85 + rng.next() * 0.5 : 0.8 + rng.next() * 0.4; } // coconut palms and mango-round canopies between the compounds
     else if (urban) { kind = rng.chance(0.5) ? SCATTER_KIND.bush : SCATTER_KIND.oak; density = d.style === 'suburb' ? 0.18 : d.style === 'civic' ? 0.3 : d.style === 'towers' || d.style === 'neon' ? 0.16 : 0.06; scale = 0.8 + rng.next() * 0.4; } // courtyard gardens inside the blocks
     else { kind = rng.chance(0.55) ? SCATTER_KIND.oak : rng.chance(0.5) ? SCATTER_KIND.bush : SCATTER_KIND.pine; density = d.id === 'village-farm' ? 0.14 : 0.2; scale = 0.8 + rng.next() * 0.7; if (rng.chance(0.08)) { kind = SCATTER_KIND.rock; scale = 0.5 + rng.next() * 1.2; } if (rng.chance(0.1)) { kind = SCATTER_KIND.flower; scale = 1; } }
     if (kind < 0 || !rng.chance(density)) continue;
-    if (kind === SCATTER_KIND.crop) { // crops in rows
-      const rx = Math.round(x / 3) * 3, rz = Math.round(z / 3) * 3; out.push(rx, terrain.heightAt(rx, rz), rz, kind, 1, 0); continue;
-    }
-    out.push(x, h, z, kind, scale, rng.next() * 6.28);
+    out.push(x, h, z, kind, scale, rng.next() * 6.28, 0, 0);
   }
+  farmRows(terrain, ox, oz, out);
   return new Float32Array(out);
+}
+
+/** Crops for the farm plots that touch this chunk on a 4 m grid: leafy row segments running the plot's furrow way, grain as a carpet of tiles, a hedgerow oak here and there on the headlands. */
+function farmRows(terrain: Terrain, ox: number, oz: number, out: number[]) {
+  for (const zn of ZONES) {
+    if (zn.kind !== 'farm') continue;
+    const inner = zn.r * 0.82;
+    if (ox > zn.x + inner || ox + CHUNK < zn.x - inner || oz > zn.z + inner || oz + CHUNK < zn.z - inner) continue;
+    const rng = new Rng(hash2(Math.round(ox), Math.round(oz), 777));
+    const x0 = Math.ceil(ox / 2) * 2, z0 = Math.ceil(oz / 2) * 2;
+    for (let z = z0; z < oz + CHUNK; z += 2) for (let x = x0; x < ox + CHUNK; x += 2) {
+      const plot = farmPlot(x, z);
+      const along = plot.alongX ? x : z, across = plot.alongX ? z : x;
+      if (((along + 20000) % 4) !== 0 || ((across + 20000) % 4) !== 0) continue; // 4 m segments, rows 4 m apart
+      if (Math.hypot(x - zn.x, z - zn.z) > inner) continue;
+      const ex = ((x + 20000) % 48 + 48) % 48, ez = ((z + 20000) % 44 + 44) % 44; const headland = ex < 4 || ez < 4;
+      const rows = plot.crop !== 2; // maize and greens stand as leafy rows, wheat and barley as golden ones; the ploughed plots are paint only
+      if (!rows && !headland) continue;
+      if (headland && !rng.chance(0.04)) continue;
+      const h = terrain.heightAt(x, z); if (h < terrain.waterLevelAt(x, z) + 0.6) continue;
+      const road = terrain.roadAt(x, z); if (road && road.dist < road.profile.halfWidth + road.profile.shoulder + 2) continue;
+      if (terrain.lotAt(x, z) || terrain.plazaAt(x, z)) continue;
+      const leafy = plot.crop === 1 || plot.crop === 3;
+      const n = terrain.normalAt(x, z); if (n[1] < 0.8) continue;
+      if (headland) { if (rng.chance(0.6)) out.push(x, h, z, SCATTER_KIND.oak, 0.8 + rng.next() * 0.6, rng.next() * 6.28, 0, 0); continue; }
+      // the piece lies on the slope: it is tilted to the ground gradient over its own 4 m, so a carpet of tiles follows a hillside instead of stepping down it
+      const gx = (terrain.heightAt(x + 2, z) - terrain.heightAt(x - 2, z)) / 4, gz = (terrain.heightAt(x, z + 2) - terrain.heightAt(x, z - 2)) / 4;
+      out.push(x, h - 0.04, z, leafy ? SCATTER_KIND.crop : SCATTER_KIND.wheat, 1, plot.alongX ? 0 : Math.PI / 2, gx, gz);
+    }
+  }
 }

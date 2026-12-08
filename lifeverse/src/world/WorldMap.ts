@@ -255,6 +255,8 @@ export const RAILS: Road[] = [
 
 export interface Lake { id: string; x: number; z: number; r: number; level: number }
 export const LAKES: Lake[] = [{ id: 'pine-lake', x: 300, z: -2200, r: 260, level: 96 }];
+/** Sunset Bay beach: a sandy shelf graded into the bluff east of the pier road (the natural shore there is a 4 m bank), ~10 % slope from `back` at its landward edge down into the shallows. */
+export const BEACH_SHELF = { x: -1830, z: 2037, hx: 44, hz: 14, back: 1.9, grade: 0.1 } as const;
 
 /** Venice canals: carved channels below sea level so the sea fills them. */
 export const CANALS: [number, number][][] = [
@@ -295,6 +297,12 @@ export function districtAt(x: number, z: number): District {
 }
 
 export function zonesAt(x: number, z: number): Zone[] { return ZONES.filter((zn) => Math.hypot(x - zn.x, z - zn.z) <= zn.r); }
+/** Which field of the farm patchwork a point lies in: ~48 × 44 m plots, each with a crop (0 wheat, 1 maize, 2 ploughed, 3 greens, 4 barley) and a furrow direction. Shared by the terrain paint and the crop-row scatter so they agree. */
+export function farmPlot(x: number, z: number): { crop: number; alongX: boolean; cx: number; cz: number } {
+  const cx = Math.floor((x + 20000) / 48), cz = Math.floor((z + 20000) / 44);
+  const id = ((cx * 73856093) ^ (cz * 19349663)) >>> 0; const crop = (id >>> 3) % 5;
+  return { crop, alongX: ((id >>> 7) & 1) === 0, cx, cz };
+}
 
 /** Generates a district's street grid in world space (rotated), avoiding the centre plaza when requested. */
 export function districtStreets(d: District): Road[] {

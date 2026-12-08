@@ -55,6 +55,8 @@ export const PROPS: Record<string, PropDef> = {
   scaffold: P('steel-scaffolding-section', { height: 4.0 }, 'along', [1.0, 2.0, 0.8]),
   mixer: P('portable-cement-mixer', { height: 1.5 }, 'any', [0.6, 0.7, 0.6]),
   wheelbarrow: P('metal-wheelbarrow', { length: 1.4 }, 'any'),
+  bike: P('mountain-bike', { length: 1.8 }, 'along'),
+  scooter: P('mint-green-retro-scooter', { length: 1.9 }, 'along'),
   'boom-gate': P('parking-boom-barrier-gate', { length: 4.0 }, 'along'),
   cart: P('shopping-cart', { height: 1.0 }, 'any'),
   // gardens
@@ -225,8 +227,8 @@ export class PropSystem implements GameSystem {
     };
     // ── pavements: walk every urban street and drop furniture on the kerb side every so often ──
     for (const p of terrain.roadProfiles) {
-      const cls = p.road.cls; if (cls !== 'street' && cls !== 'avenue') continue;
-      const spacing = cls === 'avenue' ? 26 : 38; let s = rng.range(6, spacing);
+      const cls = p.road.cls; if (cls !== 'street' && cls !== 'avenue' && cls !== 'lane') continue;
+      const spacing = cls === 'avenue' ? 26 : cls === 'lane' ? 30 : 38; let s = rng.range(6, spacing);
       while (s < p.length - 6) {
         const at = profileAt(p, s); s += spacing;
         if (!at) continue; const pv = terrain.pavementOf(p, at.x, at.z); if (!pv) continue;
@@ -236,7 +238,9 @@ export class PropSystem implements GameSystem {
         const d = districtAt(x, z).id; const toRoad = Math.atan2(-at.nx * side, -at.nz * side); // +Z of the model towards the carriageway
         const urban = d === 'capital' || d === 'ny-quarter' || d === 'tokyo-street';
         const pick = rng.next();
-        const kind = d === 'tokyo-street' // Tokyo: vending machines on every corner, bike racks, the odd phone box
+        const kind = d === 'sunset-bay' // Sunset Bay lanes: mailboxes and bins at the kerb, a bench under a palm, the odd basketball hoop and hydrant
+          ? pick < 0.22 ? 'mailbox' : pick < 0.4 ? 'bin-wheeled' : pick < 0.5 ? 'recycling' : pick < 0.62 ? 'bench' : pick < 0.7 ? 'hydrant' : pick < 0.78 ? 'bike' : pick < 0.88 ? 'planter' : pick < 0.94 ? 'scooter' : 'bike-rack'
+          : d === 'tokyo-street' // Tokyo: vending machines on every corner, bike racks, the odd phone box
           ? pick < 0.3 ? 'vending' : pick < 0.42 ? 'bike-rack' : pick < 0.56 ? 'bin' : pick < 0.66 ? 'bench' : pick < 0.74 ? 'phone' : pick < 0.82 ? 'planter' : pick < 0.9 ? 'ad-column' : pick < 0.95 ? 'meter' : 'ev-charger'
           : d === 'ny-quarter' // New York: hydrants, news boxes, mailboxes and parking meters
           ? pick < 0.18 ? 'hydrant' : pick < 0.32 ? 'news-box' : pick < 0.44 ? 'bin' : pick < 0.56 ? 'meter' : pick < 0.66 ? 'bench' : pick < 0.74 ? 'mailbox' : pick < 0.82 ? 'bike-rack' : pick < 0.88 ? 'phone' : pick < 0.94 ? 'vending' : 'ad-column'
@@ -262,7 +266,13 @@ export class PropSystem implements GameSystem {
       for (let i = 0; i < n; i++) {
         const a = base + (i / n) * Math.PI * 2; const rr = pz.r * rng.range(0.55, 0.85); const x = pz.x + Math.cos(a) * rr, z = pz.z + Math.sin(a) * rr;
         if (terrain.roadAt(x, z) || !clearOfBuildings(x, z, 1.5)) continue;
-        const pick = rng.next(); const kind = pick < 0.35 ? 'bench' : pick < 0.55 ? 'planter' : pick < 0.68 ? 'bin' : pick < 0.76 ? 'food-cart' : pick < 0.84 ? 'market-stall' : pick < 0.9 ? 'fountain' : pick < 0.95 ? 'newsstand' : 'clock';
+        const pick = rng.next(); const st = pz.district;
+        const kind = st === 'tokyo-street' ? (pick < 0.3 ? 'bench' : pick < 0.5 ? 'vending' : pick < 0.65 ? 'bin' : pick < 0.8 ? 'bike-rack' : pick < 0.92 ? 'planter' : 'food-cart')
+          : st === 'ny-quarter' ? (pick < 0.3 ? 'bench' : pick < 0.45 ? 'food-cart' : pick < 0.58 ? 'bin' : pick < 0.7 ? 'planter' : pick < 0.8 ? 'newsstand' : pick < 0.9 ? 'market-stall' : 'clock')
+          : st === 'capital' ? (pick < 0.4 ? 'bench' : pick < 0.6 ? 'planter' : pick < 0.72 ? 'bin' : pick < 0.82 ? 'food-cart' : pick < 0.92 ? 'market-stall' : 'clock')
+          : st === 'sunset-bay' ? (pick < 0.3 ? 'bench' : pick < 0.42 ? 'swing' : pick < 0.52 ? 'playhouse' : pick < 0.64 ? 'bin' : pick < 0.78 ? 'food-cart' : pick < 0.9 ? 'market-stall' : 'planter')
+          : st === 'venice-canals' ? (pick < 0.3 ? 'patio-table' : pick < 0.5 ? 'umbrella' : pick < 0.65 ? 'bench' : pick < 0.78 ? 'planter' : pick < 0.88 ? 'bin' : 'market-stall')
+          : pick < 0.35 ? 'bench' : pick < 0.55 ? 'planter' : pick < 0.68 ? 'bin' : pick < 0.76 ? 'food-cart' : pick < 0.84 ? 'market-stall' : pick < 0.9 ? 'fountain' : pick < 0.95 ? 'newsstand' : 'clock';
         add(kind, x, z, Math.atan2(pz.x - x, pz.z - z), kind === 'newsstand' || kind === 'market-stall' ? 2.4 : 1.2); // facing the centre
       }
       if (pz.district === 'capital' || pz.district === 'ny-quarter') { const x = pz.x + rng.range(-6, 6), z = pz.z + rng.range(-6, 6); if (!terrain.roadAt(x, z)) add('clock', x, z, rng.range(0, Math.PI * 2), 1); }

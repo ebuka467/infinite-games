@@ -40,11 +40,14 @@ const NPC_HP = 100;
 /** the shop floors whose staff can be robbed at gunpoint */
 const ROBBABLE = new Set<string>(['shop', 'supermarket', 'pharmacy', 'pawn', 'clothing', 'furniture', 'fuel', 'bank', 'bakery', 'arcade', 'cafe', 'restaurant', 'bar', 'club', 'hotel', 'dealer']);
 
+/** the upper-body clip for a weapon held ready: a guard with the fists or the bat, one hand out for the pistol, both on the shotgun */
+const aimClip = (d: WeaponDef) => (d.melee ? 'fight-stance' : d.id === 'pistol' ? 'point' : 'aim');
+
 /** The props in the hand: simple boxes, built once per weapon and parented to the right hand bone. */
 function weaponMesh(id: WeaponId): THREE.Object3D | null {
   const g = new THREE.Group();
   const mat = (c: string) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.3 });
-  if (id === 'bat') { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.036, 0.84, 8), mat('#c9a06a')); m.position.set(0, -0.38, 0.03); g.add(m); }
+  if (id === 'bat') { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.036, 0.84, 8), mat('#c9a06a')); m.rotation.x = -Math.PI / 2; m.position.set(0, 0, 0.3); g.add(m); } // knob in the fist, the barrel out along +Z like a gun's
   else if (id === 'pistol') {
     const slide = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.045, 0.19), mat('#2b2f36')); slide.position.set(0, 0.0, 0.1);
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.04), mat('#3a3028')); grip.position.set(0, -0.06, 0.02); grip.rotation.x = 0.25;
@@ -150,7 +153,7 @@ export class WeaponsSystem implements GameSystem {
     if (this.aimBlend > 0.05) { const want = cam.yaw + Math.PI; p.heading = dampAngle(p.heading, want, 10 + 8 * this.aimBlend, dt); }
     // the arms: aiming or just fired → 'aim'; otherwise the weapon hangs at the side (fists: a guard when something is close)
     const a = p.animator; this.punchT = Math.max(0, this.punchT - dt);
-    if (this.punchT > 0) a.playUpper('punch'); else if (this.aiming || this.recentFire > 0) a.playUpper(d.melee ? 'fight-stance' : 'aim'); else a.playUpper(null);
+    if (this.punchT > 0) a.playUpper('punch'); else if (this.aiming || this.recentFire > 0) a.playUpper(aimClip(d)); else a.playUpper(null);
     // attack
     if (input.isDown('attack') && this.cooldown <= 0) { if (d.melee) this.melee(d); else this.fire(d); }
     // robbery: a cashier in the sights
@@ -172,7 +175,9 @@ export class WeaponsSystem implements GameSystem {
     this.hand?.removeFromParent(); this.hand = null; this.handFor = want;
     if (!want) return;
     const m = weaponMesh(want); if (!m) return;
-    m.position.set(0, -0.06, 0.04); m.rotation.set(Math.PI / 2 - 0.15, 0, 0); // the hand bone runs down its −Y: barrel out past the fingers, grip in the palm
+    // the hand bone runs down its −Y (wrist → fingers) with the thumb on +X: every prop's +Z points out past the fingers (so it
+    // hangs at the ground with a relaxed arm and leads the swing or the aim), a gun's grip rolled to the pinky side
+    m.position.set(0, -0.06, 0.04); m.rotation.set(Math.PI / 2 - 0.15, 0, -Math.PI / 2);
     this.game.player.model.bones.handR.add(m); this.hand = m;
   }
 
@@ -216,7 +221,7 @@ export class WeaponsSystem implements GameSystem {
     const g = this.game; const p = g.player;
     if (this.ammo[d.id] <= 0) { this.cooldown = 0.5; events.emit('ui:toast', { text: `Out of ${d.name.toLowerCase()} rounds — Pew Depot sells boxes.`, kind: 'warn' }); return; }
     this.ammo[d.id]--; this.cooldown = d.cooldown; this.recentFire = 1.6;
-    p.animator.playUpper('aim'); g.camera.shake = Math.max(g.camera.shake, d.id === 'shotgun' ? 0.5 : 0.22);
+    p.animator.playUpper(aimClip(d)); g.camera.shake = Math.max(g.camera.shake, d.id === 'shotgun' ? 0.5 : 0.22);
     const muzzle = new THREE.Vector3(); if (this.hand) this.hand.getWorldPosition(muzzle); else { muzzle.copy(p.position); muzzle.y += 1.3; }
     let hitNpc: Npc | null = null; let end: THREE.Vector3 | null = null;
     for (let i = 0; i < d.pellets; i++) {

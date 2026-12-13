@@ -59,7 +59,7 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
     const road = d.grid > 0 ? terrain.roadAt(x, z) : null;
     // roadAt only answers within the 5 m shoulder, so the Strip measures its forecourts straight off the street grid instead: pale ground for 16 m either side of a centreline, lawn only deep in the block
     const frontage = d.style === 'deco' ? 1 - smoothstep(16, 22, gridDist(d, x, z)) : !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
-    const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : d.style === 'deco' ? mix(mix(GRASS, MEADOW, n2), ground, 0.3) : mix(ground, COURT_PAVING, 0.4); // the Strip's blocks hide lawns and pool decks behind the hotels
+    const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : d.style === 'deco' ? mix(mix(GRASS, MEADOW, n2), ground, 0.15) : mix(ground, COURT_PAVING, 0.4); // the Strip's blocks hide lawns and pool decks behind the hotels
     c = mix(c, mix(court, ground, d.grid > 0 ? frontage : 1), 0.9);
   }
   if (d.style === 'suburb' && d.grid > 0) {

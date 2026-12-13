@@ -5,15 +5,16 @@
  */
 import * as THREE from 'three';
 import type { Terrain, RoadProfile } from '../world/Terrain';
-import { CANALS, CANAL_WIDTH, districtAt, WORLD_HALF, LOCATIONS, LAKES, BEACH_SHELF } from '../world/WorldMap';
+import { CANALS, CANAL_WIDTH, districtAt, WORLD_HALF, LOCATIONS, LAKES, BEACH_SHELVES } from '../world/WorldMap';
 import { ribbon, box, merge, cylinder, skirt, sphere, cone, hipRoof, place, withColor } from './Geo';
 import { palm } from './Vegetation';
+import { signQuad, adCell, signMaterial } from './Signs';
 import { MAT } from './Materials';
 
 const CELL = 512;
 type Bucket = { solid: THREE.BufferGeometry[]; marks: THREE.BufferGeometry[] };
 /** street furniture geometry for one cell, built on demand: flat-shaded posts/poles/trunks, emissive lamp heads, additive light pools, tree canopies */
-type Furniture = { props: THREE.BufferGeometry[]; glow: THREE.BufferGeometry[]; pool: THREE.BufferGeometry[]; foliage: THREE.BufferGeometry[] };
+type Furniture = { props: THREE.BufferGeometry[]; glow: THREE.BufferGeometry[]; pool: THREE.BufferGeometry[]; foliage: THREE.BufferGeometry[]; /** lettered hoardings (sign-atlas quads) */ signs: THREE.BufferGeometry[] };
 type FurnitureJob = (f: Furniture) => void;
 
 const COLORS = {
@@ -66,12 +67,13 @@ export class RoadNetwork {
     for (const k of want) {
       if (this.built.has(k)) continue; const list = this.jobs.get(k); if (!list) { this.built.set(k, []); continue; }
       if (this.builtThisCall) return; this.builtThisCall = true; // one cell per call keeps the hitch to a frame
-      const f: Furniture = { props: [], glow: [], pool: [], foliage: [] }; for (const job of list) job(f);
+      const f: Furniture = { props: [], glow: [], pool: [], foliage: [], signs: [] }; for (const job of list) job(f);
       const meshes: THREE.Mesh[] = [];
       const props = merge(f.props); if (props) { const m = new THREE.Mesh(props, MAT.flat); m.castShadow = true; m.matrixAutoUpdate = false; meshes.push(m); }
       const glow = merge(f.glow); if (glow) { const m = new THREE.Mesh(glow, MAT.emissive); m.matrixAutoUpdate = false; meshes.push(m); }
       const pool = merge(f.pool); if (pool) { const m = new THREE.Mesh(pool, MAT.pool); m.matrixAutoUpdate = false; m.renderOrder = 2; meshes.push(m); }
       const foliage = merge(f.foliage); if (foliage) { const m = new THREE.Mesh(foliage, MAT.foliage); m.castShadow = true; m.matrixAutoUpdate = false; meshes.push(m); }
+      const signs = merge(f.signs); if (signs) { const m = new THREE.Mesh(signs, signMaterial()); m.matrixAutoUpdate = false; meshes.push(m); }
       for (const m of meshes) this.group.add(m); this.built.set(k, meshes);
     }
   }
@@ -230,7 +232,7 @@ export class RoadNetwork {
     }
     // ── beach: lifeguard tower + volleyball net ──
     { // everything stands on the graded sand shelf (Relief.withPlateaus), each piece snapped to its own ground
-      const B = BEACH_SHELF; const bx = B.x, bz = B.z - 6; // the back half of the shelf: dry sand, ~1 m above the water
+      const B = BEACH_SHELVES[0]; const bx = B.x, bz = B.z - 6; // the back half of the shelf: dry sand, ~1 m above the water
       this.beach = { x: bx, z: bz };
       const tx = bx + 14, tz = bz - 1;
       this.defer(tx, tz, (f) => {
@@ -279,8 +281,52 @@ export class RoadNetwork {
    * Street trees in kerbside pits along the Capital's avenues and streets and New York Quarter's avenues: planes with tall
    * crowns in the Capital, rounder honey-locusts in New York. They sit between the lamp posts, never in a junction.
    */
+  /**
+   * Roadside hoardings: the island's sixteen advertisers on steel-post billboards along the highway and the avenues, and on
+   * the wide streets of the downtown, neon and Strip grids — one every 150–200 m, behind the pavement, never inside a lot.
+   */
+  private billboards(p: RoadProfile, pv: { width: number; kerb: number; lift: number }, style: string) {
+    const cls = p.road.cls; if (style === 'village' || style === 'canal' || style === 'airport') return;
+    const wide = style === 'towers' || style === 'neon' || style === 'deco' || style === 'civic';
+    if (cls !== 'highway' && cls !== 'avenue' && !(cls === 'street' && wide)) return;
+    const L = p.length; const spacing = cls === 'highway' ? 190 : 160; if (L < 60) return;
+    const seed = Math.abs(Math.round(p.nodes[0].x * 5 + p.nodes[0].z * 3)); const off = p.halfWidth + pv.kerb + (cls === 'highway' ? 7 : pv.width + 1.6);
+    let k = 0;
+    for (let s = 40 + (seed % 60); s < L - 30; s += spacing, k++) {
+      const side = ((k + seed) % 2) ? 1 : -1; const at = this.alongRoad(p, s, side * off);
+      if (this.terrain.lotAt(at.x, at.z) || this.terrain.plazaAt(at.x, at.z)) continue; // never in a garden or a square
+      const other = this.terrain.roadAt(at.x, at.z); if (other && other.profile !== p) continue; if (this.terrain.onOtherRoad(p, at.x, at.z)) continue;
+      const ground = this.terrain.heightAt(at.x, at.z); if (Math.abs(ground - at.y) > 2.5 || this.terrain.isWater(at.x, at.z)) continue; // not on an embankment or a bridge
+      const nx = -at.tz * -side, nz = at.tx * -side; const yaw = Math.atan2(nx, nz); // the board faces the carriageway
+      const { x, z } = at; const cell = adCell(seed + k * 7 + Math.round(x)); const big = cls === 'highway';
+      this.defer(x, z, (b) => {
+        const W = big ? 10 : 7, H = W / 4, postH = big ? 5.5 : 4.2; const steel = '#4a4f55';
+        for (const sx of [-W / 2 + 0.9, W / 2 - 0.9]) { const px = x + at.tx * sx, pz = z + at.tz * sx; b.props.push(cylinder(0.12, 0.14, postH, 6, steel, px, ground + postH / 2, pz, true)); }
+        const cy = ground + postH + H / 2 + 0.1;
+        b.props.push(box(W + 0.3, H + 0.3, 0.14, '#2b2b2b', x - nx * 0.12, cy, z - nz * 0.12, yaw));
+        b.signs.push(signQuad(W, cell, x, cy, z, yaw));
+        b.props.push(box(W, 0.1, 0.5, steel, x + nx * 0.3, cy + H / 2 + 0.2, z + nz * 0.3, yaw)); // the lamp bar over the top
+        b.glow.push(box(W - 0.4, 0.06, 0.06, '#fff1c8', x + nx * 0.5, cy + H / 2 + 0.14, z + nz * 0.5, yaw));
+      });
+    }
+  }
+
   private streetTrees(p: RoadProfile, pv: { width: number; kerb: number; lift: number }, style: string) {
-    const cls = p.road.cls; if ((style !== 'civic' && style !== 'towers') || (cls !== 'avenue' && cls !== 'street')) return;
+    const cls = p.road.cls;
+    if (style === 'deco' && (cls === 'avenue' || cls === 'street')) { // the Strip: royal palms down both pavements, closer and taller on Ocean Drive
+      const spacing = cls === 'avenue' ? 14 : 22; const L = p.length; if (L < spacing * 2) return; const off = p.halfWidth + pv.kerb + 0.9;
+      const seed = Math.abs(Math.round(p.nodes[0].x * 3 + p.nodes[0].z * 7)); let k = 0;
+      for (let s = spacing * 0.5 + 6; s < L - 4; s += spacing, k++) for (const side of [-1, 1]) {
+        if (cls === 'street' && (k + (side > 0 ? 1 : 0)) % 2 === 0) continue;
+        const at = this.alongRoad(p, s, side * off);
+        const other = this.terrain.roadAt(at.x, at.z); if (other && other.profile !== p) continue; if (this.terrain.onOtherRoad(p, at.x, at.z)) continue;
+        if (this.terrain.onOtherRoad(p, at.x + at.tx * 5, at.z + at.tz * 5) || this.terrain.onOtherRoad(p, at.x - at.tx * 5, at.z - at.tz * 5)) continue;
+        const y = at.y + pv.lift; const { x, z } = at; const sc = 1.15 + ((k * 5 + seed + side) % 4) * 0.12; const a = ((k * 13 + seed) % 10) * 0.63;
+        this.defer(x, z, (b) => { b.props.push(cylinder(0.7, 0.8, 0.18, 8, '#e4ded2', x, y + 0.09, z)); const g = palm(); g.scale(sc, sc, sc); g.rotateY(a); g.translate(x, y + 0.1, z); b.foliage.push(g); });
+      }
+      return;
+    }
+    if ((style !== 'civic' && style !== 'towers') || (cls !== 'avenue' && cls !== 'street')) return;
     const lampSpacing = style === 'civic' ? 32 : 34; const spacing = lampSpacing / 2; const L = p.length; if (L < spacing * 2) return;
     const off = p.halfWidth + pv.kerb + 0.8; const seed = Math.abs(Math.round(p.nodes[0].x * 3 + p.nodes[0].z * 7));
     let k = 0;
@@ -466,6 +512,7 @@ export class RoadNetwork {
         if ((d0.style === 'suburb' || d0.style === 'neon') && cls !== 'avenue') this.powerLines(p, pv0, d0.style === 'neon');
         this.streetLamps(p, pv0, d0.style);
         this.streetTrees(p, pv0, d0.style);
+        this.billboards(p, pv0, d0.style);
         if (cls !== 'lane') this.crossings(p, bucket);
       }
     }

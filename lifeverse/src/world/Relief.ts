@@ -4,7 +4,7 @@
  */
 import { Noise2D } from '../core/Noise';
 import { clamp, lerp, smoothstep } from '../core/Random';
-import { BEACH_SHELF, DISTRICTS, LAKES, SEA_LEVEL, toDistrictLocal } from './WorldMap';
+import { BEACH_SHELVES, DISTRICTS, LAKES, SEA_LEVEL, toDistrictLocal } from './WorldMap';
 
 export const ISLAND_R = 3960;
 const BAYS = [
@@ -83,13 +83,19 @@ export class Relief {
       if (d < lake.r) { const bed = lake.level - 1.5 - 11 * (1 - (d / lake.r) * (d / lake.r)); h = Math.min(h, bed); }
       else { const w = smoothstep(lake.r + 90, lake.r, d); h = lerp(h, Math.max(h, lake.level + 1.2), w); }
     }
-    { // the Sunset Bay beach shelf: a gentle sand ramp cut into the bank and built out into the shallows
-      const b = BEACH_SHELF; const ox = Math.abs(x - b.x) - b.hx, oz = Math.abs(z - b.z) - b.hz;
-      if (ox < 12 && oz < 8) {
-        const w = (1 - smoothstep(0, 12, Math.max(ox, 0))) * (1 - smoothstep(0, 8, Math.max(oz, 0)));
-        const target = SEA_LEVEL + b.back - b.grade * (z - (b.z - b.hz)) + 0.12 * this.n2.noise(x * 0.05, z * 0.05);
-        h = lerp(h, target, w);
-      }
+    for (const b of BEACH_SHELVES) { // beach shelves: a gentle sand ramp cut into the bank and built out into the shallows
+      const alongX = b.axis === 'x';
+      // `a` runs seaward along the graded axis, `c` across it; the feather is short at the back (a low bank up to the land) and along the ends
+      const a0 = alongX ? b.x - b.hx : b.z - b.hz, a = (alongX ? x : z) - a0, c = Math.abs(alongX ? z - b.z : x - b.x) - (alongX ? b.hz : b.hx);
+      const span = 2 * (alongX ? b.hx : b.hz); const fa = alongX ? 12 : 8, fc = alongX ? 24 : 12;
+      if (a < -fa || c > fc) continue;
+      const wc = 1 - smoothstep(0, fc, Math.max(c, 0));
+      // the dry sand grades gently to the waterline; below it the bed can fall away faster (`underGrade`) so a marina's slips have depth
+      const dry = Math.max(a, 0); const toWater = b.back / b.grade; const under = b.underGrade && dry > toWater ? (dry - toWater) * (b.underGrade - b.grade) : 0;
+      const target = SEA_LEVEL + b.back - b.grade * dry - under + 0.12 * this.n2.noise(x * 0.05, z * 0.05);
+      if (a <= span) h = lerp(h, target, wc * (1 - smoothstep(0, fa, Math.max(-a, 0))));
+      else if (b.seaward && a < span + 140) h = lerp(h, Math.min(h, target), wc * (1 - smoothstep(span, span + 140, a))); // seaward of the shelf the bed keeps falling: no bar rises back above the beach line
+      else if (a < span + fa) h = lerp(h, target, wc * (1 - smoothstep(span, span + fa, a)));
     }
     return h;
   }

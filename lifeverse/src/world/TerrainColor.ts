@@ -1,7 +1,7 @@
 /** Per-vertex terrain colouring (headless; used by the terrain worker). */
 import { Noise2D } from '../core/Noise';
 import { clamp, lerp, smoothstep } from '../core/Random';
-import { districtAt, zonesAt, farmPlot } from './WorldMap';
+import { districtAt, zonesAt, farmPlot, BEACH_SHELVES } from './WorldMap';
 import type { Terrain } from './Terrain';
 
 const noise = new Noise2D(99);
@@ -13,6 +13,7 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
 const GRASS = hex('#7fa85c'), GRASS_DARK = hex('#5f8a46'), MEADOW = hex('#9db86a'), FOREST = hex('#4f7a44'), ROCK = hex('#8a8680'), ROCK_DARK = hex('#5e5b58');
 const DIRT_DARK = hex('#6b4a30');
 const FIELD_CROPS: [number, number, number][] = [hex('#c9b161'), hex('#86a24e'), hex('#8e6c48'), hex('#6f9a4b'), hex('#b8ad64')]; // wheat, maize, ploughed, greens, barley
+const TERRAZZO = hex('#e6d9cf');
 const SNOW = hex('#eef2f5'), SAND = hex('#dccb9a'), DIRT = hex('#9a7b55'), LATERITE = hex('#b4704a'), LATERITE_DARK = hex('#8f5636'), DUST_GRASS = hex('#9aa85a'), SEABED = hex('#5f7f7a'), CITY = hex('#a9a69c'), PLAZA = hex('#c9c2b2'), SHOAL = hex('#b9b08c'), COURT_PAVING = hex('#7d7f83');
 
 export function terrainColor(terrain: Terrain, x: number, z: number, h: number, slope: number): [number, number, number] {
@@ -37,12 +38,20 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
     if (zn.kind === 'beach') c = mix(c, SAND, 0.9 * (1 - smoothstep(0.5, 4.5, h)));
     if (zn.kind === 'square') square = true;
   }
-  if (d.plateau !== null && (d.style === 'civic' || d.style === 'towers' || d.style === 'neon' || d.style === 'port' || d.style === 'airport' || d.style === 'industrial' || d.style === 'canal')) {
+  // the Strip's seafront: a pale terrazzo promenade between Ocean Drive's kerb and the top of the beach bank
+  for (const sh of BEACH_SHELVES) {
+    if (!sh.seaward || sh.axis !== 'x' || Math.abs(z - sh.z) > sh.hz) continue;
+    const bank = sh.x - sh.hx; const a = x - (bank - 17);
+    if (a < -2 || a > 21) continue;
+    const w = smoothstep(-2, 0, a) * (1 - smoothstep(18, 21, a));
+    c = mix(c, mix(PLAZA, TERRAZZO, Math.floor(a / 4) % 2 === 0 ? 0.35 : 0.1), 0.9 * w); // 4 m paving bands (one lattice cell each)
+  }
+  if (d.plateau !== null && (d.style === 'deco' ? h > 3.2 : d.style === 'civic' || d.style === 'towers' || d.style === 'neon' || d.style === 'port' || d.style === 'airport' || d.style === 'industrial' || d.style === 'canal')) {
     const ground = hex(d.palette.ground);
     // street frontage is paved; the inside of a city block is a courtyard (garden in the Capital, planted paving downtown)
     const road = d.grid > 0 ? terrain.roadAt(x, z) : null;
     const frontage = !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
-    const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : mix(ground, COURT_PAVING, 0.4);
+    const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : d.style === 'deco' ? mix(mix(GRASS, MEADOW, n2), ground, 0.3) : mix(ground, COURT_PAVING, 0.4); // the Strip's blocks hide lawns and pool decks behind the hotels
     c = mix(c, mix(court, ground, d.grid > 0 ? frontage : 1), 0.9);
   }
   if (d.style === 'suburb' && d.grid > 0) {

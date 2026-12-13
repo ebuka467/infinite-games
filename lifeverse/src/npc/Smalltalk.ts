@@ -101,5 +101,8 @@ export function idleLine(p: Person, c: TalkContext): string | null {
   if (c.hour >= 22 || c.hour < 5) return pick(rng, ['Should be in bed.', 'Long night.', '*yawns*']);
   if (p.age === 'child') return pick(rng, ['La la la…', 'I\'m a dinosaur! Rawr.', 'Race you to the corner!']);
   if (p.role === 'worker' && c.hour >= 7 && c.hour < 9) return pick(rng, ['Late, late, late…', 'Coffee first. Then everything else.', 'Where did I put my pass…']);
+  if (c.district === 'flamingo-strip' && rng.next() < 0.7) return pick(rng, c.hour >= 19 || c.hour < 5
+    ? ['The neon\'s prettier than the people.', 'Lost the rent at the Pelican. Again.', 'Ocean Drive, baby. Ocean Drive.', '*adjusts sunglasses, at night*', 'Is that the Channel 9 chopper?', 'Pastel suit, pastel problems.']
+    : ['Sunscreen. Sunscreen. Sunscreen.', 'Look at that convertible. LOOK at it.', 'Flamingo Avenue is a vibe, isn\'t it?', 'Where did I park the Breeze…', '*hums synthwave*', 'The Marlin does a mean daiquiri.', 'Too hot for a blazer. Wearing it anyway.']);
   return pick(rng, ['Hm, hm, hm…', 'Nice day.', '*checks phone*', 'Did I lock the door?', 'Milk, bread, eggs…']);
 }

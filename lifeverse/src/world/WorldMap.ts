@@ -12,9 +12,9 @@ export const SEA_LEVEL = 0;
 
 export type DistrictId =
   | 'capital' | 'sunset-bay' | 'ny-quarter' | 'tokyo-street' | 'venice-canals' | 'village-farm'
-  | 'pine-wilderness' | 'sunset-airport' | 'sunset-port' | 'rail-yard' | 'highway';
+  | 'pine-wilderness' | 'sunset-airport' | 'sunset-port' | 'rail-yard' | 'flamingo-strip' | 'highway';
 
-export type DistrictStyle = 'civic' | 'suburb' | 'towers' | 'neon' | 'canal' | 'village' | 'wild' | 'airport' | 'port' | 'industrial';
+export type DistrictStyle = 'civic' | 'suburb' | 'towers' | 'neon' | 'canal' | 'village' | 'wild' | 'airport' | 'port' | 'industrial' | 'deco';
 
 export interface District {
   id: DistrictId; name: string; shortName: string; style: DistrictStyle;
@@ -29,6 +29,8 @@ export interface District {
   description: string;
   ambience: string;
   palette: { ground: string; accent: string };
+  /** optional wider claim (world-axis box) that counts as the district for labels, tint and flavour without widening the street grid — the Strip claims its promenade and beach */
+  claim?: { x: number; z: number; hx: number; hz: number };
 }
 
 export const DISTRICTS: District[] = [
@@ -41,6 +43,8 @@ export const DISTRICTS: District[] = [
   { id: 'pine-wilderness', name: 'Pine Wilderness', shortName: 'WILDERNESS', style: 'wild', x: 600, z: -2500, hx: 1500, hz: 900, rot: 0, plateau: null, grid: 0, description: 'Pine forest, a cold lake, cabins, a dirt airstrip and the high mountain ridge.', ambience: 'forest', palette: { ground: '#6f9468', accent: '#4b6a4a' } },
   { id: 'sunset-airport', name: 'Sunset Airport', shortName: 'AIRPORT', style: 'airport', x: -2700, z: 200, hx: 1000, hz: 420, rot: 0, plateau: 8, grid: 0, description: 'A regional airport: terminal, tower, hangars and a 1.8 km runway.', ambience: 'airport', palette: { ground: '#9aa39a', accent: '#5b7f93' } },
   { id: 'sunset-port', name: 'Sunset Port', shortName: 'PORT', style: 'port', x: 2400, z: 2200, hx: 620, hz: 480, rot: 0, plateau: 4, grid: 150, description: 'Container cranes, warehouses, piers, the union hall and the chop shop.', ambience: 'port', palette: { ground: '#8f9496', accent: '#d3a24f' } },
+  // the Vice layer's showpiece: a pastel art-deco beach strip on the south-east peninsula, Ocean Drive down its seaward edge
+  { id: 'flamingo-strip', name: 'Flamingo Strip', shortName: 'THE STRIP', style: 'deco', x: 1860, z: 3200, hx: 300, hz: 450, rot: 0, plateau: 5, grid: 100, description: 'Pastel art-deco hotels along an ocean boulevard: neon by night, convertibles by day, and nobody asks where the money came from.', ambience: 'strip', palette: { ground: '#d8cfc0', accent: '#ff5fa2' }, claim: { x: 1905, z: 3200, hx: 345, hz: 450 } },
   { id: 'rail-yard', name: 'Capital Rail Yard', shortName: 'RAIL YARD', style: 'industrial', x: 900, z: 300, hx: 320, hz: 220, rot: 0, plateau: 18, grid: 0, description: 'Freight sidings, a locomotive shed and the metro depot.', ambience: 'industrial', palette: { ground: '#8e8a82', accent: '#b35b3a' } },
   { id: 'highway', name: 'Coast Highway', shortName: 'HIGHWAY', style: 'wild', x: 0, z: 0, hx: 0, hz: 0, rot: 0, plateau: null, grid: 0, description: 'The ring highway that ties every district together.', ambience: 'highway', palette: { ground: '#889', accent: '#eee' } }
 ];
@@ -192,6 +196,27 @@ export const LOCATIONS: Location[] = [
   { id: 'port-warehouse', name: 'Warehouse 7', district: 'sunset-port', x: 2620, z: 2200, kind: 'work', building: 'warehouse' },
   { id: 'fish-market', name: 'Harbor fish market', district: 'sunset-port', x: 2160, z: 2300, kind: 'shop' },
   { id: 'cargo-ship', name: 'Container ship berth', district: 'sunset-port', x: 2560, z: 2680, kind: 'landmark' },
+  // Flamingo Strip (Ocean Drive hotels face the beach on the district's east edge; x ≈ 2136 puts a 24 m deep building against the avenue's pavement)
+  { id: 'hotel-pelican', name: 'The Pelican', district: 'flamingo-strip', x: 2136, z: 2800, kind: 'venue', building: 'deco-hotel' },
+  { id: 'hotel-coral', name: 'Casa Coral', district: 'flamingo-strip', x: 2136, z: 2900, kind: 'venue', building: 'deco-hotel' },
+  { id: 'hotel-marlin', name: 'Hotel Marlin', district: 'flamingo-strip', x: 2136, z: 3000, kind: 'venue', building: 'deco-hotel' },
+  { id: 'hotel-breakwater', name: 'The Breakwater', district: 'flamingo-strip', x: 2136, z: 3200, kind: 'venue', building: 'deco-hotel' },
+  { id: 'hotel-tropicabana', name: 'Tropicabana', district: 'flamingo-strip', x: 2136, z: 3400, kind: 'venue', building: 'deco-hotel' },
+  { id: 'hotel-sorbet', name: 'Sorbet Suites', district: 'flamingo-strip', x: 2136, z: 3500, kind: 'venue', building: 'deco-hotel' },
+  { id: 'flamingo-lounge', name: 'Pink Flamingo Lounge', district: 'flamingo-strip', x: 2136, z: 3100, kind: 'venue', building: 'lounge' },
+  { id: 'lucky-pelican', name: 'Lucky Pelican Casino', district: 'flamingo-strip', x: 1860, z: 3090, kind: 'venue', building: 'casino' },
+  { id: 'pew-depot', name: 'Pew Depot', district: 'flamingo-strip', x: 1760, z: 3340, kind: 'shop', building: 'gunshop' },
+  { id: 'greasy-gull', name: 'Greasy Gull', district: 'flamingo-strip', x: 2036, z: 2950, kind: 'shop', building: 'fastfood' },
+  { id: 'dizzys-liquor', name: 'Dizzy’s Liquor', district: 'flamingo-strip', x: 1960, z: 3240, kind: 'shop', building: 'shop-corner' },
+  { id: 'regret-ink', name: 'Regret Ink Tattoo', district: 'flamingo-strip', x: 2060, z: 3290, kind: 'shop', building: 'deco-shop' },
+  { id: 'swole-patrol', name: 'Swole Patrol 24h Gym', district: 'flamingo-strip', x: 1660, z: 2990, kind: 'venue', building: 'hall-large' },
+  { id: 'fleecebank-strip', name: 'Fleecebank — Strip branch', district: 'flamingo-strip', x: 1860, z: 3390, kind: 'civic', building: 'bank' },
+  { id: 'palm-court-motel', name: 'Palm Court Motel', district: 'flamingo-strip', x: 1660, z: 3540, kind: 'venue', building: 'motel' },
+  { id: 'vista-tower', name: 'Vista Tower condos', district: 'flamingo-strip', x: 1960, z: 2800, kind: 'home', building: 'apartments-tall' },
+  { id: 'flamingo-pier', name: 'Flamingo Pier', district: 'flamingo-strip', x: 2240, z: 3150, kind: 'landmark', building: 'pier' },
+  { id: 'strip-marina', name: 'Strip Marina', district: 'flamingo-strip', x: 2264, z: 3560, kind: 'transit', building: 'pier-small' },
+  { id: 'strip-beach', name: 'Flamingo Beach', district: 'flamingo-strip', x: 2225, z: 3000, kind: 'nature' },
+  { id: 'strip-fuel', name: 'Gulp & Go Fuel', district: 'flamingo-strip', x: 1560, z: 3190, kind: 'shop', building: 'fuel' },
   // Rail yard & highway
   { id: 'rail-yard-office', name: 'Rail yard office', district: 'rail-yard', x: 900, z: 180, kind: 'work', building: 'office-small' },
   { id: 'loco-shed', name: 'Locomotive shed', district: 'rail-yard', x: 1000, z: 360, kind: 'work', building: 'warehouse' },
@@ -244,7 +269,8 @@ export const ARTERIALS: Road[] = [
   { id: 'substation-lane', cls: 'lane', name: 'Substation lane', points: [[-2200, 300], [-2240, 700], [-2260, 1000], [-2260, 1180]] },
   { id: 'villa-drive', cls: 'lane', name: 'Villa drive', points: [[3100, 820], [3150, 780]] },
   { id: 'pier-road', cls: 'lane', name: 'Pier Road', points: [[-1600, 1950], [-1600, 2118]] },
-  { id: 'beach-lane', cls: 'lane', name: 'Beach Lane', points: [[-1860, 1980], [-1900, 2030]] }
+  { id: 'beach-lane', cls: 'lane', name: 'Beach Lane', points: [[-1860, 1980], [-1900, 2030]] },
+  { id: 'strip-causeway', cls: 'avenue', name: 'Flamingo Causeway', points: [[1930, 2620], [1905, 2690], [1860, 2750]] } // from the port's southern street down into the Strip's spine
 ];
 
 /** Metro and freight rail. Rails are flat profiles (smoothed like highways). */
@@ -256,7 +282,13 @@ export const RAILS: Road[] = [
 export interface Lake { id: string; x: number; z: number; r: number; level: number }
 export const LAKES: Lake[] = [{ id: 'pine-lake', x: 300, z: -2200, r: 260, level: 96 }];
 /** Sunset Bay beach: a sandy shelf graded into the bluff east of the pier road (the natural shore there is a 4 m bank), ~10 % slope from `back` at its landward edge down into the shallows. */
-export const BEACH_SHELF = { x: -1830, z: 2037, hx: 44, hz: 14, back: 1.9, grade: 0.1 } as const;
+/** graded sand shelves cut into the bank: `back` is the dry-sand height above the sea at the landward edge, `grade` the fall per metre towards the water along `axis` (+z for the Sunset Bay cove, +x for the Strip's east-facing beach) */
+export interface BeachShelf { id: string; x: number; z: number; hx: number; hz: number; back: number; grade: number; /** steeper fall below the waterline (defaults to `grade`) */ underGrade?: number; axis: 'x' | 'z'; /** keep the seabed below the shelf's slope for 140 m past its end (no natural bar rising back out of the water in front of the beach) */ seaward?: boolean }
+export const BEACH_SHELVES: BeachShelf[] = [
+  { id: 'sunset', x: -1830, z: 2037, hx: 44, hz: 14, back: 1.9, grade: 0.1, axis: 'z' },
+  { id: 'strip', x: 2326, z: 3200, hx: 144, hz: 470, back: 1.9, grade: 0.03, underGrade: 0.1, axis: 'x', seaward: true } // 63 m of dry sand from the promenade bank to the waterline, then a long turquoise shallow
+];
+export const BEACH_SHELF = BEACH_SHELVES[0];
 
 /** Venice canals: carved channels below sea level so the sea fills them. */
 export const CANALS: [number, number][][] = [
@@ -275,6 +307,10 @@ export const ZONES: Zone[] = [
   { id: 'school-zone', name: 'School zone', x: 480, z: 220, r: 140, kind: 'school' },
   { id: 'hospital-zone', name: 'Hospital grounds', x: -480, z: 180, r: 150, kind: 'hospital' },
   { id: 'beach-zone', name: 'Sunset Bay beach', x: -1900, z: 2030, r: 220, kind: 'beach' },
+  { id: 'strip-beach-n', name: 'Flamingo Beach', x: 2232, z: 2860, r: 130, kind: 'beach' },
+  { id: 'strip-beach-c', name: 'Flamingo Beach', x: 2232, z: 3090, r: 130, kind: 'beach' },
+  { id: 'strip-beach-s', name: 'Flamingo Beach', x: 2236, z: 3320, r: 130, kind: 'beach' },
+  { id: 'strip-beach-ss', name: 'Flamingo Beach', x: 2240, z: 3550, r: 130, kind: 'beach' },
   { id: 'park-zone', name: 'Memorial Park', x: -600, z: -120, r: 120, kind: 'park' },
   { id: 'hill-park', name: 'Hilltop Park', x: -2150, z: 1380, r: 110, kind: 'park' },
   { id: 'farm-zone', name: 'Terrace fields', x: -1500, z: -1200, r: 360, kind: 'farm' },
@@ -292,6 +328,7 @@ export function districtAt(x: number, z: number): District {
     if (d.id === 'highway') continue;
     const [lx, lz] = toDistrictLocal(d, x, z);
     if (Math.abs(lx) <= d.hx && Math.abs(lz) <= d.hz) return d;
+    if (d.claim && Math.abs(x - d.claim.x) <= d.claim.hx && Math.abs(z - d.claim.z) <= d.claim.hz) return d;
   }
   return districtById('highway');
 }
@@ -314,7 +351,9 @@ export function districtStreets(d: District): Road[] {
   const cls: RoadClass = d.style === 'suburb' ? 'lane' : d.style === 'neon' ? 'lane' : 'street';
   for (let i = 0; i <= nx; i++) {
     const lx = -d.hx + i * d.grid;
-    roads.push({ id: `${d.id}-ns-${i}`, cls: i % 3 === 0 ? 'street' : cls, points: [toWorld(lx, -d.hz), toWorld(lx, d.hz)] });
+    // the Strip: its seaward edge is Ocean Drive, a palm-lined avenue; the spine through the middle is Flamingo Avenue
+    if (d.style === 'deco' && i === nx) { roads.push({ id: `${d.id}-ns-${i}`, cls: 'avenue', name: 'Ocean Drive', points: [toWorld(lx, -d.hz), toWorld(lx, d.hz)] }); continue; }
+    roads.push({ id: `${d.id}-ns-${i}`, cls: i % 3 === 0 ? 'street' : cls, name: d.style === 'deco' && i === Math.floor(nx / 2) ? 'Flamingo Avenue' : undefined, points: [toWorld(lx, -d.hz), toWorld(lx, d.hz)] });
   }
   for (let j = 0; j <= nz; j++) {
     const lz = -d.hz + j * d.grid;

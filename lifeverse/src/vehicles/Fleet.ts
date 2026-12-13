@@ -419,6 +419,8 @@ export const DISTRICT_FLAVOUR: Record<string, string[]> = {
   'sunset-port': ['semi-truck-tractor', 'dump-truck', 'white-box-truck', 'flatbed-tow-truck', 'single-cab-pickup-truck', 'utility-service-truck', 'rusty-old-pickup-truck'],
   'sunset-airport': ['airport-shuttle-bus', 'yellow-taxi-van', 'yellow-taxi-cab', 'black-sedan-car', 'white-delivery-van', 'airport-fire-truck'],
   'rail-yard': ['utility-service-truck', 'dump-truck', 'single-cab-pickup-truck', 'white-box-truck'],
+  // the Strip: wedge-era sports cars, drop-tops, chromed fifties cruisers and the odd limo — everything is for show
+  'flamingo-strip': ['1980s-wedge-sports-car', '1980s-wedge-sports-car', 'luxury-convertible', 'electric-convertible', '1950s-tailfin-convertible', '1960s-classic-convertible', 'red-sports-car', 'silver-sports-car', 'black-sports-car', 'supercar-with-scissor-doors', 'gullwing-door-supercar', 'black-stretch-limousine', 'champagne-gold-suv', 'yellow-taxi-cab', 'red-sport-bike-motorcycle', 'mint-green-retro-scooter'],
   'highway': ['semi-truck-tractor', 'white-box-truck', 'coach-tour-bus', 'black-sedan-car', 'blue-suv', 'white-electric-car']
 };
 /** an everyday-traffic pick for a district; `r` in [0,1) decides between the shared pool and the district flavour */

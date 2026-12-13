@@ -284,6 +284,7 @@ function stylePalette(d: District): { types: string[]; depth: number; gap: numbe
     case 'neon': return { types: ['neon-shop', 'neon-shop', 'ramen', 'izakaya', 'arcade', 'shop', 'townhouse', 'apartments', 'cafe'], depth: 12, gap: 0.6, density: 0.97 };
     case 'suburb': return { types: ['house-a', 'house-b', 'house-c', 'house-d', 'house-e', 'house-b', 'townhouse'], depth: 14, gap: 7, density: 0.85 };
     case 'port': return { types: ['warehouse', 'warehouse-small', 'garage', 'office-small'], depth: 30, gap: 8, density: 0.7 };
+    case 'deco': return { types: ['deco-hotel', 'deco-hotel', 'deco-apartments', 'deco-apartments', 'deco-shop', 'deco-shop', 'cafe', 'restaurant', 'fastfood', 'club', 'motel', 'shop-corner', 'clothing', 'pharmacy'], depth: 24, gap: 3, density: 0.9 };
     default: return { types: ['shop', 'office-small'], depth: 14, gap: 3, density: 0.6 };
   }
 }

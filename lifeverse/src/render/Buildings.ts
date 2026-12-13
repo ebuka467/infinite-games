@@ -7,9 +7,12 @@ import { Rng } from '../core/Random';
 import type { PlacedBuilding } from '../world/CityPlan';
 import type { DistrictId } from '../world/WorldMap';
 import { box, quad, cylinder, cone, sphere, gableRoof, hipRoof, taperedBox, place, withColor, facet } from './Geo';
+import { signQuad, signHeight, signCellFor, adCell, brandSeed } from './Signs';
 
 export interface BuildingParts {
   solid: THREE.BufferGeometry[]; emissive: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[];
+  /** lettered signs (fascias, marquees, rooftop hoardings): quads with sign-atlas UVs, drawn with Signs.signMaterial() */
+  signs: THREE.BufferGeometry[];
   /** local-space colliders (x,y,z centre; half extents) rotated with the building */
   colliders: { x: number; y: number; z: number; hx: number; hy: number; hz: number }[];
   /** main door: gap half width (local X around 0), height, sill height, leaf plane (local Z) and leaf colour; `leaf` = a door leaf exists */
@@ -32,6 +35,8 @@ const PALETTES: Record<DistrictId | 'default', Palette> = {
   'sunset-airport': { walls: ['#d7dbe0', '#c3c8cf', '#e4e7ea'], trims: ['#2c3e50'], roofs: ['#8a8f96'], accent: ['#2a6fdb', '#f2b544'] },
   'sunset-port': { walls: ['#9aa3a8', '#7d868c', '#b8bcbf', '#8c7f73', '#5f6b73'], trims: ['#d8dcdf'], roofs: ['#4f5861', '#6a7076'], accent: ['#e04b3a', '#f2b544', '#2a6fdb'] },
   'rail-yard': { walls: ['#8f7f6f', '#7a6e63', '#a69684'], trims: ['#d3c9bb'], roofs: ['#5a524b'], accent: ['#c93c2e'] },
+  // the Strip: sorbet pastels with white trim — blush, mint, lemon, lavender, sky, peach — and neon-tube accents
+  'flamingo-strip': { walls: ['#f7e3e8', '#d9f2ec', '#fff2cf', '#e9e4f7', '#d6ecf8', '#ffe2cc', '#f8f5ee', '#f5d4e6', '#cfeee6'], trims: ['#ffffff', '#fbfaf6'], roofs: ['#d9dde2', '#e8e0d4', '#cfd6dc'], accent: ['#ff5fa2', '#22c8c8', '#ffb347', '#b388ff', '#7bdff2', '#ff7f7f'] },
   highway: { walls: ['#cfc8bc', '#b8b1a6'], trims: ['#efe9dc'], roofs: ['#6c6f73'], accent: ['#e04b3a'] },
   default: { walls: ['#d8cfbd'], trims: ['#efe9dc'], roofs: ['#6c6f73'], accent: ['#3a86ff'] }
 };
@@ -43,7 +48,7 @@ const DOOR_COLORS = ['#7a3b2e', '#2f4f6f', '#3b5a3a', '#5a4030', '#b84a3a', '#e7
 export function buildBuilding(b: PlacedBuilding): BuildingParts {
   const rng = new Rng(b.seed);
   const pal = PALETTES[b.district] ?? PALETTES.default;
-  const parts: BuildingParts = { solid: [], emissive: [], glass: [], colliders: [], door: { halfWidth: 0.9, height: 2.3, sill: 0, z: 0, color: '#5a4030', leaf: false }, height: 0, animated: [] };
+  const parts: BuildingParts = { solid: [], emissive: [], glass: [], signs: [], colliders: [], door: { halfWidth: 0.9, height: 2.3, sill: 0, z: 0, color: '#5a4030', leaf: false }, height: 0, animated: [] };
   // hillside foundation: a dark base down to where the ground falls away (so no house hangs over the bank towards a steep street)
   if (b.foundation && b.foundation > 0.05 && b.type.id !== 'pier' && b.type.id !== 'pier-small') { const d = b.foundation; parts.solid.push(box(b.hw * 2 + 0.3, d, b.hd * 2 + 0.3, '#78736a', 0, -d / 2 + 0.02, 0)); if (d > 0.6) parts.colliders.push({ x: 0, y: -d / 2, z: 0, hx: b.hw + 0.15, hy: d / 2, hz: b.hd + 0.15 }); }
   switch (b.type.look) {
@@ -258,8 +263,10 @@ function genCivic(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
     parts.solid.push(g);
   }
   steps(parts, hw, hd + 4.5 * k, porticoW + 2, nSteps, '#b8b1a4');
-  // sign / crest
-  parts.emissive.push(quad(Math.min(10, hw), 0.9, rng.pick(['#f6e7b4', '#dfe9ff']), 0, 0.9 + fh - 0.4, hd + 0.06));
+  // sign / crest: banks and the studio carry their lettered name, the rest a lit crest
+  const ccell = id === 'bank' || id === 'studio' || id === 'hall-large' ? signCellFor(id, b.locationId ? b.name : undefined, brandSeed(b.id), b.district) : -1;
+  if (ccell >= 0) parts.signs.push(signQuad(Math.min(10, hw * 2 - 2), ccell, 0, 0.9 + fh - 0.4, hd + 0.08));
+  else parts.emissive.push(quad(Math.min(10, hw), 0.9, rng.pick(['#f6e7b4', '#dfe9ff']), 0, 0.9 + fh - 0.4, hd + 0.06));
   // flag poles flanking the steps (the Capital flies the city colours; the hospital and school a plain white one)
   if (b.district === 'capital' && id !== 'church' && id !== 'station' && id !== 'studio' && (b.apron ?? 6.3) > 3) {
     const poles = id === 'capitol' ? [-1, 1] : [1]; const fz = Math.min(hd + 4.5 * k + 1.2, hd + (b.apron ?? 6.3) - 0.8);
@@ -313,13 +320,26 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   for (let f = 1; f < floors; f++) block(parts, hw, hd, gfh + (f - 1) * fh, fh, wall);
   const top = gfh + (floors - 1) * fh;
   // shopfront glazing either side of the door
-  const glassW = hw - 1.6;
-  if (glassW > 1) { parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, -(1.4 + glassW / 2), 1.6, hd + 0.03), quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, 1.4 + glassW / 2, 1.6, hd + 0.03)); }
+  const glassW = hw - 1.6; const deco = b.district === 'flamingo-strip';
+  if (glassW > 1 && deco) { // the Strip: glazed bays between piers rather than one wall of light, most of them lit warm
+    for (const sx of [-1, 1]) for (let x = 1.6; x + 2.2 <= hw - 0.4; x += 2.7) parts.emissive.push(quad(2.2, 2.5, rng.chance(0.55) ? WINDOW_LIT : rng.chance(0.5) ? WINDOW_COOL : WINDOW_DARK, sx * (x + 1.1), 1.6, hd + 0.03));
+  } else if (glassW > 1) { parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, -(1.4 + glassW / 2), 1.6, hd + 0.03), quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, 1.4 + glassW / 2, 1.6, hd + 0.03)); }
   // awning
   if (rng.chance(0.75) && id !== 'dealer' && id !== 'fuel' && id !== 'supermarket') { const g = withColor(new THREE.BoxGeometry(Math.min(hw * 2 - 0.6, 12), 0.12, 1.8), accent); place(g, 0, 3.1, hd + 0.9, 0, 1, 1, 1, 0.3); parts.solid.push(g); }
-  // sign band
-  parts.solid.push(box(hw * 2 + 0.1, 1.0, 0.25, trim === '#333740' ? '#22252b' : '#2f2b28', 0, gfh - 0.5, hd + 0.05));
-  parts.emissive.push(quad(Math.min(hw * 2 - 1, 10), 0.7, accent, 0, gfh - 0.5, hd + 0.2));
+  // sign band: a dark fascia box, and on it the shop's lettered sign (its own name for a named place, else one of the island's chains)
+  parts.solid.push(box(hw * 2 + 0.1, 1.0, 0.25, deco ? trim : trim === '#333740' ? '#22252b' : '#2f2b28', 0, gfh - 0.5, hd + 0.05));
+  const cell = signCellFor(id, b.locationId ? b.name : undefined, brandSeed(b.id), b.district);
+  if (cell >= 0) {
+    const sw = Math.min(hw * 2 - 1, 8); parts.signs.push(signQuad(sw, cell, 0, gfh - 0.5, hd + 0.21));
+    parts.emissive.push(quad(sw, deco ? 0.14 : 0.08, accent, 0, gfh - 0.5 - signHeight(sw, cell) / 2 - 0.1, hd + 0.2)); // a neon underline for the night
+  } else if (!deco) parts.emissive.push(quad(Math.min(hw * 2 - 1, 10), 0.7, accent, 0, gfh - 0.5, hd + 0.2));
+  if (deco) decoDressing(b, rng, parts, hw, hd, gfh, fh, floors, top, wall, trim, accent, cell);
+  // a painted hoarding on a blind side wall: the downtown and neon districts sell every flat surface
+  if (!deco && floors >= 3 && hd > 5 && (b.district === 'ny-quarter' || b.district === 'tokyo-street' || b.district === 'capital') && rng.chance(b.district === 'ny-quarter' ? 0.35 : 0.2)) {
+    const side = rng.pick([-1, 1]); const w = Math.min(8, hd * 2 - 2); const h = w / 4; const y = Math.min(top - h / 2 - 0.4, gfh + 1.2 + h / 2 + rng.range(0, Math.max(0, top - gfh - h - 2)));
+    parts.solid.push(box(0.12, h + 0.3, w + 0.3, '#2b2b2b', side * (hw + 0.06), y, -hd * 0.1));
+    parts.signs.push(signQuad(w, adCell(b.seed + 11), side * (hw + 0.14), y, -hd * 0.1, side > 0 ? Math.PI / 2 : -Math.PI / 2));
+  }
   if (b.district === 'sunset-bay') {
     // Lagos shopfront: a second painted signboard over the band, a roadside LED ad board and burglary bars on the upper windows
     parts.solid.push(box(Math.min(hw * 2 - 0.4, 9), 0.9, 0.12, rng.pick(['#f6f1e4', '#ffd21f', '#1d4ed8', '#e01b2b']), 0, gfh + 0.55, hd + 0.1));
@@ -359,10 +379,48 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
     parts.emissive.push(quad(4, 1.2, accent, 0, 6.1, hd + 12));
   }
   if (id === 'dealer') { parts.emissive.push(quad(hw * 2 - 1, 3.4, WINDOW_COOL, 0, 2.2, hd + 0.04)); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
-  if (id === 'hotel') parts.emissive.push(quad(3.5, 1.2, '#ffd166', 0, top - 1.5, hd + 0.08));
+  if (id === 'hotel' && !deco) parts.emissive.push(quad(3.5, 1.2, '#ffd166', 0, top - 1.5, hd + 0.08));
   roofFor(parts, 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
   if (id === 'club') { parts.emissive.push(quad(6, 2, '#ff2d95', 0, gfh + 1.2, hd + 0.08)); parts.solid.push(box(5, 0.2, 3, '#8b0a3a', 0, 2.9, hd + 1.5)); }
   parts.height = top + 2;
+}
+
+/**
+ * Flamingo Strip streamline-moderne: racing stripes at every floor line, eyebrow ledges over the windows, portholes
+ * beside the door, a stepped parapet with a neon tube along it, and a central fin that carries the name as a vertical
+ * marquee — the hotels add a rooftop sign and a porte-cochère. Everything in sorbet pastel with white trim.
+ */
+function decoDressing(b: PlacedBuilding, rng: Rng, parts: BuildingParts, hw: number, hd: number, gfh: number, fh: number, floors: number, top: number, wall: string, trim: string, accent: string, cell: number) {
+  const id = b.type.id; const neon = rng.pick(['#ff5fa2', '#22c8c8', '#ffb347', '#b388ff', '#7bdff2', '#ff7f7f', '#f6f1e4']);
+  const stripe = rng.chance(0.5) ? accent : rng.pick(['#ffffff', '#1d3557', accent]);
+  // racing stripes: three thin bands round the whole block at each floor line
+  for (let f = 1; f < floors; f++) { const y = gfh + (f - 1) * fh; for (let k = 0; k < 3; k++) parts.solid.push(box(hw * 2 + 0.16, 0.1, hd * 2 + 0.16, stripe, 0, y - 0.22 + k * 0.2, 0)); }
+  // eyebrows over the front windows and curved-corner feel from rounded end slabs
+  for (let f = 1; f < floors; f++) { const y = gfh + (f - 1) * fh + 1.8; parts.solid.push(box(hw * 2 + 0.3, 0.12, 0.55, trim, 0, y + 0.95, hd + 0.2)); if (f % 2 === 1 || floors <= 3) parts.emissive.push(box(hw * 2 + 0.2, 0.14, 0.14, neon, 0, y + 0.82, hd + 0.4)); } // a neon rule under every other eyebrow
+  // portholes either side of the door on the ground floor
+  for (const sx of [-1, 1]) { const px = sx * Math.min(hw - 1.2, 3.2); parts.solid.push(cylinder(0.62, 0.62, 0.12, 14, trim, px, 2.9, hd + 0.02)); const g = cylinder(0.48, 0.48, 0.1, 14, rng.chance(0.6) ? WINDOW_LIT : WINDOW_COOL, px, 2.9, hd + 0.1); parts.emissive.push(g); }
+  // stepped parapet and the neon tube along its front edge
+  parts.solid.push(box(hw * 2 * 0.72, 0.7, hd * 2 * 0.72, wall, 0, top + 0.35, 0), box(hw * 2 * 0.42, 0.6, hd * 2 * 0.42, wall, 0, top + 1.0, 0));
+  parts.emissive.push(box(hw * 2 + 0.3, 0.22, 0.22, neon, 0, top + 0.12, hd + 0.12), box(0.22, 0.22, hd * 2 + 0.3, neon, hw + 0.12, top + 0.12, 0), box(0.22, 0.22, hd * 2 + 0.3, neon, -hw - 0.12, top + 0.12, 0), box(hw * 2 * 0.72 + 0.3, 0.18, 0.18, neon, 0, top + 0.78, hd * 0.72 + 0.1));
+  // the fin: a pylon up the front with neon edges and the vertical marquee
+  const finH = top - gfh + 3.4; const finX = rng.chance(0.5) ? 0 : rng.pick([-1, 1]) * Math.min(hw - 1.6, hw * 0.45);
+  parts.solid.push(box(1.5, finH, 0.5, trim, finX, gfh + finH / 2 - 0.6, hd + 0.18));
+  parts.emissive.push(box(0.16, finH, 0.16, neon, finX - 0.76, gfh + finH / 2 - 0.6, hd + 0.44), box(0.16, finH, 0.16, neon, finX + 0.76, gfh + finH / 2 - 0.6, hd + 0.44), box(1.7, 0.16, 0.16, neon, finX, gfh + finH - 0.6, hd + 0.44));
+  if (cell >= 0) { const sw = Math.min(finH - 1.2, 8.8); parts.signs.push(signQuad(sw, cell, finX, gfh + finH / 2 - 0.6, hd + 0.44, 0, true)); }
+  else parts.emissive.push(quad(0.9, finH - 1, neon, finX, gfh + finH / 2 - 0.6, hd + 0.44));
+  if (id === 'deco-hotel' || id === 'casino' || id === 'lounge' || id === 'motel') {
+    // rooftop sign on a light frame, lit from a neon rule beneath; the porte-cochère canopy over the entrance
+    const sw = Math.min(hw * 2 - 2, 9); const sy = top + 1.6 + signHeight(sw, Math.max(cell, 0)) / 2;
+    for (const sx of [-sw / 2 + 0.3, sw / 2 - 0.3]) parts.solid.push(box(0.12, sy - top + 0.6, 0.12, '#3a3f46', sx, (top + sy + 0.6) / 2, -hd * 0.3));
+    if (cell >= 0) parts.signs.push(signQuad(sw, cell, 0, sy, -hd * 0.3 + 0.1)); else parts.emissive.push(quad(sw, 1.1, neon, 0, sy, -hd * 0.3 + 0.1));
+    parts.emissive.push(box(sw + 0.4, 0.16, 0.16, neon, 0, sy - signHeight(sw, Math.max(cell, 0)) / 2 - 0.16, -hd * 0.3 + 0.1), box(sw + 0.4, 0.16, 0.16, neon, 0, sy + signHeight(sw, Math.max(cell, 0)) / 2 + 0.16, -hd * 0.3 + 0.1));
+    if (id !== 'motel') { const cw = Math.min(hw * 2 - 4, 10); parts.solid.push(box(cw, 0.35, 5.2, trim, 0, 3.9, hd + 2.6)); for (const sx of [-cw / 2 + 0.5, cw / 2 - 0.5]) { parts.solid.push(cylinder(0.14, 0.14, 3.7, 8, trim, sx, 1.85, hd + 4.6)); parts.colliders.push({ x: sx, y: 1.85, z: hd + 4.6, hx: 0.15, hy: 1.85, hz: 0.15 }); } parts.emissive.push(box(cw - 0.4, 0.06, 0.06, neon, 0, 3.74, hd + 5.1)); }
+  }
+  if (id === 'motel') { // the motel's walkway and its vacancy sign on a pole
+    parts.solid.push(box(hw * 2, 0.25, 2.2, trim, 0, gfh + 0.1, hd + 1.1)); for (let x = -hw + 1; x < hw; x += 4) { parts.solid.push(box(0.12, gfh + 0.2, 0.12, trim, x, gfh / 2, hd + 2.1)); }
+    parts.solid.push(box(0.2, 7, 0.2, '#3a3f46', hw + 1.2, 3.5, hd + 1.5)); parts.emissive.push(quad(2.4, 0.8, neon, hw + 1.2, 6.2, hd + 1.65), quad(2.0, 0.5, '#ff7f7f', hw + 1.2, 5.4, hd + 1.65)); parts.colliders.push({ x: hw + 1.2, y: 3.5, z: hd + 1.5, hx: 0.12, hy: 3.5, hz: 0.12 });
+  }
+  if (id === 'gunshop') { parts.solid.push(box(hw * 2 - 1, 0.1, 0.1, '#2c3138', 0, 1.5, hd + 0.08)); for (let x = -hw + 1.2; x < hw - 1; x += 1.4) parts.solid.push(box(0.05, 2.4, 0.05, '#2c3138', x, 1.6, hd + 0.08)); } // bars over the glazing
 }
 
 function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingParts) {
@@ -404,6 +462,12 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   parts.animated.push({ kind: 'beacon', x: 0, y: y + (crown === 0 ? 14 : 4), z: 0 });
   if (b.district === 'ny-quarter' && floors < 16 && rng.chance(0.5)) waterTank(parts, thw * 0.5, y, -thd * 0.4, rng);
   if (id === 'tower-glass') parts.emissive.push(quad(thw * 2, 1.0, rng.pick(pal.accent), 0, y - 2, thd + 0.1));
+  if ((b.district === 'ny-quarter' || b.district === 'flamingo-strip') && floors < 22 && rng.chance(0.45)) { // rooftop hoarding on a steel frame, facing the street
+    const w = Math.min(thw * 2 - 1, 12), h = w / 4; const sy = y + 1.2 + h / 2;
+    for (const sx of [-w / 2 + 0.4, 0, w / 2 - 0.4]) parts.solid.push(box(0.15, h + 1.4, 0.15, '#3a3f46', sx, y + (h + 1.4) / 2, thd - 0.8));
+    parts.solid.push(box(w + 0.2, h + 0.2, 0.1, '#2b2b2b', 0, sy, thd - 0.55)); parts.signs.push(signQuad(w, adCell(b.seed + 5), 0, sy, thd - 0.48));
+    parts.emissive.push(box(w, 0.08, 0.08, '#fff1c8', 0, sy + h / 2 + 0.12, thd - 0.3));
+  }
   parts.height = y + 6;
 }
 

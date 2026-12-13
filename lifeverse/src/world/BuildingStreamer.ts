@@ -7,13 +7,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { CityPlanData, PlacedBuilding } from './CityPlan';
 import { CHUNK, WORLD_HALF } from './WorldMap';
 import { buildBuilding, type BuildingParts } from '../render/Buildings';
+import { signMaterial } from '../render/Signs';
 import { merge, box } from '../render/Geo';
 import { MAT } from '../render/Materials';
 import type { Physics } from '../core/Physics';
 import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
 
 interface DoorInfo { b: PlacedBuilding; first: number; leaves: number; w: number; h: number; sill: number; z: number; roll: boolean; open: number }
-interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; doors: THREE.InstancedMesh | null; doorInfo: DoorInfo[]; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
+interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; signs: THREE.Mesh | null; doors: THREE.InstancedMesh | null; doorInfo: DoorInfo[]; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
 
 /** unit door leaf: hinge edge on the local Y axis, leaf spanning x 0..1, y 0..1 */
 const LEAF_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0);
@@ -65,7 +66,7 @@ export class BuildingStreamer {
       const wanted = new Set<number>();
       for (let dz = -this.detailRadius; dz <= this.detailRadius; dz++) for (let dx = -this.detailRadius; dx <= this.detailRadius; dx++) {
         const k = this.key(cx + dx, cz + dz); if (!this.byChunk.has(k)) continue; wanted.add(k);
-        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, doors: null, doorInfo: [], colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
+        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, signs: null, doors: null, doorInfo: [], colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
         const r = Math.max(Math.abs(dx), Math.abs(dz));
         if (r <= this.physicsRadius && !c.physics) this.attachPhysics(c); else if (r > this.physicsRadius && c.physics) this.detachPhysics(c);
       }
@@ -102,12 +103,13 @@ export class BuildingStreamer {
 
   private build(c: BChunk) {
     const list = this.byChunk.get(this.key(c.cx, c.cz)) ?? [];
-    const solid: THREE.BufferGeometry[] = [], emissive: THREE.BufferGeometry[] = [];
+    const solid: THREE.BufferGeometry[] = [], emissive: THREE.BufferGeometry[] = [], signs: THREE.BufferGeometry[] = [];
     for (const b of list) {
       const p = this.parts(b);
       const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rot), new THREE.Vector3(1, 1, 1));
       for (const g of p.solid) solid.push(g.clone().applyMatrix4(m));
       for (const g of p.emissive) emissive.push(g.clone().applyMatrix4(m));
+      for (const g of p.signs) signs.push(g.clone().applyMatrix4(m));
       for (const a of p.animated) {
         const obj = makeAnimated(a.kind); obj.position.set(a.x, a.y, a.z); const holder = new THREE.Group(); holder.position.set(b.x, b.y, b.z); holder.rotation.y = b.rot; holder.add(obj); this.group.add(holder);
         c.animated.push(holder); this.animatedAll.push({ obj, kind: a.kind, phase: (b.seed % 628) / 100 });
@@ -129,6 +131,7 @@ export class BuildingStreamer {
     }
     const sg = merge(solid); if (sg) { c.solid = new THREE.Mesh(sg, MAT.building); c.solid.castShadow = true; c.solid.receiveShadow = true; c.solid.matrixAutoUpdate = false; this.group.add(c.solid); }
     const eg = merge(emissive); if (eg) { c.emissive = new THREE.Mesh(eg, MAT.emissive); c.emissive.matrixAutoUpdate = false; this.group.add(c.emissive); }
+    const ng = merge(signs); if (ng) { c.signs = new THREE.Mesh(ng, signMaterial()); c.signs.matrixAutoUpdate = false; this.group.add(c.signs); }
     c.built = true;
   }
 
@@ -162,6 +165,7 @@ export class BuildingStreamer {
     this.detachPhysics(c);
     if (c.solid) { this.group.remove(c.solid); c.solid.geometry.dispose(); }
     if (c.emissive) { this.group.remove(c.emissive); c.emissive.geometry.dispose(); }
+    if (c.signs) { this.group.remove(c.signs); c.signs.geometry.dispose(); c.signs = null; }
     if (c.doors) { this.group.remove(c.doors); c.doors.dispose(); c.doors = null; c.doorInfo = []; }
     for (const a of c.animated) { this.group.remove(a); const idx = this.animatedAll.findIndex((x) => a.children.includes(x.obj)); if (idx >= 0) this.animatedAll.splice(idx, 1); }
     c.solid = null; c.emissive = null; c.animated = []; c.built = false;

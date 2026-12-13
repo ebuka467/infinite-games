@@ -14,7 +14,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { Game, GameSystem } from '../game/Game';
 import type { PlacedBuilding } from './CityPlan';
 import { frontDoor } from './CityPlan';
-import { LOCATIONS, districtAt, rotateLocal } from './WorldMap';
+import { LOCATIONS, districtAt, rotateLocal, BEACH_SHELVES } from './WorldMap';
 import { Rng } from '../core/Random';
 import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
 import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, PROP_TRIS, type MintModel } from '../assets/Mint';
@@ -240,6 +240,8 @@ export class PropSystem implements GameSystem {
         const pick = rng.next();
         const kind = d === 'sunset-bay' // Sunset Bay lanes: mailboxes and bins at the kerb, a bench under a palm, the odd basketball hoop and hydrant
           ? pick < 0.22 ? 'mailbox' : pick < 0.4 ? 'bin-wheeled' : pick < 0.5 ? 'recycling' : pick < 0.62 ? 'bench' : pick < 0.7 ? 'hydrant' : pick < 0.78 ? 'bike' : pick < 0.88 ? 'planter' : pick < 0.94 ? 'scooter' : 'bike-rack'
+          : d === 'flamingo-strip' // the Strip: parking meters and pay stations for the convertibles, planters, benches facing the sea, rental scooters
+          ? pick < 0.2 ? 'bench' : pick < 0.34 ? 'planter' : pick < 0.46 ? 'bin' : pick < 0.58 ? 'meter' : pick < 0.68 ? 'bike-rack' : pick < 0.76 ? 'pay-station' : pick < 0.84 ? 'ad-column' : pick < 0.9 ? 'hydrant' : pick < 0.95 ? 'scooter' : 'news-box'
           : d === 'tokyo-street' // Tokyo: vending machines on every corner, bike racks, the odd phone box
           ? pick < 0.3 ? 'vending' : pick < 0.42 ? 'bike-rack' : pick < 0.56 ? 'bin' : pick < 0.66 ? 'bench' : pick < 0.74 ? 'phone' : pick < 0.82 ? 'planter' : pick < 0.9 ? 'ad-column' : pick < 0.95 ? 'meter' : 'ev-charger'
           : d === 'ny-quarter' // New York: hydrants, news boxes, mailboxes and parking meters
@@ -327,6 +329,19 @@ export class PropSystem implements GameSystem {
     scatter('log-cabin', 600, -2500, 1200, 5, 'pine-wilderness'); scatter('a-frame', 600, -2500, 1200, 4, 'pine-wilderness');
     scatter('beach-hut', -1900, 2030, 220, 3, 'sunset-bay', 5); scatter('stilt-house', -1600, 2040, 180, 2, 'sunset-bay', 6);
     scatter('barn', -1900, -1500, 800, 2, 'village-farm', 10); scatter('beehive', -1700, -1350, 160, 4, 'village-farm', 1.5);
+    // ── the Strip's beach: umbrellas and loungers in loose rows facing the sea, a beach bungalow at each lifeguard station, food carts on the promenade ──
+    for (const sh of BEACH_SHELVES) {
+      if (!sh.seaward || sh.axis !== 'x') continue;
+      const bank = sh.x - sh.hx;
+      for (let z = sh.z - sh.hz + 40; z < sh.z + sh.hz - 40; z += rng.range(14, 26)) {
+        if (rng.chance(0.3)) continue;
+        const x = bank + rng.range(14, 44), zz = z + rng.range(-4, 4);
+        if (terrain.isWater(x, zz) || terrain.groundAt(x, zz) < 0.35) continue;
+        if (add('umbrella', x, zz, rng.range(0, Math.PI * 2), 1.0)) { for (let i = 0; i < (rng.chance(0.7) ? 2 : 1); i++) add('lounger', x + 1.4, zz + (i ? -1.9 : 0.5), Math.PI / 2 + rng.range(-0.25, 0.25), 0.7); }
+        else if (rng.chance(0.4)) add('adirondack', x, zz, Math.PI / 2 + rng.range(-0.5, 0.5), 0.6);
+      }
+      for (let i = 0; i < 4; i++) { const zc = sh.z - sh.hz + 110 + i * 230; add('beach-hut', bank + 10, zc + 16, -Math.PI / 2, 4.5); add('food-cart', bank - 7, zc - 22, -Math.PI / 2, 1.2); if (i % 2 === 0) add('market-stall', bank - 7, zc + 40, -Math.PI / 2, 2.4); }
+    }
     // ── hydrants and bollards around the civic buildings, EV chargers at the dealer and the chargers' own forecourt ──
     for (const b of plan.buildings) {
       if (b.type.look === 'civic' && b.hw > 10) { for (const sx of [-1, 1]) { const [dx, dz] = rotateLocal(b.rot, sx * (b.hw + 1.5), b.hd + 1.5); add('bollard', b.x + dx, b.z + dz, b.rot, 0.5); } }

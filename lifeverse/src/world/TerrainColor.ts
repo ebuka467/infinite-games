@@ -5,6 +5,13 @@ import { districtAt, zonesAt, farmPlot, BEACH_SHELVES } from './WorldMap';
 import type { Terrain } from './Terrain';
 
 const noise = new Noise2D(99);
+/** Distance (m) from a point to the nearest street centreline of a district's generated grid (both axes; the grid is laid out exactly as `districtStreets` does). */
+function gridDist(d: { x: number; z: number; hx: number; hz: number; rot: number; grid: number }, x: number, z: number): number {
+  const c = Math.cos(d.rot), s = Math.sin(d.rot), dx = x - d.x, dz = z - d.z;
+  const lx = dx * c - dz * s, lz = dx * s + dz * c;
+  const line = (v: number, half: number) => { const g = (((v + half) % d.grid) + d.grid) % d.grid; return Math.min(g, d.grid - g); };
+  return Math.min(line(lx, d.hx), line(lz, d.hz));
+}
 /** sRGB component → linear (vertex colours are consumed as linear-light values by the renderer). */
 const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 const hex = (h: string): [number, number, number] => [lin(parseInt(h.slice(1, 3), 16) / 255), lin(parseInt(h.slice(3, 5), 16) / 255), lin(parseInt(h.slice(5, 7), 16) / 255)];
@@ -50,7 +57,8 @@ export function terrainColor(terrain: Terrain, x: number, z: number, h: number, 
     const ground = hex(d.palette.ground);
     // street frontage is paved; the inside of a city block is a courtyard (garden in the Capital, planted paving downtown)
     const road = d.grid > 0 ? terrain.roadAt(x, z) : null;
-    const frontage = !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
+    // roadAt only answers within the 5 m shoulder, so the Strip measures its forecourts straight off the street grid instead: pale ground for 16 m either side of a centreline, lawn only deep in the block
+    const frontage = d.style === 'deco' ? 1 - smoothstep(16, 22, gridDist(d, x, z)) : !road ? 0 : 1 - smoothstep(road.profile.halfWidth + 4.5, road.profile.halfWidth + 9, road.dist);
     const court = d.style === 'civic' ? mix(mix(GRASS, GRASS_DARK, n * 0.5), ground, 0.25) : d.style === 'towers' || d.style === 'neon' ? mix(COURT_PAVING, mix(GRASS_DARK, ground, 0.5), n2 * 0.35) : d.style === 'deco' ? mix(mix(GRASS, MEADOW, n2), ground, 0.3) : mix(ground, COURT_PAVING, 0.4); // the Strip's blocks hide lawns and pool decks behind the hotels
     c = mix(c, mix(court, ground, d.grid > 0 ? frontage : 1), 0.9);
   }

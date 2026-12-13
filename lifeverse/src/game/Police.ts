@@ -43,6 +43,7 @@ export class PoliceSystem implements GameSystem {
   /** seconds since a unit last had the player in view (negative while the first responders are still on their way) */ unseen = 0;
   /** where the police think you are: updated whenever a unit can see you */ lastKnown = { x: 0, z: 0 };
   private arrestTimer = 0; private busting = false; private bustTimer = 0; private released = false; private time = 0; private dispatchTimer = 0;
+  private fireTimers = new WeakMap<Npc, number>();
   private offs: (() => void)[] = [];
   readonly log: { kind: string; day: number; hour: number }[] = [];
   constructor(private game: Game) {}
@@ -105,7 +106,8 @@ export class PoliceSystem implements GameSystem {
       if (u.deployed) {
         // cruiser waits, officers chase on foot; pack up again if the player gets far away
         u.driver.chaseTarget = null; u.driver.hold = 1;
-        for (const o of u.officers) { if (Math.hypot(o.position.x - pl.x, o.position.z - pl.z) < 40) seen = true; }
+        for (const o of u.officers) { const od = Math.hypot(o.position.x - pl.x, o.position.z - pl.z); if (od < 40) seen = true; if (this.level >= 3 && o.state !== 'down') this.officerFire(o, od, dt); }
+        u.officers = u.officers.filter((o) => o.state !== 'down'); // a floored officer is out of the chase (the population logic gets them up later)
         if (d > 45 || !onFoot) this.recall(u);
         continue;
       }
@@ -132,6 +134,20 @@ export class PoliceSystem implements GameSystem {
     g.hudState.wantedFlash = seen;
   }
 
+  /** from three stars the officers on foot draw and shoot: a shot every second or two, more likely to land the closer and stiller you are */
+  private officerFire(o: Npc, d: number, dt: number) {
+    const g = this.game; const p = g.player; if (p.mode === 'scene' || o.state === 'down' || o.state === 'stunned') return;
+    const t = (this.fireTimers.get(o) ?? 0.8) - dt;
+    if (d > 32 || t > 0) { this.fireTimers.set(o, t); return; }
+    this.fireTimers.set(o, 1.3 + Math.random() * 1.2);
+    o.animator.playUpper('aim'); o.heading = Math.atan2(p.position.x - o.position.x, p.position.z - o.position.z);
+    const moving = p.speed > 4; const chance = clamp(0.78 - d / 36, 0.12, 0.62) * (moving ? 0.7 : 1) * (p.crouching ? 0.75 : 1);
+    const hit = Math.random() < chance;
+    const from = new THREE.Vector3(o.position.x, o.position.y + 1.35, o.position.z);
+    const to = hit ? new THREE.Vector3(p.position.x, p.position.y + 1.1, p.position.z) : new THREE.Vector3(p.position.x + (Math.random() - 0.5) * 3, p.position.y + 0.4 + Math.random() * 1.6, p.position.z + (Math.random() - 0.5) * 3);
+    const w = g.getSystem<{ showShot?: (a: THREE.Vector3, b: THREE.Vector3) => void } & GameSystem>('weapons'); w?.showShot?.(from, to);
+    if (hit) { p.damage(7 + Math.random() * 6, 'police'); g.camera.shake = Math.max(g.camera.shake, 0.25); }
+  }
   /** which car answers the call: ranger patrol cars in the wilderness, SUVs and the tactical truck as the heat climbs, patrol sedans otherwise */
   unitSpec(x: number, z: number): string {
     const d = districtAt(x, z).id; const heat = Math.ceil(this.heat); const n = this.units.length;
@@ -169,7 +185,7 @@ export class PoliceSystem implements GameSystem {
     }
   }
   private recall(u: Unit) {
-    const npcs = this.npcs; for (const o of u.officers) if (npcs) npcs.despawn(o); u.officers = []; u.deployed = false; u.driver.hold = 0;
+    const npcs = this.npcs; for (const o of u.officers) { o.animator.playUpper(null); if (npcs) npcs.despawn(o); } u.officers = []; u.deployed = false; u.driver.hold = 0;
   }
   /** units drive off and go back to being traffic */
   private standDown() {

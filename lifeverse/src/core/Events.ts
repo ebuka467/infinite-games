@@ -45,6 +45,11 @@ export interface GameEvents extends Record<string, unknown> {
   'household:married': { spouseId: string };
   'police:wantedChanged': { level: number };
   'crime:committed': { kind: string; severity: number };
+  /** a shot was fired by the player (hit = the person's id, if anyone) */
+  'weapon:fired': { weapon: string; x: number; z: number; hit: string | null };
+  'crime:gunfire': { x: number; z: number };
+  'crime:robbery': { buildingId: string | null; amount: number };
+  'npc:hurt': { npcId: string; weapon: string; down: boolean };
   'vehicle:crashed': { vehicleId: string; impact: number };
   'vehicle:horn': { vehicleId: string };
   'vehicle:bought': { spec: string };
@@ -61,6 +66,8 @@ export interface GameEvents extends Record<string, unknown> {
   'story:chapter': { chapter: number };
   'story:ending': { endingId: string };
   'ui:toast': { text: string; kind?: 'info' | 'warn' | 'good' };
+  /** a text message from one of the island's advertisers, straight to the phone inbox */
+  'phone:spam': { text: string };
   'ui:subtitle': { speaker: string; text: string; durationSec: number };
   'ui:objective': { text: string | null; subText?: string | null };
   'audio:sfx': { id: string; x?: number; y?: number; z?: number; gain?: number };

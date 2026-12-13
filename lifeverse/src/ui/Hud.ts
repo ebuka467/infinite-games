@@ -16,6 +16,10 @@ export interface HudState {
   /** where you live — always on the minimap, the atlas and (as a beam) in the world */ home: { x: number; z: number; label: string } | null;
   prompt: { action: Action | null; text: string } | null;
   perf: string; crosshair: boolean; cinematic: boolean; skipProgress: number | null;
+  /** the car radio while driving: station, the current segment and the station's colour */
+  radio: { station: string; text: string; color: string } | null;
+  /** what is in your hand: name, icon and rounds left ('' for melee) */
+  weapon: { name: string; icon: string; ammo: string; aiming: boolean } | null;
   /** lettered story markers */ markers: { x: number; z: number; letter: string; label: string; active: boolean }[];
 }
 
@@ -24,6 +28,7 @@ export class Hud {
   private time = el('div', { class: 'hud-time' }); private date = el('div', { class: 'hud-date' }); private money = el('div', { class: 'hud-money' }); private district = el('div', { class: 'hud-district' });
   private bars: Record<'health' | 'stamina' | 'energy' | 'hunger', HTMLElement> = { health: el('i'), stamina: el('i'), energy: el('i'), hunger: el('i') };
   private wanted = el('div', { class: 'hud-wanted' });
+  private weapon = el('div', { class: 'hud-weapon hidden' }); private weaponText = '';
   private prompt = el('div', { class: 'hud-prompt hidden' });
   private objective = el('div', { class: 'hud-objective hidden' });
   private subtitle = el('div', { class: 'hud-subtitle hidden' });
@@ -32,6 +37,7 @@ export class Hud {
   private perf = el('div', { class: 'hud-perf hidden' });
   private crosshair = el('div', { class: 'hud-crosshair hidden' });
   private speed = el('div', { class: 'hud-card hud-speed hidden' });
+  private radio = el('div', { class: 'hud-card hud-radio hidden' }); private radioText = '';
   private skip = el('div', { class: 'hud-skip hidden' });
   private waypointEl = el('div', { class: 'hud-waypoint hidden' });
   private lbTop = el('div', { class: 'letterbox top' }); private lbBottom = el('div', { class: 'letterbox bottom' });
@@ -57,10 +63,10 @@ export class Hud {
       return el('div', { class: `need ${k}` }, [ico, el('div', { class: 'need-body' }, [el('div', { class: 'bar-label' }, [k[0].toUpperCase() + k.slice(1)]), el('div', { class: `bar ${k}` }, [this.bars[k]])])]);
     }));
     this.topLeft = el('div', { class: 'hud-top-left' }, [el('div', { class: 'hud-card' }, [this.time, this.date, this.district, bars])]);
-    this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted])]);
+    this.topRight = el('div', { class: 'hud-top-right' }, [el('div', { class: 'hud-card' }, [this.money, this.wanted]), this.weapon]);
     this.minimapWrap = el('div', { class: 'hud-minimap' }, [this.minimap, el('div', { class: 'compass' }, ['N'])]);
     const build = el('div', { class: 'hud-build' }, [`build ${(typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : '').split(' · ')[0]}`]); // visible in every screenshot
-    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.waypointEl, this.speed, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade, build]);
+    this.root = el('div', { class: 'hud' }, [this.lbTop, this.lbBottom, this.topLeft, this.topRight, this.minimapWrap, this.waypointEl, this.speed, this.radio, this.prompt, this.objective, this.subtitle, this.toasts, this.center, this.perf, this.crosshair, this.skip, this.fade, build]);
     parent.append(this.root);
     events.on('ui:toast', (t) => this.toast(t.text, t.kind));
     events.on('ui:subtitle', (s) => this.say(s.speaker, s.text, s.durationSec));
@@ -103,6 +109,14 @@ export class Hud {
       const gear = v && v.gear !== undefined ? ` <span class="unit">· ${v.gear === 0 ? 'R' : v.gear}</span>` : '';
       this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${gear}${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}`;
     } else this.speed.classList.add('hidden');
+    if (s.weapon) {
+      this.weapon.classList.remove('hidden'); const key = `${s.weapon.icon}${s.weapon.name}${s.weapon.ammo}`;
+      if (key !== this.weaponText) { this.weaponText = key; this.weapon.innerHTML = `<span class="wic">${s.weapon.icon}</span><span class="wnm">${s.weapon.name}</span>${s.weapon.ammo ? `<span class="wam">${s.weapon.ammo}</span>` : ''}`; }
+    } else this.weapon.classList.add('hidden');
+    if (s.radio && s.inVehicle) {
+      this.radio.classList.remove('hidden'); const key = `${s.radio.station}|${s.radio.text}`;
+      if (key !== this.radioText) { this.radioText = key; this.radio.innerHTML = `<span class="rst" style="color:${s.radio.color}">📻 ${s.radio.station}</span><span class="rtx">${s.radio.text.replace(/</g, '&lt;')}</span>`; }
+    } else this.radio.classList.add('hidden');
     if (s.skipProgress !== null) { this.skip.classList.remove('hidden'); this.skip.innerHTML = `<span>Hold <b>${this.input.isTouch ? 'SKIP' : keyLabel(this.input.bindings.skip?.[0])}</b> to skip</span><span class="ring" style="--p:${Math.round(s.skipProgress * 100)}%"></span>`; } else this.skip.classList.add('hidden');
     const fmtD = (d: number) => d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`;
     const lines: string[] = [];

@@ -21,12 +21,13 @@ import { METRO_FARE } from '../transit/Rail';
 import { FERRY_FARE } from '../transit/Ferry';
 import { JobsSystem, jobById } from '../game/Jobs';
 import { HouseholdSystem, WEDDING_FEE } from '../game/Household';
+import { RadioSystem, STATIONS } from '../game/Radio';
 
 const hh2 = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
 const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
-type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag';
+type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag' | 'radio';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
 
 export class PhoneSystem implements GameSystem {
@@ -37,6 +38,7 @@ export class PhoneSystem implements GameSystem {
   readonly notes: Note[] = []; unread = 0;
   constructor(readonly game: Game, readonly session: Session) {
     this.offs.push(events.on('ui:toast', ({ text, kind }) => this.note(text, kind ?? 'info')));
+    this.offs.push(events.on('phone:spam', ({ text }) => { this.note(`📱 ${text}`, 'info'); events.emit('ui:toast', { text: `New message · ${text.slice(0, 48)}${text.length > 48 ? '…' : ''}`, kind: 'info' }); }));
     this.offs.push(events.on('police:wantedChanged', ({ level }) => { if (level > 0) this.note(`Police alert: wanted level ${level}. Lay low until the heat dies down.`, 'warn'); }));
   }
   get open() { return !!this.root; }
@@ -63,7 +65,7 @@ export class PhoneSystem implements GameSystem {
 
   go(app: App) {
     this.app = app; const s = this.screen; if (!s) return; clear(s); s.classList.toggle('home', app === 'home'); s.scrollTop = 0;
-    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats', bag: 'Your bag' };
+    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats', radio: 'Radio', bag: 'Your bag' };
     if (this.title) this.title.textContent = titles[app];
     try {
       switch (app) {
@@ -79,6 +81,7 @@ export class PhoneSystem implements GameSystem {
         case 'save': return this.renderSave(s);
         case 'stats': return this.renderStats(s);
         case 'bag': return this.renderBag(s);
+        case 'radio': return this.renderRadio(s);
       }
     } catch (e) {
       // an app that trips over odd save data shows a readable error instead of leaving a dead, blank phone
@@ -95,7 +98,7 @@ export class PhoneSystem implements GameSystem {
     const act = g.getSystem<Activities>('activities'); const carrying = act ? act.edibles().reduce((n, [, k]) => n + k, 0) : 0;
     const apps: [App | 'map' | 'settings', string, string, string?][] = [
       ['bag', '🎒', 'Bag', carrying ? String(carrying) : undefined], ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
-      ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
+      ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['radio', '📻', 'Radio'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
     ];
     s.append(el('div', { class: 'apps' }, apps.map(([id, icon, label, badge]) => el('button', { class: 'app', onclick: () => {
       if (id === 'map') { this.close(); g.getSystem<AtlasSystem>('atlas')?.show(); return; }
@@ -225,6 +228,19 @@ export class PhoneSystem implements GameSystem {
     s.append(el('p', { class: 'muted' }, ['Quick save writes the autosave slot. Use the menu for numbered slots, export and import.']));
     s.append(el('button', { class: 'primary wide', onclick: () => { this.session.persist(0); this.close(); } }, ['Quick save']));
     s.append(el('button', { class: 'wide', style: 'margin-top:8px', onclick: () => { this.close(); this.game.getSystem<PauseMenu>('menu')?.show('save'); } }, ['Save & Load menu']));
+  }
+  private renderRadio(s: HTMLElement) {
+    const radio = this.game.getSystem<RadioSystem>('radio'); if (!radio) { s.append(el('p', { class: 'muted' }, ['No radio.'])); return; }
+    const np = radio.nowPlaying;
+    s.append(el('p', { class: 'muted' }, [np ? `On air: ${np.text}` : radio.current ? `${radio.current.name} is tuned in — it plays while you drive.` : 'Radio off. It plays while you drive; press K in a car to flick through the stations.']));
+    for (let i = -1; i < STATIONS.length; i++) {
+      const st = i >= 0 ? STATIONS[i] : null; const on = radio.station === i;
+      s.append(el('button', { class: `prow ${on ? 'on' : ''}`, onclick: () => { radio.tune(i); this.go('radio'); } }, [
+        el('i', { style: `background:${st ? st.color : '#555'}` }),
+        el('span', { class: 'pname' }, [st ? `${st.name} ${st.freq}` : 'Off']),
+        el('span', { class: 'muted' }, [st ? `${st.genre} · ${st.dj}` : on ? 'silence' : ''])
+      ]));
+    }
   }
   private renderStats(s: HTMLElement) {
     const g = this.game; const eco = g.getSystem<Economy>('economy'); const vm = g.getSystem<VehicleManager>('vehicles'); const npcs = g.getSystem<NpcManager>('npcs'); const police = g.getSystem<PoliceSystem>('police');

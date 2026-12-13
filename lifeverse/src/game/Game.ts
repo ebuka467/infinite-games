@@ -67,7 +67,7 @@ export class Game {
   readonly focus = new THREE.Vector3();
   /** HUD state provided by systems */
   /** duration of the last rendered frame in seconds (clamped) */ lastDt = 1 / 60;
-  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, home: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, markers: [] };
+  hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, home: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, radio: null, weapon: null, markers: [] };
   onFrame: ((dt: number) => void)[] = [];
   private bootStatus: (text: string, pct: number) => void;
   private resizeObs?: () => void;

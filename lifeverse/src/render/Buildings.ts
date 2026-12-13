@@ -42,6 +42,8 @@ const PALETTES: Record<DistrictId | 'default', Palette> = {
 };
 
 const WINDOW_DARK = '#1b2838', WINDOW_LIT = '#ffd98a', WINDOW_COOL = '#cfe6ff', GLASS_DAY = '#56809c';
+/** big sheets of lobby / showroom glass: dimmer than a window so the night multiplier doesn't clip them to a flat white slab */
+const LOBBY_GLASS = '#8fb3cf';
 
 const DOOR_COLORS = ['#7a3b2e', '#2f4f6f', '#3b5a3a', '#5a4030', '#b84a3a', '#e7e2d8', '#d9a441', '#2c3138'];
 
@@ -323,7 +325,7 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   const glassW = hw - 1.6; const deco = b.district === 'flamingo-strip';
   if (glassW > 1 && deco) { // the Strip: glazed bays between piers rather than one wall of light, most of them lit warm
     for (const sx of [-1, 1]) for (let x = 1.6; x + 2.2 <= hw - 0.4; x += 2.7) parts.emissive.push(quad(2.2, 2.5, rng.chance(0.55) ? WINDOW_LIT : rng.chance(0.5) ? WINDOW_COOL : WINDOW_DARK, sx * (x + 1.1), 1.6, hd + 0.03));
-  } else if (glassW > 1) { parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, -(1.4 + glassW / 2), 1.6, hd + 0.03), quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : WINDOW_COOL, 1.4 + glassW / 2, 1.6, hd + 0.03)); }
+  } else if (glassW > 1) { for (const sx of [-1, 1]) parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : LOBBY_GLASS, sx * (1.4 + glassW / 2), 1.6, hd + 0.03)); }
   // awning
   if (rng.chance(0.75) && id !== 'dealer' && id !== 'fuel' && id !== 'supermarket') { const g = withColor(new THREE.BoxGeometry(Math.min(hw * 2 - 0.6, 12), 0.12, 1.8), accent); place(g, 0, 3.1, hd + 0.9, 0, 1, 1, 1, 0.3); parts.solid.push(g); }
   // sign band: a dark fascia box, and on it the shop's lettered sign (its own name for a named place, else one of the island's chains)
@@ -378,7 +380,7 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
     for (const x of [-hw * 0.5, 0, hw * 0.5]) { parts.solid.push(box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 5), box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 9)); parts.colliders.push({ x, y: 0.85, z: hd + 5, hx: 0.45, hy: 0.85, hz: 0.3 }, { x, y: 0.85, z: hd + 9, hx: 0.45, hy: 0.85, hz: 0.3 }); }
     parts.emissive.push(quad(4, 1.2, accent, 0, 6.1, hd + 12));
   }
-  if (id === 'dealer') { parts.emissive.push(quad(hw * 2 - 1, 3.4, WINDOW_COOL, 0, 2.2, hd + 0.04)); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
+  if (id === 'dealer') { parts.emissive.push(quad(hw * 2 - 1, 3.4, LOBBY_GLASS, 0, 2.2, hd + 0.04)); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
   if (id === 'hotel' && !deco) parts.emissive.push(quad(3.5, 1.2, '#ffd166', 0, top - 1.5, hd + 0.08));
   roofFor(parts, 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
   if (id === 'club') { parts.emissive.push(quad(6, 2, '#ff2d95', 0, gfh + 1.2, hd + 0.08)); parts.solid.push(box(5, 0.2, 3, '#8b0a3a', 0, 2.9, hd + 1.5)); }
@@ -429,7 +431,7 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   parts.door = { ...parts.door, halfWidth: 1.8, height: 3.4, color: '#2c3138' };
   // lobby
   wallsWithDoor(parts, hw, hd, 0, 5, mullion, 1.8, 3.4, 0.4);
-  parts.emissive.push(quad(hw - 2.6, 3.6, WINDOW_COOL, -(2.2 + (hw - 2.6) / 2), 2.2, hd + 0.03), quad(hw - 2.6, 3.6, WINDOW_COOL, 2.2 + (hw - 2.6) / 2, 2.2, hd + 0.03));
+  for (const sx of [-1, 1]) { const span = hw - 2.6; const n = Math.max(1, Math.round(span / 2.6)); const bw = span / n; for (let i = 0; i < n; i++) parts.emissive.push(quad(bw - 0.3, 3.6, LOBBY_GLASS, sx * (2.2 + bw * (i + 0.5)), 2.2, hd + 0.03)); } // lobby glazing in mullioned bays
   parts.solid.push(box(hw * 2 + 1.2, 0.6, 5, mullion, 0, 5.2, hd + 1.5)); // canopy
   // tiers
   const tiers = floors > 24 ? 3 : floors > 14 ? 2 : 1;
@@ -527,7 +529,7 @@ function genSpecial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPa
     case 'terminal': {
       parts.door = { ...parts.door, halfWidth: 3, height: 3.6, color: '#3b4a5a' };
       wallsWithDoor(parts, hw, hd, 0, 6, '#d7dbe0', 3, 3.6, 0.4);
-      parts.emissive.push(quad(hw * 2 - 8, 4, WINDOW_COOL, 0, 3.2, hd + 0.04), quad(hw * 2 - 4, 4, WINDOW_COOL, 0, 3.2, -hd - 0.04, Math.PI));
+      parts.emissive.push(quad(hw * 2 - 8, 4, LOBBY_GLASS, 0, 3.2, hd + 0.04), quad(hw * 2 - 4, 4, LOBBY_GLASS, 0, 3.2, -hd - 0.04, Math.PI));
       block(parts, hw, hd, 6, 6, '#c3c8cf');
       // angular roof segments
       for (let i = 0; i < 6; i++) { const g = withColor(new THREE.BoxGeometry(hw * 2 / 6 + 0.2, 0.6, hd * 2 + 6), '#8a8f96'); place(g, -hw + (i + 0.5) * (hw * 2 / 6), 12.4 + Math.sin(i / 5 * Math.PI) * 2.5, 0, 0, 1, 1, 1, 0, (i < 3 ? 1 : -1) * 0.18); parts.solid.push(g); }

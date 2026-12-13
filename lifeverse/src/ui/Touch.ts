@@ -30,9 +30,10 @@ export class TouchControls {
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
     this.buttons.set(label, b); return b;
   }
-  setMode(mode: 'walk' | 'vehicle' | 'aircraft' | 'scene' | 'forklift') {
+  setMode(mode: 'walk' | 'armed' | 'vehicle' | 'aircraft' | 'scene' | 'forklift') {
     this.buttonsWrap.replaceChildren(); this.topWrap.replaceChildren();
-    if (mode === 'walk') { this.buttonsWrap.append(this.button('JUMP', 'jump'), this.button('USE', 'interact', false), this.button('RUN', 'sprint'), this.button('CROUCH', 'crouch'), this.button('TALK', 'talk', false), this.button('CAR', 'enterVehicle', false)); }
+    if (mode === 'walk') { this.buttonsWrap.append(this.button('JUMP', 'jump'), this.button('USE', 'interact', false), this.button('RUN', 'sprint'), this.button('CROUCH', 'crouch'), this.button('TALK', 'talk', false), this.button('CAR', 'enterVehicle', false), this.button('GUN', 'weapon', false)); }
+    else if (mode === 'armed') { this.buttonsWrap.append(this.button('FIRE', 'attack'), this.button('AIM', 'aim'), this.button('RUN', 'sprint'), this.button('USE', 'interact', false), this.button('GUN', 'weapon', false), this.button('JUMP', 'jump')); }
     else if (mode === 'vehicle') { this.buttonsWrap.append(this.button('GAS', 'forward'), this.button('BRAKE', 'brake'), this.button('REV', 'back'), this.button('HORN', 'horn'), this.button('EXIT', 'enterVehicle', false), this.button('CAM', 'camera', false)); }
     else if (mode === 'aircraft') { this.buttonsWrap.append(this.button('THR+', 'forward'), this.button('THR-', 'back'), this.button('UP', 'pitchUp'), this.button('DOWN', 'pitchDown'), this.button('EXIT', 'enterVehicle', false), this.button('CAM', 'camera', false)); }
     else if (mode === 'forklift') { this.buttonsWrap.append(this.button('GAS', 'forward'), this.button('REV', 'back'), this.button('LIFT', 'liftUp'), this.button('LOWER', 'liftDown'), this.button('EXIT', 'enterVehicle', false), this.button('USE', 'interact', false)); }

@@ -15,6 +15,8 @@ import { AirTraffic } from '../transit/AirTraffic';
 import { Fauna } from '../world/Fauna';
 import { PropSystem } from '../world/Props';
 import { PoliceSystem } from './Police';
+import { RadioSystem } from './Radio';
+import { WeaponsSystem } from './Weapons';
 import { JobsSystem } from './Jobs';
 import { HouseholdSystem } from './Household';
 import { StorySystem } from '../story/Story';
@@ -37,6 +39,8 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new Fauna(game, registry));
   game.addSystem(new PropSystem(game));
   game.addSystem(new PoliceSystem(game));
+  game.addSystem(new RadioSystem(game));
+  game.addSystem(new WeaponsSystem(game));
   game.addSystem(new JobsSystem(game));
   game.addSystem(new HouseholdSystem(game));
   game.addSystem(new StorySystem(game));

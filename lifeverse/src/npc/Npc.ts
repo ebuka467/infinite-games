@@ -22,6 +22,7 @@ export class Npc {
   /** world-space height of the head top (for bubbles) */
   readonly height: number;
   stateTimer = 0; bumpCooldown = 0; sideShift = 0; lineTimer = 8 + Math.random() * 20;
+  /** how much more they can take before they go down (weapons) */ hp = 100;
   lodTick = 0; visible = true; interior = false;
   /** driven by a cinematic scene: the population logic neither moves nor despawns them */ scripted = false;
   constructor(readonly person: Person, physics: Physics, x: number, y: number, z: number, heading: number) {

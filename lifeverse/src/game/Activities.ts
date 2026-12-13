@@ -125,6 +125,7 @@ export class Activities implements GameSystem {
         if (fam === 'clothing') { this.openWardrobe(true); return; }
         if (fam === 'furniture') { this.openFurnitureShop(b); return; }
         if (fam === 'dealer') { const v = this.game.getSystem<GameSystem & { openDealer?: (b: PlacedBuilding) => void }>('vehicles'); if (v?.openDealer) v.openDealer(b); else this.toast('The showroom opens soon.'); return; }
+        if (b.type.id === 'gunshop') { const w = this.game.getSystem<GameSystem & { openGunshop?: (b: PlacedBuilding) => void }>('weapons'); if (w?.openGunshop) w.openGunshop(b); else this.toast('The counter is closed.'); return; }
         if (fam === 'pawn') { this.openPawn(b); return; }
         this.openMenu(b, fam, {}); return;
       }

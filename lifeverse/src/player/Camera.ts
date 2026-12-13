@@ -29,6 +29,8 @@ export class GameCamera {
   private pos = new THREE.Vector3(); private look = new THREE.Vector3();
   private smoothedTarget = new THREE.Vector3(); private initialised = false;
   shake = 0;
+  /** 0..1 over-the-shoulder aim: the pivot steps to the right and the camera closes in */
+  shoulder = 0;
   /** scene camera overrides */
   scenePos = new THREE.Vector3(); sceneLook = new THREE.Vector3(); sceneFov = 50; sceneBlend = 0;
   private _fovBase = 60;
@@ -211,9 +213,11 @@ export class GameCamera {
       this.camera.fov = lerp(this.camera.fov, this.fovBase + 8, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
       return;
     }
-    const wantDist = (this.mode === 'vehicle' ? Math.max(this.targetDistance, 6) * vehicleSize : this.targetDistance) * (1 + 0.35 * this.portrait);
+    const sh = this.mode === 'third' ? this.shoulder : 0;
+    const wantDist = (this.mode === 'vehicle' ? Math.max(this.targetDistance, 6) * vehicleSize : lerp(this.targetDistance, 2.1, sh)) * (1 + 0.35 * this.portrait);
     this.distance = damp(this.distance, wantDist, 8, dt);
     const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
+    if (sh > 0) { pivot.x += Math.cos(this.yaw) * 0.6 * sh; pivot.z -= Math.sin(this.yaw) * 0.6 * sh; pivot.y += 0.15 * sh; } // over the right shoulder
     // collision: ray from pivot toward desired position
     let dist = this.distance;
     const ray = new RAPIER.Ray({ x: pivot.x, y: pivot.y, z: pivot.z }, { x: dir.x, y: dir.y, z: dir.z });

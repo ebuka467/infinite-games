@@ -133,7 +133,7 @@ export interface CharacterModel {
 }
 
 function buildMeshes(app: Appearance, m: Measure) {
-  const body = new MeshBuilder(); const head = new MeshBuilder();
+  const body = new MeshBuilder(); const head = new MeshBuilder(); body.occlusion = head.occlusion = true;
   const headSpace = JOINT.head;
   buildBody(body, head, app, m);
   buildHair(head, app, m, headSpace);

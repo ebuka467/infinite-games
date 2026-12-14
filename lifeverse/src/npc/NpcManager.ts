@@ -12,9 +12,10 @@ import { InteriorStreamer as IS } from '../world/InteriorStreamer';
 import type { RoadProfile } from '../world/Terrain';
 import type { PlacedBuilding } from '../world/CityPlan';
 import { Census, isOpen, type Person, type Whereabouts } from './Census';
-import { Npc, type Route } from './Npc';
+import { Npc, type Seat, type Route } from './Npc';
 import { DialogueUI, type Choice, type Tone } from '../ui/Dialogue';
 import { greeting, playerChoices, reaction, bumpLine, idleLine, type Relationship, type TalkContext } from './Smalltalk';
+import type { PropSystem } from '../world/Props';
 import { events } from '../core/Events';
 import { el } from '../ui/dom';
 import { Rng, hashString, wrapAngle, dampAngle, clamp } from '../core/Random';
@@ -22,6 +23,12 @@ import { FURNITURE_BY_ID } from '../world/Furniture';
 
 const CELL = 24;
 export interface DialogueHook { (npc: Npc, ctx: TalkContext): { text: string; run: () => Promise<void> | void } | null }
+
+/** what neighbours say in passing (Lagos street register) */
+const GREET_LINES = ['How far?', 'Good afternoon o!', 'Morning!', 'Well done!', 'Hey, long time!', 'How body?', 'E kaaro!', 'Hi!', 'How work?', 'Oga, how now?'];
+const FOOD_CALLS = ['Hot suya here! Come and buy!', 'Puff-puff! Fresh puff-puff!', 'Cold pure water! Cold!', 'Boli and groundnut — hot hot!', 'Jollof, fried rice, come chop!', 'Gala! Gala! Gala!'];
+const STALL_CALLS = ['Fine ankara, come and see!', 'Best price in the whole street!', 'Customer! Come and look, looking is free.', 'Tomatoes, pepper, onions — fresh from the farm!', 'Phone charger, earpiece, cover!'];
+const REPLY_LINES = ['I dey.', 'Fine, fine.', 'We thank God.', 'Body dey inside cloth!', 'Not bad at all.', 'We move.', 'Hello!'];
 
 export class NpcManager implements GameSystem {
   readonly name = 'npcs';
@@ -39,7 +46,11 @@ export class NpcManager implements GameSystem {
   /** extra people expected inside a building right now (dates at a café, a wedding at the chapel…) */
   presence: ((b: PlacedBuilding, hour: number, weekend: boolean) => { person: Person; where: Whereabouts }[])[] = [];
   maxStreet = 20; maxInterior = 14;
-  stats = { spawned: 0, conversations: 0, bumps: 0 };
+  stats = { spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0 };
+  /** bench seats currently claimed (key = bench position + seat index) */
+  private seatsTaken = new Set<string>();
+  /** street vendors by stall key (a food cart / market stall near the focus always has somebody behind it) */
+  private vendors = new Map<string, Npc>();
   private tmp = new THREE.Vector3();
   constructor(private game: Game, private registry: Interactables) {
     this.census = new Census(game.plan);
@@ -56,9 +67,13 @@ export class NpcManager implements GameSystem {
   npcOf(personId: string) { return this.byPerson.get(personId); }
 
   /* ───────────── spawning ───────────── */
+  private waveT = 0;
   update(dt: number) {
     const g = this.game; this.dialogue.update(dt);
     this.evalTimer -= dt; this.spawnTimer -= dt;
+    // the player waves (G on foot): the arm goes up for a moment and the people around answer in kind
+    if (this.waveT > 0) { this.waveT -= dt; if (this.waveT <= 0) g.player.animator.playUpper(null); }
+    if (g.player.mode === 'walk' && !g.input.blocked && g.input.consume('wave') && !(g.getSystem('weapons') as unknown as { drawn?: unknown } | null)?.drawn) this.playerWave();
     if (this.evalTimer <= 0) { this.evalTimer = 0.5; this.evaluate(); }
     if (this.spawnTimer <= 0) { this.spawnTimer = 0.25; this.spawnStreet(); }
     // visuals with LOD
@@ -68,11 +83,19 @@ export class NpcManager implements GameSystem {
       n.lodTick++;
       const full = d2 < 45 * 45 || (d2 < 90 * 90 && n.lodTick % 2 === 0) || n.lodTick % 4 === 0;
       n.model.mesh.castShadow = d2 < 35 * 35; n.model.headMesh.castShadow = d2 < 35 * 35;
+      // awareness: street walkers notice the player coming close (more so when running at them); a greeting pins the gaze elsewhere for a moment
+      if (n.gazeHold > 0) n.gazeHold -= dt;
+      else if (!n.interior && !n.scripted && n.state !== 'talk' && n.state !== 'anchored') {
+        const pd2 = n.position.distanceToSquared(g.player.position);
+        if (pd2 < 9 * 9 && g.player.mode === 'walk') { n.gazeAt = g.player.position; n.gazeWeight = g.player.speed > 4 ? 0.9 : 0.3 + 0.5 * n.person.personality.chatty; } else n.gazeAt = null;
+      } else if (n.state === 'talk' || n.state === 'anchored') n.gazeAt = null;
       // the morph-target face is a separate draw call: drop it once it is a few pixels tall
       const faceVisible = n.visible && cam.position.distanceToSquared(n.position) < 45 * 45; if (n.model.face.mesh.visible !== faceVisible) n.model.face.mesh.visible = faceVisible;
+      if (n.pendingGesture && (n.pendingGesture.in -= dt) <= 0) { const pg = n.pendingGesture; n.pendingGesture = null; n.animator.playUpper(pg.clip); n.express('smiling', 0.7, 2); if (pg.line) this.bubble(n, pg.line, 2.2); }
       n.updateVisual(dt, full);
       // ambient lines
       if (!n.interior && n.state === 'wander' && d2 < 20 * 20) { n.lineTimer -= dt; if (n.lineTimer <= 0) { n.lineTimer = 25 + Math.random() * 40; const line = idleLine(n.person, this.context(n.person)); if (line) this.bubble(n, line, 3.5); } }
+      else if (n.vendorKey && d2 < 26 * 26) { n.lineTimer -= dt; if (n.lineTimer <= 0) { n.lineTimer = 12 + Math.random() * 18; const lines = n.vendorKind === 'food-cart' ? FOOD_CALLS : STALL_CALLS; this.bubble(n, lines[Math.floor(Math.random() * lines.length)], 3); n.animator.playUpper(Math.random() < 0.5 ? 'wave' : 'present'); } }
     }
     // talk interactables follow their NPCs
     for (const n of this.npcs) { const e = this.registry.get(`npc:${n.person.id}`); if (e) { e.x = n.position.x; e.y = n.position.y + 0.5; e.z = n.position.z; } }
@@ -120,6 +143,21 @@ export class NpcManager implements GameSystem {
       if (n.interior) { if (!wantedInside.has(n.person.id)) this.despawn(n); continue; }
       const d2 = n.position.distanceToSquared(f);
       if (d2 > far2 || (n.state === 'flee' && d2 > 60 * 60)) this.despawn(n);
+    }
+    // 3. street vendors: somebody behind every food cart and market stall near the focus (deterministic per stall, daytime only)
+    const props = this.props();
+    if (props && hour >= 7 && hour < 22) {
+      const stalls = props.near(f.x, f.z, 80).filter((sp) => sp.kind === 'food-cart' || sp.kind === 'market-stall').slice(0, 6);
+      const pool = stalls.length ? this.walkers() : [];
+      for (const sp of stalls) {
+        const key = `${sp.x.toFixed(1)},${sp.z.toFixed(1)}`; if (this.vendors.has(key) || !pool.length) continue;
+        let person: Person | null = null; const h0 = hashString(key);
+        for (let k = 0; k < 6 && !person; k++) { const c = pool[(h0 + k * 7919) % pool.length]; if (!this.byPerson.has(c.id) && c.age !== 'child' && c.age !== 'toddler') person = c; }
+        if (!person) continue;
+        const back = (sp.kind === 'food-cart' ? 1.1 : 1.3) + 0.45; const x = sp.x - Math.sin(sp.rot) * back, z = sp.z - Math.cos(sp.rot) * back; const y = g.terrain.groundAt(x, z);
+        const n = this.spawn(person, x, y, z, sp.rot); n.state = 'anchored'; n.anchor = { x, y, z, rot: sp.rot, anim: 'cashier', buildingId: null }; n.vendorKey = key; n.vendorKind = sp.kind;
+        n.animator.play('cashier', 0, true); n.animator.params.phase = Math.random(); this.vendors.set(key, n);
+      }
     }
     if (street.length > this.maxStreet) { street.sort((a, b) => b.position.distanceToSquared(f) - a.position.distanceToSquared(f)); for (let i = 0; i < street.length - this.maxStreet; i++) if (street[i] !== this.talking && street[i].position.distanceToSquared(f) > 40 * 40) this.despawn(street[i]); }
   }
@@ -188,7 +226,7 @@ export class NpcManager implements GameSystem {
       const route: Route = { profile: pick.p, s: node.s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: pick.p.halfWidth + 1.4 + Math.random() * 1.4 };
       const pos = this.routePoint(route); const y = g.terrain.groundAt(pos.x, pos.z);
       if (y < 0.5) continue; // not in the sea
-      const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
+      const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = n.jogger ? 2.5 + Math.random() * 0.6 : person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
       // every third walker brings somebody from home along: the pair keep step and stop together
       if (Math.random() < 0.34 && street + 1 < this.maxStreet) {
         const mates = pool.filter((q) => q !== person && !this.byPerson.has(q.id) && q.homeId === person.homeId && q.age !== 'toddler');
@@ -207,7 +245,7 @@ export class NpcManager implements GameSystem {
     this.registry.add({ id: `npc:${person.id}`, x, y: y + 0.5, z, radius: 2.4, label: `Talk to ${person.first}`, action: 'talk', priority: -0.2, tags: ['npc', person.id], enabled: () => n.state !== 'down' && n.state !== 'flee' && n.state !== 'pursue' && !(n.anchor?.anim === 'sleep'), onUse: () => { void this.converse(n); } });
     return n;
   }
-  despawn(n: Npc) { if (n === this.talking || !this.npcs.includes(n) || n.scripted) return; n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
+  despawn(n: Npc) { if (n === this.talking || !this.npcs.includes(n) || n.scripted) return; this.leaveSeat(n); if (n.vendorKey) this.vendors.delete(n.vendorKey); n.dispose(this.game.physics); this.npcs.splice(this.npcs.indexOf(n), 1); this.byPerson.delete(n.person.id); this.registry.remove(`npc:${n.person.id}`); }
 
   /* ───────────── movement ───────────── */
   private routePoint(r: Route, out = new THREE.Vector3()): THREE.Vector3 {
@@ -224,11 +262,12 @@ export class NpcManager implements GameSystem {
     for (const n of this.npcs) {
       n.bumpCooldown -= dt;
       if (n.scripted) { n.syncBody(); continue; }
+      if (n.seat && n.state !== 'seek' && n.state !== 'sit') this.leaveSeat(n); // knocked, arrested or called away: the seat is free again
       if (n.state === 'wander' && n.route) {
         const r = n.route; n.stateTimer -= dt; n.crossWait = Math.max(0, n.crossWait - dt);
         if (n.leader) { // keep step with the person they came out with
           const L = n.leader; if (!this.npcs.includes(L) || L.interior) n.leader = null;
-          else if (L.route) { r.profile = L.route.profile; r.dir = L.route.dir; r.side = L.route.side; r.s = L.route.s; r.offset = L.route.offset + 0.75; n.targetSpeed = L.targetSpeed; if (L.state === 'stand') { n.state = 'stand'; n.stateTimer = L.stateTimer; n.speed = 0; n.animator.play('look-around', 0.3); } }
+          else if (L.route) { r.profile = L.route.profile; r.dir = L.route.dir; r.side = L.route.side; r.s = L.route.s; r.offset = L.route.offset + 0.75; n.targetSpeed = L.targetSpeed; if (L.state === 'stand' || L.state === 'seek' || L.state === 'sit') { n.state = 'stand'; n.stateTimer = Math.max(1, L.stateTimer); n.speed = 0; n.animator.play(L.state === 'stand' ? 'look-around' : 'texting', 0.3); } }
         }
         const fx = Math.sin(n.heading), fz = Math.cos(n.heading);
         let slow = 1;
@@ -240,6 +279,8 @@ export class NpcManager implements GameSystem {
           if (o === n || o.interior || o === n.leader || o.leader === n) continue;
           const dx = o.position.x - n.position.x, dz = o.position.z - n.position.z; const d2 = dx * dx + dz * dz; if (d2 > 2.4 * 2.4) continue;
           const dist = Math.sqrt(d2) || 0.01; const ahead = (dx * fx + dz * fz) / dist; if (ahead < 0.4) continue;
+          // neighbours passing each other: a nod or a wave and a word, warm people more often
+          if (n.greetCooldown <= 0 && o.greetCooldown <= 0 && (o.state === 'wander' || o.state === 'stand' || o.state === 'sit') && Math.cos(n.heading - o.heading) < 0.2 && n.person.personality.warmth + o.person.personality.warmth > 0.8 + Math.random() * 0.6) this.greet(n, o);
           const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 2.4 * (1.2 - dist / 2.4);
           if (dist < 1.0 && o.speed < n.speed) slow = Math.min(slow, 0.5);
         }
@@ -281,10 +322,31 @@ export class NpcManager implements GameSystem {
           const roll = Math.random();
           if (roll < 0.3) this.switchRoad(n, 0.4);
           else if (roll < 0.4) { r.side = -r.side as 1 | -1; } // cross over to the other pavement
-          else if (roll < 0.48) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
+          else if (roll < 0.48 && !n.jogger) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
+          else if (roll < 0.66 && !n.jogger) this.trySit(n);
         }
       } else if (n.state === 'stand') {
         n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+        // somebody has stopped right in front of them: turn to face them
+        if (n.playerNear > 0.4) { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 3, dt); }
+      } else if (n.state === 'seek') {
+        // walking over to a bench seat: straight line, slowing on arrival, giving up if something keeps them from it
+        const st = n.seat; n.stateTimer -= dt;
+        if (!st || n.stateTimer <= 0) { this.leaveSeat(n); n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 4; this.resnap(n); }
+        else {
+          const dx = st.x - n.position.x, dz = st.z - n.position.z; const d = Math.hypot(dx, dz);
+          if (d < 0.12) { n.position.x = st.x; n.position.z = st.z; n.heading = st.rot; n.speed = 0; n.state = 'sit'; n.stateTimer = 18 + Math.random() * 40; n.animator.play(st.partner ? 'sit-talk' : 'sit', 0.3); this.stats.sits++; }
+          else {
+            n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 6, dt); n.speed += (Math.min(1.1, d * 2) - n.speed) * Math.min(1, dt * 4);
+            const step = Math.min(d, n.speed * dt); n.position.x += (dx / d) * step; n.position.z += (dz / d) * step;
+            const gy = terrain.groundAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+          }
+        }
+      } else if (n.state === 'sit') {
+        n.stateTimer -= dt; n.speed = 0;
+        const partnerLeft = n.leader ? (n.leader.state !== 'sit' && n.leader.state !== 'seek') : false;
+        if (n.stateTimer <= 0 || partnerLeft || !n.seat) { this.leaveSeat(n); n.animator.play('idle', 0.4); n.state = 'stand'; n.stateTimer = 1.5 + Math.random(); this.resnap(n); }
+        else if (n.seat.y !== undefined) n.position.y += (n.seat.y - n.position.y) * Math.min(1, dt * 10);
       } else if (n.state === 'flee') {
         const ox = n.threat?.x ?? p.position.x, oz = n.threat?.z ?? p.position.z;
         const dx = n.position.x - ox, dz = n.position.z - oz; const d = Math.hypot(dx, dz) || 1;
@@ -306,10 +368,77 @@ export class NpcManager implements GameSystem {
         const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const d2 = dx * dx + dz * dz;
         if (d2 < 0.85 * 0.85 && Math.abs(p.position.y - n.position.y) < 1.5 && p.speed > 4.2) this.bump(n, p.speed);
       }
+      // the player stopping in front of somebody gets noticed: a look, then a nod or a word
+      n.greetCooldown -= dt;
+      if (!n.interior && (n.state === 'wander' || n.state === 'stand' || n.state === 'sit' || n.state === 'anchored') && p.mode === 'walk') {
+        const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const d2 = dx * dx + dz * dz;
+        const facing = d2 < 2.6 * 2.6 && Math.cos(Math.atan2(-dx, -dz) - p.heading) > 0.75 && p.speed < 0.6 && Math.abs(p.position.y - n.position.y) < 1.5;
+        n.playerNear = facing ? n.playerNear + dt : 0;
+        if (facing && n.playerNear > 1.0 && n.greetCooldown <= 0) this.greetPlayer(n);
+      } else n.playerNear = 0;
       n.syncBody();
     }
   }
   private vehicles(): VehicleManager | null { return this.game.getSystem<VehicleManager>('vehicles') ?? null; }
+  private props(): PropSystem | null { return this.game.getSystem<PropSystem>('props') ?? null; }
+  /** two seats per bench: the model's front (+Z after `rot`) faces the road; feet land just past the seat's front edge */
+  private benchSeats(b: { kind: string; x: number; y: number; z: number; rot: number }): Seat[] {
+    const sx = Math.cos(b.rot), sz = -Math.sin(b.rot), fx = Math.sin(b.rot), fz = Math.cos(b.rot); const key = `${b.x.toFixed(1)},${b.z.toFixed(1)}`;
+    return [-0.42, 0.42].map((o, i) => ({ x: b.x + sx * o + fx * 0.08, y: b.y, z: b.z + sz * o + fz * 0.08, rot: b.rot, key: `${key}:${i}` }));
+  }
+  /** claims a free bench seat within reach of a walker (and the seat beside it for a companion); false when there is none */
+  trySit(n: Npc): boolean {
+    const props = this.props(); if (!props || n.seat) return false;
+    const benches = props.near(n.position.x, n.position.z, 9).filter((sp) => sp.kind === 'bench' || sp.kind === 'bench-concrete');
+    if (!benches.length) return false;
+    benches.sort((a, b) => (a.x - n.position.x) ** 2 + (a.z - n.position.z) ** 2 - (b.x - n.position.x) ** 2 - (b.z - n.position.z) ** 2);
+    const mate = this.npcs.find((m) => m.leader === n && !m.interior && (m.state === 'wander' || m.state === 'stand'));
+    for (const b of benches) {
+      const seats = this.benchSeats(b).filter((st) => !this.seatsTaken.has(st.key) && this.game.player.position.distanceToSquared(this.tmp.set(st.x, this.game.player.position.y, st.z)) > 1.0);
+      if (!seats.length) continue;
+      const take = (who: Npc, st: Seat) => { st.partner = !!mate && seats.length > 1; who.seat = st; this.seatsTaken.add(st.key); who.state = 'seek'; who.stateTimer = 14; who.crossing = false; };
+      take(n, seats[0]); if (mate && seats.length > 1) take(mate, seats[1]);
+      return true;
+    }
+    return false;
+  }
+  private leaveSeat(n: Npc) { if (n.seat) { this.seatsTaken.delete(n.seat.key); n.seat = null; } }
+  /** neighbours greeting each other in passing: a wave or a nod each way, eye contact and (near the player) a word */
+  private greet(a: Npc, b: Npc) {
+    const warm = a.person.personality.warmth > 0.6 || b.person.personality.warmth > 0.6;
+    for (const [n, o] of [[a, b], [b, a]] as const) {
+      n.greetCooldown = 25 + Math.random() * 50; n.gazeAt = o.position; n.gazeHold = 2.5; n.gazeWeight = 0.8;
+      n.animator.playUpper(warm && Math.random() < 0.6 ? 'wave' : 'nod'); n.express('smiling', 0.7, 2.5);
+    }
+    this.stats.greetings++;
+    if (a.position.distanceToSquared(this.game.player.position) < 18 * 18) { const line = GREET_LINES[Math.floor(Math.random() * GREET_LINES.length)]; this.bubble(a, line, 2.2); if (Math.random() < 0.6) setTimeout(() => { if (this.npcs.includes(b)) this.bubble(b, REPLY_LINES[Math.floor(Math.random() * REPLY_LINES.length)], 2); }, 900); }
+  }
+  /** the player's wave: everybody in front within a dozen metres looks over; the warm ones (and friends) wave or nod back, a few say hello */
+  playerWave(): number {
+    const g = this.game, p = g.player; p.animator.playUpper('wave'); p.animator.setExpression('smiling', 0.8, 1.6); this.waveT = 1.4;
+    let answered = 0;
+    for (const n of this.npcs) {
+      if (n.interior || n.scripted || n.state === 'talk' || n.state === 'down' || n.state === 'stunned' || n.state === 'flee' || n.state === 'pursue') continue;
+      const dx = n.position.x - p.position.x, dz = n.position.z - p.position.z; const d2 = dx * dx + dz * dz; if (d2 > 12 * 12 || Math.cos(Math.atan2(dx, dz) - p.heading) < 0.35) continue;
+      n.gazeAt = p.position; n.gazeHold = 3; n.gazeWeight = 0.9;
+      const ctx = this.context(n.person); if (ctx.wanted > 0) { n.express('surprised', 0.8, 2); continue; }
+      const warmth = n.person.personality.warmth; const chance = 0.3 + warmth * 0.75 + Math.min(0.3, ctx.rel.affinity * 0.06);
+      if (Math.random() > chance) continue;
+      const clip = warmth > 0.5 || ctx.rel.met > 0 ? 'wave' : 'nod'; const line = d2 < 7 * 7 && Math.random() < 0.45 ? GREET_LINES[Math.floor(Math.random() * GREET_LINES.length)] : undefined;
+      n.pendingGesture = { in: 0.25 + Math.random() * 0.8, clip, line }; n.greetCooldown = Math.max(n.greetCooldown, 12); answered++;
+    }
+    return answered;
+  }
+  /** the player has been standing close, facing them: acknowledge it */
+  private greetPlayer(n: Npc) {
+    n.greetCooldown = 30 + Math.random() * 40; const pp = n.person.personality; const ctx = this.context(n.person);
+    if (ctx.wanted > 0) { n.express('surprised', 0.8, 2); n.animator.playUpper('shake-head'); this.bubble(n, 'Keep away from me.', 2.2); return; }
+    const warm = pp.warmth > 0.55; n.animator.playUpper(warm ? (Math.random() < 0.5 ? 'wave' : 'nod') : 'nod'); n.express(warm ? 'smiling' : 'neutral', 0.7, 2.5);
+    n.gazeAt = this.game.player.position; n.gazeHold = 3; n.gazeWeight = 0.9;
+    if (n.vendorKey) { const lines = n.vendorKind === 'food-cart' ? ['Customer! What do you want?', 'Suya, boli, puff-puff — fresh.', 'Welcome, welcome. Press T, let us talk.'] : ['Come and see, I have good price.', 'Customer, welcome! Look around.', 'What are you looking for? Press T.']; this.bubble(n, lines[Math.floor(Math.random() * lines.length)], 2.6); return; }
+    const lines = warm ? [...GREET_LINES, `${ctx.hour < 12 ? 'Good morning' : ctx.hour < 18 ? 'Good afternoon' : 'Good evening'}. Need something?`, 'Hello there. Press T if you want to chat.'] : ['Yes?', 'Can I help you?', 'Hm?', 'You need something?'];
+    this.bubble(n, lines[Math.floor(Math.random() * lines.length)], 2.4);
+  }
   private resnap(n: Npc) { if (!n.route) return; // put the walker back on its sidewalk
     const r = n.route; let best = 0, bd = Infinity; for (const nd of r.profile.nodes) { const d = (nd.x - n.position.x) ** 2 + (nd.z - n.position.z) ** 2; if (d < bd) { bd = d; best = nd.s; } } r.s = best; }
   private switchRoad(n: Npc, prob: number): boolean {

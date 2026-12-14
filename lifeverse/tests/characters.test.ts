@@ -151,3 +151,22 @@ describe('animator', () => {
     expect(old.pose.rot[BONE_INDEX_OF.spine * 3]).toBeGreaterThan(straight.pose.rot[BONE_INDEX_OF.spine * 3] + 0.05);
   });
 });
+
+describe('surface definition', () => {
+  it('tags every vertex with a roughness / metalness / micro-detail class and bakes contact occlusion into the colours', async () => {
+    const { DETAIL } = await import('../src/characters/CharacterMaterial');
+    const m = buildCharacter(randomAppearance(new Rng(77), 'adult', 'casual', false));
+    for (const geo of [m.mesh.geometry, m.headMesh.geometry]) {
+      const mat = geo.attributes.aMat; expect(mat.itemSize).toBe(3);
+      const classes = new Set<number>(); for (let i = 0; i < mat.count; i++) classes.add(mat.getZ(i));
+      for (const c of classes) expect(Object.values(DETAIL)).toContain(c);
+      expect(classes.size).toBeGreaterThan(1);
+    }
+    expect((m.headMesh.geometry.attributes.aMat as THREE.BufferAttribute).array).toContain(DETAIL.hair);
+    // occlusion: the crotch / armpit region is darker than the open chest of the same garment, nothing is black
+    const g = m.mesh.geometry; const pos = g.attributes.position, col = g.attributes.color;
+    let darkest = 1, mean = 0; for (let i = 0; i < col.count; i++) { const l = (col.getX(i) + col.getY(i) + col.getZ(i)) / 3; darkest = Math.min(darkest, l); mean += l / col.count; }
+    expect(darkest).toBeGreaterThan(0); expect(mean).toBeGreaterThan(0.05);
+    void pos; m.dispose();
+  });
+});

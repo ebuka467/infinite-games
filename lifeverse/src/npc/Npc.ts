@@ -8,7 +8,9 @@ import type { Physics } from '../core/Physics';
 import { GROUP_NPC, GROUP_PLAYER, GROUP_VEHICLE, GROUP_WORLD, groups } from '../core/Physics';
 import type { RoadProfile } from '../world/Terrain';
 
-export type NpcState = 'wander' | 'stand' | 'anchored' | 'talk' | 'flee' | 'stunned' | 'down' | 'pursue';
+export type NpcState = 'wander' | 'stand' | 'anchored' | 'talk' | 'flee' | 'stunned' | 'down' | 'pursue' | 'seek' | 'sit';
+/** a bench seat a walker has claimed: where to sit, which way to face, and the key that frees it again */
+export interface Seat { x: number; y: number; z: number; rot: number; key: string; partner?: boolean }
 export interface Route { profile: RoadProfile; s: number; dir: 1 | -1; side: 1 | -1; offset: number }
 
 export class Npc {
@@ -33,6 +35,20 @@ export class Npc {
   crossWait = 0;
   /** currently off the pavement line, heading for the other side / another road */
   crossing = false;
+  /** bench seat this walker is heading for / sitting on */
+  seat: Seat | null = null;
+  /** what the eyes and head follow this frame (the player, a passer-by, a car); null = the clip's own look */
+  gazeAt: THREE.Vector3 | null = null; gazeWeight = 0; gazeHold = 0; private gazeTimer = 0; private gazeOn = false; private gazeTarget = 0;
+  /** seconds until they will greet somebody again */
+  greetCooldown = 5 + Math.random() * 10;
+  /** seconds the player has been standing close by, facing them */
+  playerNear = 0;
+  /** a gesture queued for a moment from now (answering the player's wave with a small delay reads as a reaction, not a reflex) */
+  pendingGesture: { in: number; clip: string; line?: string } | null = null;
+  /** street vendor: the stall they stand behind (NpcManager keeps one person per stall) */
+  vendorKey: string | null = null; vendorKind = '';
+  /** dressed for a run: track top / joggers / runners → they jog instead of strolling */
+  get jogger() { const a = this.person.appearance; const sporty = (k?: string) => !!k && /^(tracktop|tank|jersey|joggers|leggings|runners)/.test(k); return (this.person.age === 'adult' || this.person.age === 'teen') && sporty(a.bottom) && (sporty(a.top) || sporty(a.shoes)); }
   constructor(readonly person: Person, physics: Physics, x: number, y: number, z: number, heading: number) {
     this.model = buildCharacter(person.appearance); this.group.add(this.model.root);
     this.position.set(x, y, z); this.heading = heading; this.group.position.copy(this.position); this.group.rotation.y = heading;
@@ -64,9 +80,21 @@ export class Npc {
   private skipped = 0;
   updateVisual(dt: number, full: boolean) {
     const a = this.animator;
-    if (this.state === 'wander' || this.state === 'flee' || this.state === 'pursue') { if (this.speed > 3.2) a.play('run', 0.2); else if (this.speed > 0.2) { a.play('walk', 0.25); a.params.speed = Math.max(0.6, this.speed / 1.35); } else a.play('idle', 0.3); }
-    const moving = this.state === 'wander' || this.state === 'flee' || this.state === 'pursue';
+    const moving = this.state === 'wander' || this.state === 'flee' || this.state === 'pursue' || this.state === 'seek';
+    if (moving) { if (this.speed > 3.6) a.play('run', 0.2); else if (this.speed > 2.1) a.play('jog', 0.25); else if (this.speed > 0.2) { a.play(this.person.age === 'elder' ? 'walk-slow' : 'walk', 0.25); a.params.speed = Math.max(0.6, this.speed / 1.35); } else a.play('idle', 0.3); }
     a.params.mps = moving ? this.speed / Math.max(0.3, this.model.scale) : undefined;
+    // gaze: a glance at whoever is close, held a moment, then politely away again (talk and flee set their own look)
+    if (this.state !== 'talk') {
+      this.gazeTimer -= dt;
+      if (this.gazeAt) {
+        if (this.gazeTimer <= 0) { this.gazeOn = !this.gazeOn; this.gazeTimer = this.gazeOn ? 1.2 + Math.random() * 2.2 : 1.5 + Math.random() * 4; }
+        const dx = this.gazeAt.x - this.position.x, dz = this.gazeAt.z - this.position.z; const d = Math.hypot(dx, dz) || 1;
+        const rel = Math.atan2(Math.sin(Math.atan2(dx, dz) - this.heading), Math.cos(Math.atan2(dx, dz) - this.heading));
+        const inFront = Math.abs(rel) < 1.35; const want = inFront && (this.gazeOn || this.state === 'sit' || this.state === 'stand') ? this.gazeWeight : 0;
+        this.gazeTarget += (want - this.gazeTarget) * Math.min(1, dt * 4);
+        a.lookYaw = Math.max(-1.1, Math.min(1.1, rel)); a.lookPitch = Math.max(-0.5, Math.min(0.4, Math.atan2(this.gazeAt.y - (this.position.y + this.height * 0.92), d))); a.lookWeight = this.gazeTarget;
+      } else { this.gazeTarget += (0 - this.gazeTarget) * Math.min(1, dt * 3); a.lookWeight = this.gazeTarget; if (this.gazeTarget < 0.02) this.gazeOn = false; }
+    }
     // state → face / posture
     const po = this.basePosture;
     if (this.state === 'flee') { a.setExpression('surprised', 0.9, 0.3); a.posture.stoop = po.stoop + 0.1; }

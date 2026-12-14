@@ -5,7 +5,7 @@
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'jump' | 'crouch' | 'interact' | 'secondary'
   | 'enterVehicle' | 'brake' | 'horn' | 'lights' | 'camera' | 'map' | 'phone' | 'inventory' | 'pause'
-  | 'talk' | 'skip' | 'choice1' | 'choice2' | 'choice3' | 'choice4' | 'pitchUp' | 'pitchDown' | 'liftUp' | 'liftDown' | 'waypointCycle' | 'radio' | 'weapon' | 'attack' | 'aim';
+  | 'talk' | 'skip' | 'choice1' | 'choice2' | 'choice3' | 'choice4' | 'pitchUp' | 'pitchDown' | 'liftUp' | 'liftDown' | 'waypointCycle' | 'radio' | 'weapon' | 'attack' | 'aim' | 'wave';
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
@@ -13,7 +13,7 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   enterVehicle: ['KeyF'], brake: ['Space'], horn: ['KeyH'], lights: ['KeyL'], camera: ['KeyV'], map: ['KeyM'], phone: ['KeyP'],
   inventory: ['KeyI', 'Tab'], pause: ['Escape'], talk: ['KeyT'], skip: ['Enter'], choice1: ['Digit1'], choice2: ['Digit2'], choice3: ['Digit3'], choice4: ['Digit4'],
   pitchUp: ['KeyR'], pitchDown: ['KeyF'], liftUp: ['KeyR'], liftDown: ['KeyG'], waypointCycle: ['KeyN'], radio: ['KeyK'],
-  weapon: ['KeyX'], attack: ['Mouse0'], aim: ['Mouse2']
+  weapon: ['KeyX'], attack: ['Mouse0'], aim: ['Mouse2'], wave: ['KeyG']
 };
 
 export const ACTION_LABELS: Record<Action, string> = {
@@ -22,7 +22,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   camera: 'Change camera', map: 'Atlas map', phone: 'Phone', inventory: 'Inventory', pause: 'Pause menu', talk: 'Talk', skip: 'Skip scene (hold)',
   choice1: 'Choice 1', choice2: 'Choice 2', choice3: 'Choice 3', choice4: 'Choice 4', pitchUp: 'Aircraft pitch up', pitchDown: 'Aircraft pitch down',
   liftUp: 'Forklift raise', liftDown: 'Forklift lower', waypointCycle: 'Cycle waypoint', radio: 'Car radio: next station',
-  weapon: 'Draw / next weapon', attack: 'Attack / fire', aim: 'Aim (hold)'
+  weapon: 'Draw / next weapon', attack: 'Attack / fire', aim: 'Aim (hold)', wave: 'Wave / greet (on foot)'
 };
 
 export interface InputFrame {

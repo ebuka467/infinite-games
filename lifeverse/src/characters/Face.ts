@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { MeshBuilder, W, type MorphSpec } from './MeshBuilder';
-import { CHARACTER_MATERIAL, SURF } from './CharacterMaterial';
+import { CHARACTER_MATERIAL, SURF, type Surf } from './CharacterMaterial';
 import { skull, skullNormal, EYE_TH, EYE_PH, MOUTH_PH, BROW_PH, HALF, type Measure } from './Body';
 import type { Appearance } from './Rig';
 
@@ -66,7 +66,7 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
     fb.color(EYE_WHITE).material(...SURF.eye); fb.setTag(null);
     fb.sphere(f.c.x, f.c.y, f.c.z, R, w0, 12, 8);
     // iris, pupil, highlight (fans that sit on the sphere)
-    const disc = (r: number, depth: number, raise: number, color: string, mat: readonly [number, number], tag: string) => {
+    const disc = (r: number, depth: number, raise: number, color: string, mat: Surf, tag: string) => {
       fb.color(color).material(...mat); fb.setTag(tag, f.s, 0);
       const cz = Math.sqrt(Math.max(0, R * R - r * r)); const ctr = L(f, 0, 0, R + raise); const ci = fb.vertex(ctr.x, ctr.y, ctr.z, w0); const ring: number[] = [];
       for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; const v = L(f, Math.cos(a) * r, Math.sin(a) * r, cz + raise * 0.5 + depth); ring.push(fb.vertex(v.x, v.y, v.z, w0)); }
@@ -111,7 +111,7 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
   const curve = (x: number) => -(x * x) / (hp.w * 1.1); // follow the face curvature
   const lipColor = new THREE.Color(app.lips).lerp(skinC, 0.25);
   /** two-row strip across the mouth; `upward` = row 1 lies above row 0 */
-  const ribbon = (tag: string, rowY: (t: number, u: number) => number, rowZ: (t: number, u: number) => number, color: THREE.Color, mat: readonly [number, number], upward: boolean) => {
+  const ribbon = (tag: string, rowY: (t: number, u: number) => number, rowZ: (t: number, u: number) => number, color: THREE.Color, mat: Surf, upward: boolean) => {
     fb.color(color).material(...mat); const base = fb.count;
     for (let u = 0; u < 2; u++) for (let i = 0; i <= NL; i++) { const t = i / NL; const x = (t - 0.5) * mw; fb.setTag(tag, t, u); fb.vertex(mc.x + x, mc.y + rowY(t, u), mc.z + curve(x) + rowZ(t, u), w0); }
     for (let i = 0; i < NL; i++) { const a = base + i, b = a + 1, c = a + NL + 1, d = c + 1; if (upward) fb.quad(a, b, d, c); else fb.quad(a, c, d, b); }
@@ -119,7 +119,7 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
   const full = (t: number) => Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
   const bow = (t: number) => 0.0012 * Math.max(0, 1 - Math.abs(4 * (t - 0.5))) ; // cupid's bow dip at the centre
   ribbon('mouthIn', (_t, u) => (u === 0 ? 0.0045 : -0.0045), () => -0.0045, new THREE.Color('#3a1418'), SURF.lips, false);
-  ribbon('teeth', (_t, u) => (u === 0 ? 0.004 : -0.0004), () => -0.0025, new THREE.Color('#efece3'), [0.3, 0] as const, false);
+  ribbon('teeth', (_t, u) => (u === 0 ? 0.004 : -0.0004), () => -0.0025, new THREE.Color('#efece3'), [0.3, 0, 0] as const, false);
   ribbon('lipU', (t, u) => (u === 0 ? 0 : 0.0065 * full(t) + 0.0012 - bow(t)), (t, u) => (u === 0 ? 0.0032 * full(t) : 0.0012 * full(t)), lipColor, SURF.lips, true);
   ribbon('lipL', (t, u) => (u === 0 ? -0.0002 : -(0.0078 * full(t) + 0.0012)), (t, u) => (u === 0 ? 0.0034 * full(t) : 0.0008 * full(t)), lipColor.clone().multiplyScalar(1.06), SURF.lips, false);
 

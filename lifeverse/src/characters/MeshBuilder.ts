@@ -28,13 +28,16 @@ export class MeshBuilder {
   /** per-vertex semantic tags (face morphs); parallel to vertices when used */
   tags: (MorphSpec | null)[] = [];
   private hasNormal: boolean[] = [];
-  private r = 1; private g = 1; private b = 1; private rough = 0.85; private metal = 0;
+  private r = 1; private g = 1; private b = 1; private rough = 0.85; private metal = 0; private detail = 0;
+  /** bake contact occlusion into the vertex colours on build (see bakeOcclusion) */
+  occlusion = false;
   private patId = 0; private patScale = 1; private r2 = 1; private g2 = 1; private b2 = 1;
   private tag: MorphSpec | null = null;
   get count() { return this.pos.length / 3; }
 
   color(c: string | number | THREE.Color, shade = 1) { _c.set(c as THREE.ColorRepresentation); if (shade !== 1) _c.multiplyScalar(shade); this.r = _c.r; this.g = _c.g; this.b = _c.b; return this; }
-  material(rough: number, metal = 0) { this.rough = rough; this.metal = metal; return this; }
+  /** surface response for the vertices that follow: roughness, metalness and the micro-detail class the shader shades with (CharacterMaterial.DETAIL) */
+  material(rough: number, metal = 0, detail = 0) { this.rough = rough; this.metal = metal; this.detail = detail; return this; }
   setTag(tag: string | null, t = 0, u = 0) { this.tag = tag ? { tag, t, u } : null; return this; }
   /** fabric pattern for the vertices that follow: layer index into the pattern texture (0 = plain), its second colour and a repeat scale */
   pattern(id = 0, color2: string | number | THREE.Color = '#ffffff', scale = 1) { this.patId = id; this.patScale = scale; _c.set(color2 as THREE.ColorRepresentation); this.r2 = _c.r; this.g2 = _c.g; this.b2 = _c.b; return this; }
@@ -42,7 +45,7 @@ export class MeshBuilder {
   vertex(x: number, y: number, z: number, w: Weights, nx = 0, ny = 0, nz = 0): number {
     const i = this.count;
     this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.hasNormal.push(nx !== 0 || ny !== 0 || nz !== 0);
-    this.col.push(this.r, this.g, this.b); this.mat.push(this.rough, this.metal); this.pat.push(this.patId, this.patScale); this.col2.push(this.r2, this.g2, this.b2);
+    this.col.push(this.r, this.g, this.b); this.mat.push(this.rough, this.metal, this.detail); this.pat.push(this.patId, this.patScale); this.col2.push(this.r2, this.g2, this.b2);
     let sum = 0; for (let k = 1; k < w.length; k += 2) sum += w[k]; if (sum <= 0) sum = 1;
     for (let k = 0; k < 4; k++) { const has = k * 2 < w.length; this.si.push(has ? w[k * 2] : 0); this.sw.push(has ? w[k * 2 + 1] / sum : 0); }
     this.tags.push(this.tag);
@@ -101,8 +104,8 @@ export class MeshBuilder {
   build(morphs?: Record<string, (spec: MorphSpec, x: number, y: number, z: number, out: THREE.Vector3) => void>): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array(this.pos); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3));
-    g.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(this.mat), 2));
+    const col = new Float32Array(this.col); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new Float32Array(this.mat); g.setAttribute('aMat', new THREE.BufferAttribute(mat, 3));
     g.setAttribute('aPat', new THREE.BufferAttribute(new Float32Array(this.pat), 2));
     g.setAttribute('aCol2', new THREE.BufferAttribute(new Float32Array(this.col2), 3));
     g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(this.si), 4));
@@ -118,6 +121,7 @@ export class MeshBuilder {
     }
     for (let v = 0; v < cnt; v++) { if (this.hasNormal[v]) continue; const x = acc[v * 3], y = acc[v * 3 + 1], z = acc[v * 3 + 2]; const l = Math.hypot(x, y, z) || 1; n[v * 3] = x / l; n[v * 3 + 1] = y / l; n[v * 3 + 2] = z / l; }
     g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+    if (this.occlusion) bakeOcclusion(pos, n, col, mat);
     if (morphs) {
       const names = Object.keys(morphs); const out = new THREE.Vector3(); g.morphAttributes.position = []; g.morphTargetsRelative = true;
       const dict: Record<string, number> = {};
@@ -130,5 +134,48 @@ export class MeshBuilder {
     }
     g.computeBoundingSphere();
     return g;
+  }
+}
+
+/**
+ * Contact occlusion baked into the vertex colours: a vertex is darkened by every surface point that sits in front of
+ * it (above its tangent plane) within `R`, weighted by how squarely it faces it and how close it is. Convex skin never
+ * shades itself; the armpit, the crotch, the inside of the elbow, the neck under the chin and the jaw, the hair line,
+ * the inside of a collar or a hem and the gaps between fingers all pick up the soft darkening that gives a low-poly
+ * character its definition. Eyes, glass and metal (detail class 0) are left untouched. A uniform grid keeps it linear.
+ */
+function bakeOcclusion(pos: Float32Array, nor: Float32Array, col: Float32Array, mat: Float32Array, R = 0.05, strength = 0.05, floor = 0.6) {
+  const cnt = pos.length / 3; if (cnt < 2) return; const inv = 1 / R; const R2 = R * R; const MIN_COS = 0.3;
+  // dense cell grid over the bounding box (counting sort → the vertices of a cell are a contiguous run of `order`)
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let v = 0; v < cnt; v++) { const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  const nx = Math.floor((x1 - x0) * inv) + 1, ny = Math.floor((y1 - y0) * inv) + 1, nz = Math.floor((z1 - z0) * inv) + 1;
+  if (!Number.isFinite(nx * ny * nz) || nx * ny * nz > 4_000_000) return;
+  const cellOf = new Int32Array(cnt); const start = new Int32Array(nx * ny * nz + 1);
+  for (let v = 0; v < cnt; v++) { const c = (Math.floor((pos[v * 3] - x0) * inv) * ny + Math.floor((pos[v * 3 + 1] - y0) * inv)) * nz + Math.floor((pos[v * 3 + 2] - z0) * inv); cellOf[v] = c; start[c + 1]++; }
+  for (let c = 0; c < nx * ny * nz; c++) start[c + 1] += start[c];
+  const order = new Int32Array(cnt); const fill = start.slice(0, -1);
+  for (let v = 0; v < cnt; v++) order[fill[cellOf[v]]++] = v;
+  // every unordered pair within R is visited once and shades both ends
+  const occ = new Float32Array(cnt);
+  for (let v = 0; v < cnt; v++) {
+    const px = pos[v * 3], py = pos[v * 3 + 1], pz = pos[v * 3 + 2]; const vx = nor[v * 3], vy = nor[v * 3 + 1], vz = nor[v * 3 + 2];
+    const cx = Math.floor((px - x0) * inv), cy = Math.floor((py - y0) * inv), cz = Math.floor((pz - z0) * inv);
+    for (let ix = Math.max(0, cx - 1); ix <= Math.min(nx - 1, cx + 1); ix++) for (let iy = Math.max(0, cy - 1); iy <= Math.min(ny - 1, cy + 1); iy++) {
+      const rowBase = (ix * ny + iy) * nz; const za = Math.max(0, cz - 1), zb = Math.min(nz - 1, cz + 1);
+      for (let i = start[rowBase + za], end = start[rowBase + zb + 1]; i < end; i++) {
+        const u = order[i]; if (u <= v) continue;
+        const ox = pos[u * 3] - px, oy = pos[u * 3 + 1] - py, oz = pos[u * 3 + 2] - pz; const d2 = ox * ox + oy * oy + oz * oz;
+        if (d2 > R2 || d2 < 1e-8) continue;
+        const d = Math.sqrt(d2); const w = 1 - d * inv;
+        const cv = (ox * vx + oy * vy + oz * vz) / d; if (cv > MIN_COS) occ[v] += (cv - MIN_COS) * w; // u sits above v's surface
+        const cu = -(ox * nor[u * 3] + oy * nor[u * 3 + 1] + oz * nor[u * 3 + 2]) / d; if (cu > MIN_COS) occ[u] += (cu - MIN_COS) * w; // and v above u's
+      }
+    }
+  }
+  for (let v = 0; v < cnt; v++) {
+    if (occ[v] <= 0 || mat[v * 3 + 2] < 0.5) continue; // eyes, glass and metal keep their colour
+    const ao = Math.max(floor, 1 - occ[v] * strength);
+    col[v * 3] *= ao; col[v * 3 + 1] *= ao; col[v * 3 + 2] *= ao;
   }
 }

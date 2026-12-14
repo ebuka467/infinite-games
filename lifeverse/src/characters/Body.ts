@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { MeshBuilder, W, type Weights, type Ring } from './MeshBuilder';
-import { SURF } from './CharacterMaterial';
+import { SURF, type Surf } from './CharacterMaterial';
 import { JOINT, BONE_INDEX_OF, FINGER_LAYOUT, type Appearance, type BoneName, type HeadShape } from './Rig';
 
 export const HALF = Math.PI / 2;
@@ -91,10 +91,10 @@ export function beardMask(th: number, ph: number, full = false) {
 export const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /* ───────────────────────── tube helper ───────────────────────── */
-export interface RingSpec { c: [number, number, number]; rx: number; rz?: number; w: Weights | ((a: number, x: number, z: number) => Weights); shape?: (a: number) => [number, number, number]; axis?: THREE.Vector3; color?: string; mat?: readonly [number, number]; tilt?: number; /** per-vertex colour by ring angle (0 = front, +π/2 = +x) */ colorAt?: (a: number) => string | THREE.Color }
+export interface RingSpec { c: [number, number, number]; rx: number; rz?: number; w: Weights | ((a: number, x: number, z: number) => Weights); shape?: (a: number) => [number, number, number]; axis?: THREE.Vector3; color?: string; mat?: Surf; tilt?: number; /** per-vertex colour by ring angle (0 = front, +π/2 = +x) */ colorAt?: (a: number) => string | THREE.Color }
 const UP = new THREE.Vector3(0, 1, 0); const _q = new THREE.Quaternion(); const _v = new THREE.Vector3();
 export function makeRing(mb: MeshBuilder, s: RingSpec, seg: number): Ring {
-  if (s.color) mb.color(s.color); if (s.mat) mb.material(s.mat[0], s.mat[1]);
+  if (s.color) mb.color(s.color); if (s.mat) mb.material(...s.mat);
   if (!s.axis && !s.colorAt) return mb.ring(s.c, s.rx, s.rz ?? s.rx, seg, s.w, { shape: s.shape, tilt: s.tilt });
   if (s.axis) _q.setFromUnitVectors(UP, s.axis); else _q.identity();
   const idx: number[] = []; const rz = s.rz ?? s.rx;
@@ -117,8 +117,8 @@ export function tube(mb: MeshBuilder, specs: RingSpec[], seg = SEG, o: { capStar
     mb.connect(a, b, d > 0);
   }
   const wOf = (s: RingSpec) => (typeof s.w === 'function' ? s.w(0, 0, 1) : s.w);
-  if (o.capStart !== undefined) { const s = specs[0]; if (s.color) mb.color(s.color); if (s.mat) mb.material(s.mat[0], s.mat[1]); capAlong(mb, rings[0], s.axis ?? UP, wOf(s), -prog as 1 | -1, o.capStart); }
-  if (o.capEnd !== undefined) { const s = specs[specs.length - 1]; if (s.color) mb.color(s.color); if (s.mat) mb.material(s.mat[0], s.mat[1]); capAlong(mb, rings[rings.length - 1], s.axis ?? UP, wOf(s), prog as 1 | -1, o.capEnd); }
+  if (o.capStart !== undefined) { const s = specs[0]; if (s.color) mb.color(s.color); if (s.mat) mb.material(...s.mat); capAlong(mb, rings[0], s.axis ?? UP, wOf(s), -prog as 1 | -1, o.capStart); }
+  if (o.capEnd !== undefined) { const s = specs[specs.length - 1]; if (s.color) mb.color(s.color); if (s.mat) mb.material(...s.mat); capAlong(mb, rings[rings.length - 1], s.axis ?? UP, wOf(s), prog as 1 | -1, o.capEnd); }
   const lip = (i: number, inset: number, atEnd: boolean) => {
     const s = specs[i]; const a = s.axis ?? UP; const back = (atEnd ? -prog : prog) * 0.003;
     const ls: RingSpec = { ...s, c: [s.c[0] + a.x * back, s.c[1] + a.y * back, s.c[2] + a.z * back], rx: Math.max(0.002, s.rx - inset), rz: Math.max(0.002, (s.rz ?? s.rx) - inset), colorAt: undefined };
@@ -181,7 +181,7 @@ export function torsoWeights(y: number, x: number): Weights {
   return [chest, 1];
 }
 /** ring spec for a torso level with an outward offset (0 = skin) */
-export function torsoRing(m: Measure, y: number, off = 0, color?: string, mat?: readonly [number, number], extra?: (a: number) => [number, number, number]): RingSpec {
+export function torsoRing(m: Measure, y: number, off = 0, color?: string, mat?: Surf, extra?: (a: number) => [number, number, number]): RingSpec {
   const L = torsoLevel(m, y);
   const shape = (a: number): [number, number, number] => {
     const f = Math.max(0, Math.cos(a)); const bk = Math.max(0, -Math.cos(a));
@@ -324,6 +324,7 @@ function buildSkull(hb: MeshBuilder, app: Appearance, m: Measure) {
   const hp = m.head; const H = JOINT.head; const head = B('head'), neck = B('neck');
   const skinC = new THREE.Color(app.skin); const hairC = new THREE.Color(app.hairColor); const stubble = app.facialHair === 'stubble' && (app.age === 'adult' || age_ok(app));
   const freckleC = skinC.clone().multiply(new THREE.Color(0.8, 0.68, 0.6)).lerp(new THREE.Color('#7a4a2e'), 0.15);
+  const flushC = skinC.clone().multiply(new THREE.Color(1.06, 0.86, 0.84));
   const TH = 24, PH = 17; const p = new THREE.Vector3(); const base = hb.count;
   hb.material(...SURF.skin);
   for (let j = 1; j < PH; j++) {
@@ -334,7 +335,7 @@ function buildSkull(hb: MeshBuilder, app: Appearance, m: Measure) {
       const col = skinC.clone().lerp(hairC, tint);
       // freckles: the grid is too coarse for speckles, so a warm sun-kissed band across the cheeks and nose bridge
       if (app.freckles) { const front = Math.max(0, Math.cos(th)); const fk = 0.16 * front * Math.exp(-(((ph + 0.28) / 0.2) ** 2)) * (0.5 + 0.5 * Math.min(1, Math.abs(Math.sin(th)) * 2.2)); col.lerp(freckleC, fk); }
-      hb.color(col);
+      hb.color(faceShade(col, th, ph, flushC));
       const w: Weights = ph < -1.1 ? W(head, 0.85, neck, 0.15) : W(head);
       hb.vertex(H.x + p.x, H.y + p.y, H.z + p.z, w);
     }
@@ -346,6 +347,7 @@ function buildSkull(hb: MeshBuilder, app: Appearance, m: Measure) {
   skull(hp, 0, HALF - 0.001, p); const top = hb.vertex(H.x, H.y + p.y, H.z, W(head)); const last = base + (PH - 2) * TH;
   for (let i = 0; i < TH; i++) hb.tri(top, last + i, last + (i + 1) % TH);
   // nose: lofted half-buried rings from the bridge to the tip, nostril flare, then the underside
+  hb.color(skinC.clone().lerp(flushC, 0.35));
   const n = m.nose; const N = new THREE.Vector3(); const specs: RingSpec[] = [];
   const nosePt = (ph: number, out: number, dy = 0) => { skull(hp, 0, ph, p); skullNormal(hp, 0, ph, N); return [H.x, H.y + p.y + dy, H.z + p.z + N.z * out] as [number, number, number]; };
   const steps = [[0.0, 0.003, 0.01, 0.006], [-0.1, 0.007, 0.011, 0.008], [-0.22, 0.013, 0.012, 0.01], [-0.32, 0.019, 0.015, 0.012], [-0.4, 0.023, 0.02, 0.014], [-0.46, 0.02, 0.021, 0.012], [-0.5, 0.009, 0.016, 0.006]];
@@ -361,6 +363,25 @@ function buildSkull(hb: MeshBuilder, app: Appearance, m: Measure) {
   if (app.facialHair && app.facialHair !== 'none' && app.facialHair !== 'stubble' && age_ok(app)) buildFacialHair(hb, app, m);
 }
 const age_ok = (app: Appearance) => app.age === 'adult' || app.age === 'elder';
+const gauss = (x: number, s: number) => Math.exp(-(x * x) / (s * s));
+/**
+ * The shading a character artist bakes into a face so it reads at a glance: the eye sockets recede, the hollows under
+ * the cheekbones and the temples darken a touch, the underside of the jaw and chin fall into shadow, the cheeks warm
+ * up and the brow / nose bridge catch a little more light. `th` is the azimuth (0 = front), `ph` the elevation.
+ */
+function faceShade(col: THREE.Color, th: number, ph: number, flush: THREE.Color): THREE.Color {
+  const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))); const front = Math.max(0, Math.cos(th));
+  const socket = gauss(a - EYE_TH, 0.3) * gauss(ph - EYE_PH - 0.02, 0.16);
+  const cheekHollow = gauss(a - 0.85, 0.3) * gauss(ph + 0.36, 0.14);
+  const temple = gauss(a - 1.25, 0.25) * gauss(ph - 0.3, 0.2);
+  const jaw = smooth(-0.7, -1.25, ph);
+  const browLight = front * gauss(ph - 0.3, 0.22) * (1 - socket);
+  const shade = 1 - 0.15 * socket - 0.07 * cheekHollow - 0.06 * temple - 0.22 * jaw + 0.04 * browLight;
+  col.multiplyScalar(Math.max(0.5, shade));
+  const flushW = 0.14 * gauss(a - 0.52, 0.28) * gauss(ph + 0.3, 0.17);
+  if (flushW > 0.002) col.lerp(flush, flushW);
+  return col;
+}
 
 /**
  * Moustache / goatee / beard / full beard: a shell lofted a few millimetres off the skull wherever the style's

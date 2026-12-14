@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { MeshBuilder, W, type Weights } from './MeshBuilder';
-import { SURF } from './CharacterMaterial';
+import { SURF, type Surf } from './CharacterMaterial';
 import { box, taperedBox, cylinder, cone, sphere, merge, withColor, facet } from '../render/Geo';
 import { itemById, type ClothingItem } from './Wardrobe';
 import { patternIndex } from './Patterns';
@@ -37,7 +37,7 @@ const LEVELS = [0.86, 0.9, 0.98, 1.04, 1.1, 1.17, 1.24, 1.31, 1.37, 1.43, 1.455,
 const TUCKED = new Set(['shirt', 'polo', 'police', 'pilot', 'farm', 'school', 'blouse', 'checkshirt']);
 export const isTucked = (design: string | undefined) => !!design && TUCKED.has(design);
 
-interface TopOpts { hem: number; off: number; mat: readonly [number, number]; neck: 'crew' | 'v' | 'open' | 'high'; yoke?: number; openColor?: string; openDepth?: number; stripeEvery?: number; stripeColor?: string; print?: boolean; printColor?: string; reflect?: string; buttons?: boolean; buttonColor?: string }
+interface TopOpts { hem: number; off: number; mat: Surf; neck: 'crew' | 'v' | 'open' | 'high'; yoke?: number; openColor?: string; openDepth?: number; stripeEvery?: number; stripeColor?: string; print?: boolean; printColor?: string; reflect?: string; buttons?: boolean; buttonColor?: string }
 /** torso garment from the hem up to the neck base (open at both ends) */
 function torsoGarment(mb: MeshBuilder, m: Measure, color: string, o: TopOpts) {
   mb.color(color).material(...o.mat);
@@ -67,7 +67,7 @@ function torsoGarment(mb: MeshBuilder, m: Measure, color: string, o: TopOpts) {
   if (o.buttons) buttons(mb, m, o.neck === 'open' ? 1.22 : 1.42, 0.96, o.buttonColor ?? shade(color, 0.6), o.off + 0.004);
 }
 /** sleeve over the arm from the shoulder to `to` (0..1 of the arm), with a hem lip */
-function sleeve(mb: MeshBuilder, m: Measure, side: 'L' | 'R', to: number, off: number, color: string, mat: readonly [number, number], stripe?: string, cuff?: string) {
+function sleeve(mb: MeshBuilder, m: Measure, side: 'L' | 'R', to: number, off: number, color: string, mat: Surf, stripe?: string, cuff?: string) {
   mb.color(color).material(...mat);
   const specs = armSpecs(m, side, off, 0, to); const last = specs[specs.length - 1];
   const s = side === 'L' ? 1 : -1;
@@ -76,7 +76,7 @@ function sleeve(mb: MeshBuilder, m: Measure, side: 'L' | 'R', to: number, off: n
   tube(mb, [...specs, hem], 12, { capStart: 0.006 + off * 0.5, lipEnd: Math.min(0.008, off + 0.002) });
   if (cuff) { const c0 = specs[specs.length - 2]; tube(mb, [{ ...c0, rx: c0.rx + 0.004, rz: (c0.rz ?? c0.rx) + 0.004, color: cuff, colorAt: undefined }, { ...hem, rx: hem.rx + 0.004, rz: (hem.rz ?? hem.rx) + 0.004, color: cuff }], 12); }
 }
-function collar(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], flaps: boolean, off = 0.012) {
+function collar(mb: MeshBuilder, m: Measure, color: string, mat: Surf, flaps: boolean, off = 0.012) {
   const neck = B('neck'), chest = B('chest'); mb.color(color).material(...mat);
   const r = m.neckR + off; const w = W(chest, 0.5, neck, 0.5);
   tube(mb, [{ c: [0, 1.48, -0.006], rx: r * 1.4, rz: r * 1.28, w }, { c: [0, 1.495, -0.007], rx: r * 1.22, rz: r * 1.14, w }, { c: [0, 1.525, -0.008], rx: r * 1.24, rz: r * 1.16, w }, { c: [0, 1.535, -0.008], rx: r * 1.1, rz: r * 1.03, w }], 12);
@@ -100,7 +100,7 @@ function hood(mb: MeshBuilder, color: string) {
   mb.sphere(0, 1.495, -0.1, 0.085, w, 10, 6, 1.35, 0.62, 0.85);
   mb.color(shade(color, 0.85)); mb.sphere(0, 1.49, -0.035, 0.06, w, 8, 4, 1.6, 0.3, 1.0);
 }
-function lapels(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], off: number) {
+function lapels(mb: MeshBuilder, m: Measure, color: string, mat: Surf, off: number) {
   mb.color(color).material(...mat); const w = W(B('chest'));
   for (const s of [-1, 1]) {
     const zt = torsoLevel(m, 1.49).zOff + torsoLevel(m, 1.49).rz + off, zm = torsoLevel(m, 1.36).zOff + torsoLevel(m, 1.36).rz + off, zb = torsoLevel(m, 1.25).zOff + torsoLevel(m, 1.25).rz + off;
@@ -155,7 +155,7 @@ function robeWeights(y: number, x: number): Weights {
 /** agbada outer robe: two flat panels (front and back) hang from the shoulders to below the knee, wrap the torso and meet at the
  *  open sides; the wide sleeves are folded back over the shoulders in a thick roll with a flap that hangs down the upper arm, so the
  *  silhouette is broad at the shoulders and falls in soft vertical folds instead of standing out like a box */
-function agbadaRobe(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], thick: number) {
+function agbadaRobe(mb: MeshBuilder, m: Measure, color: string, mat: Surf, thick: number) {
   const ROWS = 14, COLS = 10; const yTop = 1.485, yHem = 0.42; const fold = shade(color, 0.93);
   const shoulder = m.shoulderRx * 1.05;
   const halfW = (y: number) => (y > 1.42 ? shoulder + 0.01 + (1.485 - y) * 1.4 : Math.min(0.36, shoulder + 0.1 + (1.42 - y) * 0.11));
@@ -230,7 +230,7 @@ function buildTop(mb: MeshBuilder, top: ClothingItem, app: Appearance, m: Measur
 }
 
 /* ───────────────────────── bottoms ───────────────────────── */
-function skirt(mb: MeshBuilder, m: Measure, color: string, mat: readonly [number, number], hemY: number, flare: number, off: number, top = 1.0) {
+function skirt(mb: MeshBuilder, m: Measure, color: string, mat: Surf, hemY: number, flare: number, off: number, top = 1.0) {
   mb.color(color).material(...mat);
   const specs: RingSpec[] = top >= 1.0 ? [torsoRing(m, 1.0, off, color, mat), torsoRing(m, 0.95, off, color, mat), torsoRing(m, 0.9, off + 0.002, color, mat)] : [torsoRing(m, top + 0.01, off, color, mat), torsoRing(m, top, off + 0.002, color, mat)];
   const L = torsoLevel(m, 0.9); const n = hemY < 0.5 ? 7 : 5; const y0 = Math.min(0.88, top - 0.01);
@@ -311,7 +311,7 @@ function buildShoes(mb: MeshBuilder, shoes: ClothingItem | undefined, app: Appea
 
 /* ───────────────────────── hats ───────────────────────── */
 function buildHat(hb: MeshBuilder, hat: ClothingItem, m: Measure) {
-  const hp = m.head; const w = hp.w, h = hp.h + 0.014, d = hp.d; const c = hat.primary, s = hat.secondary; let g: THREE.BufferGeometry | null = null; let mat: readonly [number, number] = SURF.cloth;
+  const hp = m.head; const w = hp.w, h = hp.h + 0.014, d = hp.d; const c = hat.primary, s = hat.secondary; let g: THREE.BufferGeometry | null = null; let mat: Surf = SURF.cloth;
   switch (hat.hatShape) {
     case 'cap': g = merge([sphere(w * 0.56, 1, c, 0, h - 0.06, -0.005, 1.05, 0.85, 1.05), box(w * 0.9, 0.012, 0.09, s).translate(0, h - 0.055, d / 2 + 0.04)]); break;
     case 'beanie': g = merge([sphere(w * 0.6, 1, c, 0, h - 0.055, -0.005, 1.02, 1.0, 1.02), cylinder(w * 0.6, w * 0.6, 0.035, 12, shade(c, 0.85), 0, h - 0.085, -0.005), sphere(0.028, 0, s, 0, h + 0.05, -0.005)]); mat = SURF.knit; break;
@@ -368,7 +368,7 @@ function buildGlasses(hb: MeshBuilder, gl: ClothingItem, m: Measure) {
 
 /* ───────────────────────── accessories ───────────────────────── */
 function buildAccessory(mb: MeshBuilder, hb: MeshBuilder, acc: ClothingItem, m: Measure) {
-  const c = acc.primary, s = acc.secondary; const bw = (v: number) => v * m.build; let g: THREE.BufferGeometry | null = null; let bone: Parameters<typeof B>[0] = 'chest'; let mat: readonly [number, number] = SURF.cloth; let target = mb;
+  const c = acc.primary, s = acc.secondary; const bw = (v: number) => v * m.build; let g: THREE.BufferGeometry | null = null; let bone: Parameters<typeof B>[0] = 'chest'; let mat: Surf = SURF.cloth; let target = mb;
   const hp = m.head;
   switch (acc.accessoryShape) {
     case 'backpack': g = merge([sphere(0.01, 0, c), box(bw(0.26), 0.32, 0.12, c).translate(0, 0.1, -bw(0.2)), box(bw(0.2), 0.1, 0.06, s).translate(0, 0.02, -bw(0.27)), box(0.035, 0.3, 0.02, s).translate(bw(0.1), 0.12, -bw(0.1)), box(0.035, 0.3, 0.02, s).translate(-bw(0.1), 0.12, -bw(0.1))]); break;

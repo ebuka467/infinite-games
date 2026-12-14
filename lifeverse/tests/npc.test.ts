@@ -114,3 +114,70 @@ describe('crowd behaviour', () => {
   }, 150000);
 });
 
+
+describe('street life', () => {
+  it('walkers claim a free bench seat, walk over, sit facing the road and get up again; neighbours greet each other and the player', async () => {
+    const h = await createHeadlessGame({ hour: 12 }); const g = h.game;
+    await settle(h, 50, 60);
+    const npcs = g.getSystem<NpcManager>('npcs')!; const props = g.getSystem<import('../src/world/Props').PropSystem>('props')!;
+    for (let i = 0; i < 8 && npcs.npcs.filter((n) => !n.interior).length < 4; i++) await settle(h, 50, 30);
+    // a walker next to a bench (the player comes along: walkers further than 150 m from the focus are recycled)
+    const benches = props.near(g.player.position.x, g.player.position.z, 400).filter((s) => s.kind === 'bench' || s.kind === 'bench-concrete');
+    expect(benches.length).toBeGreaterThan(0);
+    benches.sort((a, c) => Math.hypot(a.x - g.player.position.x, a.z - g.player.position.z) - Math.hypot(c.x - g.player.position.x, c.z - g.player.position.z));
+    const b = benches[0];
+    g.player.teleport(b.x + Math.sin(b.rot) * 8, g.terrain.groundAt(b.x + Math.sin(b.rot) * 8, b.z + Math.cos(b.rot) * 8) + 0.3, b.z + Math.cos(b.rot) * 8, b.rot + Math.PI);
+    for (let i = 0; i < 10 && npcs.npcs.filter((n) => !n.interior && n.route && !n.leader && n.state === 'wander').length < 3; i++) await settle(h, 50, 30);
+    const w = npcs.npcs.find((n) => !n.interior && n.route && !n.leader && n.state === 'wander')!; expect(w).toBeTruthy();
+    const gy = g.terrain.groundAt(b.x + Math.sin(b.rot) * 3, b.z + Math.cos(b.rot) * 3);
+    w.position.set(b.x + Math.sin(b.rot) * 3, gy, b.z + Math.cos(b.rot) * 3); w.stateTimer = 1e9;
+    expect(npcs.trySit(w)).toBe(true); expect(w.state).toBe('seek'); expect(w.seat).toBeTruthy();
+    expect(npcs.trySit(w)).toBe(false); // already has a seat
+    let biggest = 0;
+    for (let f = 0; f < 60 * 12 && (w.state as string) !== 'sit'; f++) { const px = w.position.x, pz = w.position.z; h.tick(1 / 60); biggest = Math.max(biggest, Math.hypot(w.position.x - px, w.position.z - pz)); }
+    expect(w.state).toBe('sit'); expect(biggest).toBeLessThan(0.2);
+    expect(Math.hypot(w.position.x - b.x, w.position.z - b.z)).toBeLessThan(0.6); // on the bench
+    expect(Math.abs(Math.atan2(Math.sin(w.heading - b.rot), Math.cos(w.heading - b.rot)))).toBeLessThan(0.05); // facing the way the bench faces
+    for (let f = 0; f < 60; f++) h.tick(1 / 60);
+    expect(['sit', 'sit-talk', 'sit-down']).toContain(w.animator.target);
+    expect(npcs.stats.sits).toBeGreaterThan(0);
+    // the second seat is still free for somebody else, the first is not
+    const other = npcs.npcs.find((n) => n !== w && !n.interior && n.route && !n.leader && n.state === 'wander')!;
+    if (other) {
+      other.position.copy(w.position); other.stateTimer = 1e9; const benchKey = w.seat!.key.split(':')[0];
+      if (npcs.trySit(other)) expect(other.seat!.key).not.toBe(w.seat!.key);
+      else expect(npcs.npcs.some((n) => n !== w && n.seat?.key.startsWith(benchKey))).toBe(true); // somebody else already took it
+    }
+    // time's up: they stand, free the seat and head back to the pavement
+    w.stateTimer = 0.01; for (let f = 0; f < 60 * 3; f++) h.tick(1 / 60);
+    expect(w.seat).toBeNull(); expect(['stand', 'wander']).toContain(w.state);
+    // the player stops in front of a walker: they look at them, then nod or wave and say something
+    const t = npcs.npcs.find((n) => n !== w && n !== other && !n.interior && n.route && n.state === 'wander')!; expect(t).toBeTruthy();
+    t.stateTimer = 1e9; t.state = 'stand'; t.greetCooldown = 0; t.speed = 0;
+    const fx = Math.sin(t.heading), fz = Math.cos(t.heading);
+    g.player.teleport(t.position.x + fx * 1.6, t.position.y, t.position.z + fz * 1.6, t.heading + Math.PI);
+    const bubbles = () => document.querySelectorAll('.npc-bubble, .bubble, [class*=bubble]').length;
+    const before = bubbles();
+    for (let f = 0; f < 60 * 2.5; f++) h.tick(1 / 60);
+    expect(t.animator.lookWeight).toBeGreaterThan(0.15); // eye contact
+    expect(t.greetCooldown).toBeGreaterThan(10); // greeted
+    expect(bubbles()).toBeGreaterThanOrEqual(before);
+    // the player waves (G): a warm neighbour in front waves back after a beat
+    t.person.personality.warmth = 0.95; t.greetCooldown = 0;
+    expect(npcs.playerWave()).toBeGreaterThan(0); expect(t.pendingGesture).toBeTruthy();
+    for (let f = 0; f < 90; f++) h.tick(1 / 60);
+    expect(t.pendingGesture).toBeNull();
+    // street vendors: a food cart or market stall near the player gets somebody behind it
+    const stalls = props.near(g.player.position.x, g.player.position.z, 2000).filter((s) => s.kind === 'food-cart' || s.kind === 'market-stall');
+    if (stalls.length) {
+      const st = stalls[0]; g.player.teleport(st.x + Math.sin(st.rot) * 6, g.terrain.groundAt(st.x + Math.sin(st.rot) * 6, st.z + Math.cos(st.rot) * 6) + 0.3, st.z + Math.cos(st.rot) * 6, st.rot + Math.PI);
+      for (let i = 0; i < 6 && !npcs.npcs.some((n) => n.vendorKey); i++) await settle(h, 50, 40);
+      const vendor = npcs.npcs.find((n) => n.vendorKey)!; expect(vendor).toBeTruthy();
+      expect(vendor.state).toBe('anchored'); expect(vendor.interior).toBe(false);
+      expect(Math.hypot(vendor.position.x - st.x, vendor.position.z - st.z)).toBeLessThan(2.2); // right behind the stall
+      expect(Math.cos(vendor.heading - st.rot)).toBeGreaterThan(0.99); // facing the customers
+      expect(vendor.animator.target).toBe('cashier');
+    }
+    h.dispose();
+  }, 150000);
+});

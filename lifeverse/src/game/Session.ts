@@ -63,7 +63,7 @@ export async function bootstrapSession(game: Game, boot: HTMLElement, setStatus:
   const session = wireSession(game, save, choice.kind !== 'new');
   boot.classList.add('fade'); setTimeout(() => boot.remove(), 700);
   game.start();
-  if (choice.kind === 'new') { events.emit('ui:toast', { text: `Welcome to Sunset Bay, ${save.player.name}. Your flat is right here — press E on things to use them.`, kind: 'good' }); session.persist(0, true); }
+  if (choice.kind === 'new') { events.emit('ui:toast', { text: `Welcome to Sunset Bay, ${save.player.name}. Your flat is right here — press E on things to use them, T to talk to people and G to wave.`, kind: 'good' }); session.persist(0, true); }
   return session;
 }
 

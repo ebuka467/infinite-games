@@ -1,8 +1,9 @@
 /** One materialised resident: skinned model, animator, kinematic capsule and a tiny behaviour state. */
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { buildCharacter, type CharacterModel, AGE_SCALE } from '../characters/Rig';
-import { Animator, applyPose, POSTURES, type Posture } from '../characters/Animations';
+import { type CharacterModel, AGE_SCALE } from '../characters/Rig';
+import { buildBody, bodyUpgradable } from '../characters/Packs';
+import { Animator, poseModel, POSTURES, type Posture } from '../characters/Animations';
 import type { Person } from './Census';
 import type { Physics } from '../core/Physics';
 import { GROUP_NPC, GROUP_PLAYER, GROUP_VEHICLE, GROUP_WORLD, groups } from '../core/Physics';
@@ -50,7 +51,7 @@ export class Npc {
   /** dressed for a run: track top / joggers / runners → they jog instead of strolling */
   get jogger() { const a = this.person.appearance; const sporty = (k?: string) => !!k && /^(tracktop|tank|jersey|joggers|leggings|runners)/.test(k); return (this.person.age === 'adult' || this.person.age === 'teen') && sporty(a.bottom) && (sporty(a.top) || sporty(a.shoes)); }
   constructor(readonly person: Person, physics: Physics, x: number, y: number, z: number, heading: number) {
-    this.model = buildCharacter(person.appearance); this.group.add(this.model.root);
+    this.model = buildBody(person.appearance, person.feminine, person.id); this.group.add(this.model.root); this.rememberProps();
     this.position.set(x, y, z); this.heading = heading; this.group.position.copy(this.position); this.group.rotation.y = heading;
     const s = AGE_SCALE[person.appearance.age] * person.appearance.height; this.height = 1.78 * s;
     const half = Math.max(0.2, 0.5 * s), r = 0.3 * s;
@@ -66,6 +67,18 @@ export class Npc {
     this.basePosture = { ...base }; Object.assign(this.animator.posture, base);
   }
   private basePosture: Posture;
+  /** how many children the prop sockets had when the body was built — anything more is a story prop in their hands */
+  private propBaseline = 0;
+  private rememberProps() { const b = this.model.bones; this.propBaseline = b.handL.children.length + b.handR.children.length + b.chest.children.length; }
+  private get holdingProps() { const b = this.model.bones; return b.handL.children.length + b.handR.children.length + b.chest.children.length > this.propBaseline; }
+  /** a character pack arrived after this person was spawned on the procedural body: put them in it (not while they hold a prop a mission attached) */
+  refreshBody(): boolean {
+    if (this.disposed || this.holdingProps || !bodyUpgradable(this.model, this.person.feminine, this.person.id)) return false;
+    const old = this.model; this.group.remove(old.root); old.dispose();
+    this.model = buildBody(this.person.appearance, this.person.feminine, this.person.id); this.group.add(this.model.root); this.rememberProps();
+    this.model.mesh.castShadow = true; this.model.face.mesh.visible = old.face.mesh.visible;
+    return true;
+  }
   /** mood the game paints on the face (set by schedules / events); fades on its own */
   express(expr: Parameters<Animator['setExpression']>[0], weight = 1, hold = 1.5) { this.animator.setExpression(expr, weight, hold); }
   get name() { return this.person.name; }
@@ -102,7 +115,7 @@ export class Npc {
     else if (this.state === 'stunned' || this.state === 'down') { a.setExpression('pain', 1, 0.3); a.eyesClosed = this.state === 'down' ? 0.8 : 0; }
     else if (this.state === 'talk') { a.setExpression(this.person.personality.warmth > 0.5 ? 'smiling' : 'neutral', 0.6, 0.3); a.posture.stoop = po.stoop; }
     else { a.posture.stoop = po.stoop; a.eyesClosed = 0; }
-    if (full) { const step = dt + this.skipped; this.skipped = 0; a.update(step); applyPose(this.model.bones, a.pose); this.model.face.apply(a.faceWeights); }
+    if (full) { const step = dt + this.skipped; this.skipped = 0; a.update(step); poseModel(this.model, a.pose); this.model.face.apply(a.faceWeights); }
     else this.skipped += dt;
     this.group.position.copy(this.position); this.group.rotation.y = this.heading;
   }

@@ -8,7 +8,8 @@
  *
  * Files are named <slug>.glb and verified: a download must be a well-formed GLB (magic, version 2, declared length) and
  * is then matched against the manifest — by sha256 when the CDN's artifact id is the hash of the bytes, otherwise by the
- * catalogue's byte count (the CDN has been seen to serve files whose bytes do not hash to their artifact id). The
+ * catalogue's byte count (the CDN has been seen to serve files whose bytes do not hash to their artifact id). Entries with
+ * their own `url` (the rigged Quaternius characters, group `characters`) are fetched from there instead. The
  * script is resumable: files that already verify are skipped. It also writes public/assets/mint/index.json, the list
  * the runtime reads to decide whether a model is served locally (otherwise it falls back to cdn.mint.gg, and failing
  * that to the procedural stand-ins).
@@ -46,7 +47,7 @@ async function existing(slug, e) {
   return !!verify(await readFile(file), e);
 }
 async function fetchOne(slug, e, attempt = 1) {
-  const url = manifest.cdn + e.sha;
+  const url = e.url ?? manifest.cdn + e.sha; // characters come from GitHub (see mint-select.mjs CHARACTERS), everything else from Mint's CDN
   const res = await fetch(url, { headers: { accept: 'model/gltf-binary,*/*' } });
   if (!res.ok) throw new Error(`${slug}: HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());

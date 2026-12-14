@@ -206,7 +206,8 @@ export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
   const overlay = !!found && cfg.overlay;
   const wheelGeo = () => (overlay ? wheelGeometry(R * 1.06, tw * 1.15) : new THREE.BufferGeometry());
   const wheels: Proto['wheels'] = [];
-  for (const z of [front, rear]) for (const x of xs) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: wheelGeo() });
+  // three-wheelers (rickshaws, kekes, tuk-tuks): one steered wheel on the centre line in front, the driven pair behind
+  for (const z of [front, rear]) for (const x of (cfg.wheels === 3 && z === front ? [0] : xs)) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: wheelGeo() });
   let triangles = 0; for (const g of geos) triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
   return {
     body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null,

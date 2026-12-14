@@ -20,8 +20,12 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import manifest from './mint-manifest.json';
 
-export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools';
-export interface MintEntry { g: MintGroup; sha: string; d: [number, number, number]; tris: number; bytes: number; name: string }
+export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools' | 'characters';
+export interface MintEntry {
+  g: MintGroup; sha: string; d: [number, number, number]; tris: number; bytes: number; name: string;
+  /** the catalogue's first sentence (vehicles use it as their default description) */ desc?: string;
+  /** entries that are not on Mint's CDN (the rigged Quaternius characters): where the original file lives */ url?: string;
+}
 export const MINT: Record<string, MintEntry> = manifest.models as unknown as Record<string, MintEntry>;
 export const MINT_INFO = { source: manifest.source, license: manifest.license, cdn: manifest.cdn, generated: manifest.generated, count: manifest.count, bytes: manifest.bytes };
 export const mintEntry = (slug: string): MintEntry | undefined => MINT[slug];
@@ -30,7 +34,7 @@ export const mintSlugs = (g: MintGroup): string[] => Object.keys(MINT).filter((s
 /* ───────── where the files come from ───────── */
 let base = 'assets/mint/';
 export function setMintBase(b: string) { base = b; }
-export const cdnUrl = (slug: string) => { const e = MINT[slug]; return e ? `${manifest.cdn}${e.sha}` : null; };
+export const cdnUrl = (slug: string) => { const e = MINT[slug]; return e ? e.url ?? `${manifest.cdn}${e.sha}` : null; };
 let vendored: Promise<Set<string>> | null = null; let vendoredRev = '';
 /** slugs vendored under public/assets/mint/ (index.json written by tools/fetch-mint.mjs or pulled by tools/mint-pull.mjs); empty when the folder is absent */
 export function vendoredIndex(): Promise<Set<string>> {
@@ -86,9 +90,9 @@ export const mintQuality = () => quality;
  * (meshoptimizer's simplifier, ~10–30 ms per model); instanced users trim further for their own purpose (see PROP_TRIS).
  */
 export const TRI_BUDGET: Record<MintQuality, Record<MintGroup, number>> = {
-  low: { vehicles: 5000, animals: 1500, houses: 5000, props: 3000, tools: 800 },
-  medium: { vehicles: 10000, animals: 3000, houses: 10000, props: 6000, tools: 1500 },
-  high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000 }
+  low: { vehicles: 5000, animals: 1500, houses: 5000, props: 3000, tools: 800, characters: 12000 },
+  medium: { vehicles: 10000, animals: 3000, houses: 10000, props: 6000, tools: 1500, characters: 12000 },
+  high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000, characters: 12000 }
 };
 export const triBudget = (g: MintGroup) => TRI_BUDGET[quality][g];
 /** street / garden furniture: triangles for a ~1 m piece; bigger pieces (sheds, gazebos) get up to 2.5× (PropSystem) */
@@ -273,6 +277,35 @@ export function loadMint(slug: string): Promise<MintModel | null> {
     } finally { release(); }
   })();
   cache.set(slug, p); return p;
+}
+/**
+ * The raw glTF scene of a bundle entry that is not baked into a rigid mesh — the rigged characters (group `characters`),
+ * which keep their skeleton and get their own template treatment in characters/Packs.ts. Same URL resolution, gate and
+ * circuit breaker as loadMint; `null` when the art is unavailable here. The caller owns the scene.
+ */
+export function loadMintScene(slug: string): Promise<THREE.Object3D | null> {
+  const entry = MINT[slug];
+  if (!entry || !mintAvailable() || failed.has(slug)) return Promise.resolve(null);
+  if ((cdnDown() || coolingDown(slug)) && !override) return Promise.resolve(null);
+  return (async () => {
+    const url = override ? slug : await mintUrl(slug); if (!url) return null;
+    await gate();
+    try {
+      let scene: THREE.Object3D;
+      try { scene = await loadScene(url); } catch (e) {
+        const cdn = cdnUrl(slug); if (override || !url.startsWith(base) || !cdn) throw e;
+        console.warn(`[mint] ${slug}: vendored copy failed (${(e as Error)?.message ?? e}) — falling back to the source`);
+        (await vendoredIndex()).delete(slug); scene = await loadScene(cdn);
+      }
+      noteNet(true); retryAfter.delete(slug); return scene;
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e); lastError = `${slug}: ${msg}`.slice(0, 200);
+      const network = /fetch|network|load|HTTP|40\d|50\d/i.test(msg); if (network && !override) { noteNet(false); netErrors++; backoff(slug); }
+      if (!network || override) failed.add(slug);
+      console.warn(`[mint] ${slug}: ${msg} — keeping the procedural character`);
+      return null;
+    } finally { release(); }
+  })();
 }
 /** the model when it is already loaded (and kicks off the load otherwise) */
 export function mintSync(slug: string): MintModel | null { const m = live.get(slug); if (!m && !cache.has(slug)) void loadMint(slug); return m ?? null; }

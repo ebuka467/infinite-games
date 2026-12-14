@@ -151,10 +151,14 @@ export class PoliceSystem implements GameSystem {
   /** which car answers the call: ranger patrol cars in the wilderness, SUVs and the tactical truck as the heat climbs, patrol sedans otherwise */
   unitSpec(x: number, z: number): string {
     const d = districtAt(x, z).id; const heat = Math.ceil(this.heat); const n = this.units.length;
-    if (d === 'pine-wilderness' || d === 'village-farm') return n % 3 === 2 ? 'police-suv' : 'sheriff-patrol-car';
+    if (d === 'pine-wilderness' || d === 'village-farm') return n % 3 === 2 ? 'park-ranger-suv' : 'sheriff-patrol-car';
     if (heat >= 5 && n % 2 === 1) return 'swat-armored-truck';
     if (heat >= 4 && n % 3 === 1) return 'police-van';
     if (heat >= 3 && n % 2 === 1) return 'police-suv';
+    // district liveries: Tokyo Street's two-tone sedans, the canals' compact hatch, Sunset Bay's patrol pickups
+    if (d === 'tokyo-street' && n % 3 !== 2) return 'japanese-style-police-car';
+    if (d === 'venice-canals' && n % 2 === 0) return 'european-police-car';
+    if ((d === 'sunset-bay' || d === 'sunset-port') && n % 2 === 0) return 'police-pickup-truck';
     return n % 4 === 3 ? 'unmarked-police-sedan' : 'black-and-white-police-car';
   }
   private dispatch() {

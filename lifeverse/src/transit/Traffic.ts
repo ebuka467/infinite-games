@@ -302,10 +302,16 @@ export class TrafficSystem implements GameSystem {
   }
 
   /* ───────── buses ───────── */
-  /** the transit bus for a line: Mint's low-floor bus on the city lines, the shuttle on the airport line */
+  /** the transit bus for a line: the shuttle on the airport line, the danfo on Sunset Bay's, a trolleybus or double-decker downtown, the low-floor city bus elsewhere */
   private busSpecFor(line: { name: string; stops: { x: number; z: number }[] }): string {
-    const s = line.stops[0]; const airport = /airport|shuttle/i.test(line.name) || (!!s && districtAt(s.x, s.z).id === 'sunset-airport');
-    return airport ? 'airport-shuttle-bus' : 'city-transit-bus';
+    const s = line.stops[0]; const d = s ? districtAt(s.x, s.z).id : ''; const airport = /airport|shuttle/i.test(line.name) || d === 'sunset-airport';
+    if (airport) return 'airport-shuttle-bus';
+    let h = 0; for (let i = 0; i < line.name.length; i++) h = (h * 31 + line.name.charCodeAt(i)) >>> 0;
+    if (d === 'sunset-bay' || d === 'sunset-port') return h % 3 === 0 ? 'passenger-minibus' : 'danfo-bus';
+    if (d === 'capital' || d === 'ny-quarter') return h % 3 === 0 ? 'electric-trolleybus' : h % 3 === 1 ? 'red-double-decker-bus' : 'city-transit-bus';
+    if (d === 'tokyo-street' || d === 'venice-canals') return h % 2 === 0 ? 'turkish-dolmus-minibus' : 'city-transit-bus';
+    if (d === 'village-farm' || d === 'pine-wilderness') return h % 2 === 0 ? 'vintage-rounded-bus' : 'indian-state-transport-bus';
+    return h % 4 === 0 ? 'electric-trolleybus' : 'city-transit-bus';
   }
   private maintainLines(dt: number) {
     const vm = this.vm; if (!vm) return;

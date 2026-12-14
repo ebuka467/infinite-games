@@ -129,6 +129,8 @@ export interface CharacterModel {
   setHeadVisible(v: boolean): void;
   /** swaps clothes / hair / face in place: the skeleton, animator and any props on the bones are kept */
   setAppearance(app: Appearance): void;
+  /** bodies with a skeleton of their own (character packs) pose themselves; the procedural rig takes the pose straight onto `bones` */
+  applyPose?(pose: { rot: Float32Array; hips: Float32Array }, restHipsY?: number): void;
   dispose(): void;
 }
 

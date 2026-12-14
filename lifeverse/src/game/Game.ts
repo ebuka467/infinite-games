@@ -3,6 +3,7 @@
  * Systems (vehicles, NPCs, interiors, economy, household, story…) register through `systems`.
  */
 import * as THREE from 'three';
+import { packFor, packsEnabled, setPacksEnabled, warmPacks, whenPack } from '../characters/Packs';
 import { Physics, FIXED_STEP, MAX_STEP, MAX_STEPS } from '../core/Physics';
 import { Clock } from '../core/Clock';
 import { Input } from '../core/Input';
@@ -115,6 +116,10 @@ export class Game {
 
   /** Builds the world. Call once. */
   async init(appearance?: Appearance) {
+    // the character packs download while the world is built, so the first people already wear them
+    if (typeof location !== 'undefined' && /[?&]procedural=1/.test(location.search)) setPacksEnabled(false);
+    const playerPack = packsEnabled() ? packFor(appearance ?? defaultAppearance(), undefined, 'player') : null;
+    warmPacks(playerPack ? [playerPack] : []); warmPacks();
     this.bootStatus('Waking up the physics engine…', 5);
     (this as { physics: Physics }).physics = await Physics.create();
     this.bootStatus('Drawing the island…', 15);
@@ -139,6 +144,7 @@ export class Game {
     this.input.attach(this.canvas);
     this.camera = new GameCamera(this.physics, window.innerWidth / window.innerHeight);
     const startY = this.terrain.groundAt(PLAYER_START.x, PLAYER_START.z) + 0.2;
+    if (playerPack) await Promise.race([whenPack(playerPack), new Promise((r) => setTimeout(r, 2500))]); // usually long since landed
     this.player = new Player(this.physics, this.terrain, appearance ?? defaultAppearance(), PLAYER_START.x, startY, PLAYER_START.z);
     this.player.heading = PLAYER_START.heading ?? 0; this.camera.yaw = this.player.heading + Math.PI;
     this.scene.add(this.player.group);

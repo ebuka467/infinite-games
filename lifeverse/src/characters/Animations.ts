@@ -435,3 +435,7 @@ export function applyPose(bones: Record<BoneName, { rotation: { set(x: number, y
   for (let i = 0; i < BONES.length; i++) { const b = bones[BONES[i]]; b.rotation.set(pose.rot[i * 3], pose.rot[i * 3 + 1], pose.rot[i * 3 + 2]); }
   bones.hips.position.x = pose.hips[0]; bones.hips.position.y = restHipsY + pose.hips[1]; bones.hips.position.z = pose.hips[2];
 }
+/** pose any character model: a pack body retargets the pose onto its own skeleton, the procedural rig takes it directly */
+export function poseModel(model: { bones: Parameters<typeof applyPose>[0]; applyPose?(pose: Pose, restHipsY?: number): void }, pose: Pose, restHipsY = 0.98) {
+  if (model.applyPose) model.applyPose(pose, restHipsY); else applyPose(model.bones, pose, restHipsY);
+}

@@ -7,8 +7,9 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Physics, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC, groups } from '../core/Physics';
 import type { InputFrame } from '../core/Input';
-import { buildCharacter, type Appearance, type CharacterModel } from '../characters/Rig';
-import { Animator, applyPose, POSTURES } from '../characters/Animations';
+import { type Appearance, type CharacterModel } from '../characters/Rig';
+import { buildBody, bodyUpgradable, onPackReady } from '../characters/Packs';
+import { Animator, poseModel, POSTURES } from '../characters/Animations';
 import { clamp, dampAngle, lerp } from '../core/Random';
 import type { Terrain } from '../world/Terrain';
 import { events } from '../core/Events';
@@ -44,7 +45,9 @@ export class Player {
   private headHidden = false;
 
   constructor(readonly physics: Physics, readonly terrain: Terrain, appearance: Appearance, x: number, y: number, z: number) {
-    this.model = buildCharacter(appearance); this.group.add(this.model.root);
+    this.model = buildBody(appearance, undefined, 'player'); this.group.add(this.model.root); this.rememberProps();
+    // the pack body lands a moment after boot: swap it in while nothing has been put in the player's hands yet
+    this.offPack = onPackReady(() => { if (bodyUpgradable(this.model, undefined, 'player') && !this.holdingProps) this.setAppearance(this.model.appearance); });
     this.position.set(x, y, z);
     this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + CAPSULE_Y, z));
     this.collider = physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.5, 0.32).setCollisionGroups(groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC)).setFriction(0.2), this.body);
@@ -56,9 +59,12 @@ export class Player {
   }
 
   setAppearance(app: Appearance) {
-    this.group.remove(this.model.root); this.model.dispose(); this.model = buildCharacter(app); this.group.add(this.model.root);
-    this.model.setHeadVisible(!this.headHidden);
+    this.group.remove(this.model.root); this.model.dispose(); this.model = buildBody(app, undefined, 'player'); this.group.add(this.model.root);
+    this.model.setHeadVisible(!this.headHidden); this.rememberProps();
   }
+  private offPack: () => void; private propBaseline = 0;
+  private rememberProps() { const b = this.model.bones; this.propBaseline = b.handL.children.length + b.handR.children.length + b.chest.children.length; }
+  private get holdingProps() { const b = this.model.bones; return b.handL.children.length + b.handR.children.length + b.chest.children.length > this.propBaseline; }
   /** first person: hide the skull, hair, hat and face so the camera never sits inside them (the body stays visible) */
   setHeadVisible(v: boolean) { if (this.headHidden === !v) return; this.headHidden = !v; this.model.setHeadVisible(v); }
   /** eye height in world units (for the first-person camera) */
@@ -155,7 +161,7 @@ export class Player {
     const k = 1 - Math.exp(-dt * 2); const po = a.posture; po.stoop = lerp(po.stoop, want.stoop, k); po.headDrop = lerp(po.headDrop, want.headDrop, k); po.armsIn = lerp(po.armsIn, want.armsIn, k); po.bounce = lerp(po.bounce, want.bounce, k); po.chestUp = lerp(po.chestUp, want.chestUp, k); po.sway = lerp(po.sway, want.sway, k);
     if (hurt) a.setExpression('pain', 0.8, 0.2); else if (tired) a.setExpression('tired', 0.9, 0.2); else if (this.mode === 'swim') a.setExpression('focused', 0.6, 0.2); else if (this.speed > SPRINT_SPEED - 0.6) a.setExpression('focused', 0.5, 0.2);
     a.update(dt);
-    applyPose(this.model.bones, a.pose, this.hipsRestY);
+    poseModel(this.model, a.pose, this.hipsRestY);
     this.model.face.apply(a.faceWeights);
     this.group.position.copy(this.position); this.group.rotation.y = this.heading;
   }
@@ -166,5 +172,5 @@ export class Player {
     if (parent) { parent.add(this.model.root); this.model.root.position.copy(local ?? new THREE.Vector3()); this.model.root.rotation.set(0, rotY, 0); }
     else { this.group.add(this.model.root); this.model.root.position.set(0, 0, 0); this.model.root.rotation.set(0, 0, 0); }
   }
-  dispose() { this.physics.world.removeCharacterController(this.controller); this.physics.world.removeRigidBody(this.body); this.model.dispose(); }
+  dispose() { this.offPack(); this.physics.world.removeCharacterController(this.controller); this.physics.world.removeRigidBody(this.body); this.model.dispose(); }
 }

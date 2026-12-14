@@ -4,6 +4,7 @@
  * memory. Budgeted by quality setting.
  */
 import * as THREE from 'three';
+import { onPackReady, warmPacks } from '../characters/Packs';
 import type { Game, GameSystem } from '../game/Game';
 import type { Interactables, InteractSystem } from '../game/Interact';
 import type { InteriorStreamer } from '../world/InteriorStreamer';
@@ -59,7 +60,9 @@ export class NpcManager implements GameSystem {
     this.bubbleRoot = el('div', { class: 'bubbles' }); game.uiRoot.appendChild(this.bubbleRoot);
     this.dialogue = new DialogueUI(game.uiRoot, game.input);
     this.applyQuality();
+    warmPacks(); this.offPack = onPackReady(() => { for (const n of this.npcs) n.refreshBody(); });
   }
+  private offPack: () => void;
   applyQuality() { const q = this.game.settings.quality; this.maxStreet = q === 'high' ? 40 : q === 'medium' ? 24 : 10; this.maxInterior = q === 'low' ? 8 : 14; }
   private cellKey(x: number, z: number) { return Math.floor(x / CELL) * 100000 + Math.floor(z / CELL); }
   get interiors() { return this.game.getSystem<InteriorStreamer>('interiors'); }
@@ -516,6 +519,6 @@ export class NpcManager implements GameSystem {
 
   serialize() { const rels = [...this.relationships.entries()].filter(([, r]) => r.met > 0 || r.affinity !== 0).sort((a, b) => b[1].lastDay - a[1].lastDay).slice(0, 400); return { relationships: Object.fromEntries(rels), stats: this.stats }; }
   deserialize(d: { relationships?: Record<string, Relationship>; stats?: NpcManager['stats'] } | undefined) { if (!d) return; this.relationships = new Map(Object.entries(d.relationships ?? {})); if (d.stats) this.stats = { ...this.stats, ...d.stats }; }
-  dispose() { for (const n of [...this.npcs]) { this.talking = null; this.despawn(n); } this.bubbleRoot.remove(); this.dialogue.close(); this.game.scene.remove(this.group); }
+  dispose() { this.offPack(); for (const n of [...this.npcs]) { this.talking = null; this.despawn(n); } this.bubbleRoot.remove(); this.dialogue.close(); this.game.scene.remove(this.group); }
 }
 void hashString; void wrapAngle;

@@ -48,9 +48,10 @@ for (const slug of index.models) {
   try {
     const before = (await stat(src)).size; inTotal += before;
     const doc = await io.read(src);
-    const trisBefore = triangles(doc);
+    const trisBefore = triangles(doc); const texBefore = doc.getRoot().listTextures().length;
+    const skinned = doc.getRoot().listSkins().length > 0; // the rigged characters: flat colours, no textures — keep every joint
     await doc.transform(
-      dedup(), prune(), weld(),
+      dedup(), prune({ keepLeaves: skinned }), weld(),
       textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [COLOR_PX, COLOR_PX], quality: COLOR_Q, slots: /baseColor|emissive|diffuse/i }),
       textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [OTHER_PX, OTHER_PX], quality: OTHER_Q, slots: /normal|metallicRoughness|occlusion|specular|sheen|clearcoat/i }),
       reorder({ encoder: MeshoptEncoder, target: 'size' })
@@ -60,7 +61,8 @@ for (const slug of index.models) {
     // read-back: it must parse, keep its triangles and its textures
     const back = await io.read(dst);
     const trisAfter = triangles(back); const tex = back.getRoot().listTextures().length;
-    if (trisAfter < trisBefore * 0.95 || tex === 0) throw new Error(`read-back mismatch (${trisBefore} → ${trisAfter} tris, ${tex} textures)`);
+    if (trisAfter < trisBefore * 0.95 || (tex === 0 && texBefore > 0)) throw new Error(`read-back mismatch (${trisBefore} → ${trisAfter} tris, ${tex} textures)`);
+    if (skinned && back.getRoot().listSkins().length !== doc.getRoot().listSkins().length) throw new Error('read-back mismatch (skins lost)');
     const after = (await stat(dst)).size; outTotal += after; bytes[slug] = after; done.push(slug);
     if (done.length % 20 === 0) console.log(`  ${done.length}/${index.models.length}  ${(inTotal / 1e6).toFixed(0)} MB → ${(outTotal / 1e6).toFixed(0)} MB`);
   } catch (e) { failed.push(`${slug}: ${e?.message ?? e}`); }

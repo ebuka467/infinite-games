@@ -447,6 +447,7 @@ export function buildParts(s: VehicleSpec): Parts {
       if (s.drivetrain === 'hull') return s.length > 14 ? ferry(s) : s.kind === 'speedboat' ? speedboat(s, false) : skiff(s);
       if (s.kind === 'tractor') return tractor(s); if (s.kind === 'van' || s.kind === 'ambulance') return van(s, s.kind === 'ambulance'); if (s.kind === 'truck') return truck(s); if (s.kind === 'pickup') return pickup(s); if (s.kind === 'taxi') return taxi(s); if (s.kind === 'police') return police(s); if (s.kind === 'supercar') return supercar(s);
       if (s.kind === 'bus') return bus(s); if (s.kind === 'bicycle') return bicycle(s, false);
+      if (s.mint?.wheels === 3) return keke(s); // auto rickshaws and tuk-tuks: the keke's three-wheel layout
       if (s.kind === 'dirtbike' && (s.mint?.wheels ?? 2) === 2) return dirtbike(s); // motorcycles and scooters; a quad keeps the four-wheel body below
       const p = P(); sedanBody(p, s); return p;
     }

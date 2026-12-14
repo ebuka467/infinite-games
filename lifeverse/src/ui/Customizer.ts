@@ -8,8 +8,9 @@
  */
 import * as THREE from 'three';
 import { el, clear, fmtMoney } from './dom';
-import { buildCharacter, randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
-import { Animator, applyPose } from '../characters/Animations';
+import { randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
+import { buildBody, onPackReady } from '../characters/Packs';
+import { Animator, poseModel } from '../characters/Animations';
 import type { Expression } from '../characters/Face';
 import { WARDROBE, type ClothingItem, type Slot } from '../characters/Wardrobe';
 import { Rng } from '../core/Random';
@@ -97,12 +98,13 @@ export class Customizer {
   private rebuild() {
     this.rebuildQueued = false;
     if (this.model) { this.scene.remove(this.model.root); this.model.dispose(); }
-    this.model = buildCharacter(this.app); this.scene.add(this.model.root);
+    this.model = buildBody(this.app, undefined, 'player'); this.scene.add(this.model.root);
     // a tall character should still fit the frame
     const top = this.model.headTop * this.model.scale; this.cam.position.set(0, 0.62 + top * 0.38, 2.4 + top * 1.0); this.cam.lookAt(0, top * 0.53, 0);
   }
   /** Coalesces rapid changes (slider drags) into one rebuild per frame. */
   private scheduleRebuild() { this.rebuildQueued = true; }
+  private offPack = onPackReady(() => this.scheduleRebuild()); // the preview wears the pack as soon as it has loaded
   private tick() {
     const now = performance.now(); const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
     if (this.rebuildQueued) this.rebuild();
@@ -119,7 +121,7 @@ export class Customizer {
       const a = this.animator; a.play(this.previewAnim, 0.3); if (this.previewMood !== 'neutral') a.setExpression(this.previewMood, 1, 0.5);
       // look at the viewer while facing them
       const facing = Math.cos(this.spin); a.lookWeight = Math.max(0, facing) * 0.7; a.lookYaw = Math.max(-0.6, Math.min(0.6, -Math.sin(this.spin) * 0.8)); a.lookPitch = 0.05;
-      a.update(this.touch ? dt * 2 : dt); applyPose(this.model.bones, a.pose); this.model.face.apply(a.faceWeights); this.model.root.rotation.y = this.spin;
+      a.update(this.touch ? dt * 2 : dt); poseModel(this.model, a.pose); this.model.face.apply(a.faceWeights); this.model.root.rotation.y = this.spin;
     }
     r.render(this.scene, this.cam);
   }
@@ -195,6 +197,7 @@ export class Customizer {
   private cartTotal() { let t = 0; for (const i of this.cart.values()) t += Math.round(i.price * (this.opts.shopMarkup ?? 1)); return t; }
   private flash(msg: string) { const n = el('div', { class: 'toast warn', style: 'position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:2' }, [msg]); this.root.append(n); setTimeout(() => n.remove(), 1600); }
   dispose() {
+    this.offPack();
     if (this.disposed) return; this.disposed = true; cancelAnimationFrame(this.raf); document.removeEventListener('visibilitychange', this.onVisibility);
     this.model?.dispose();
     if (this.renderer) { this.renderer.dispose(); try { this.renderer.forceContextLoss(); } catch { /* already gone */ } }

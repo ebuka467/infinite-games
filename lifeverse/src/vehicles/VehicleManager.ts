@@ -39,6 +39,7 @@ export class VehicleManager implements GameSystem {
   private nextId = 1; private offs: (() => void)[] = [];
   private enterCooldown = 0; private transition: { kind: 'enter' | 'exit'; t: number; v: Vehicle; seat: number } | null = null;
   private npcHitCooldown = new Map<string, number>();
+  private shuntCooldown = 0;
   private lastSpeedLog = 0;
   maxAmbient = 14; /** moored marina boats + anchored ships kept around the player */ maxMoored = 6;
 
@@ -274,9 +275,15 @@ export class VehicleManager implements GameSystem {
       const vel = cur.body.linvel(); const look = 0.9; const ts = g.terrainStreamer;
       ts.ensurePhysicsAt(cur.position.x, cur.position.z); ts.ensurePhysicsAt(cur.position.x + vel.x * look, cur.position.z + vel.z * look);
     }
+    this.shuntCooldown = Math.max(0, this.shuntCooldown - dt);
     for (const v of this.vehicles) {
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
       if (v === cur || d2 < 320 * 320 || v.speed > 0.5) v.fixedUpdate(dt, g.terrain);
+      // the player's car shunting someone else's: witnesses call it in (the other driver is parked on the horn for a while — Traffic.ts)
+      if (v.lastImpact > 4 && cur && v !== cur && !v.playerInside && cur.speed + v.speed > 4 && v.position.distanceToSquared(cur.position) < (v.spec.length + cur.spec.length) ** 2 * 0.5 && this.shuntCooldown <= 0) {
+        this.shuntCooldown = 6; events.emit('crime:committed', { kind: 'reckless-driving', severity: Math.min(2, v.lastImpact / 5) });
+        events.emit('ui:toast', { text: v.driver === 'ai' ? `You hit a ${v.spec.name}. The driver is not happy.` : `You hit a parked ${v.spec.name}.`, kind: 'warn' });
+      }
       if (v.lastImpact > 3 && (v === cur || v.playerInside)) { this.stats.crashes++; g.camera.shake = Math.min(1, v.lastImpact / 12); if (v.lastImpact > 9 && cur === v) g.player.damage(Math.round((v.lastImpact - 8) * 2.5), 'crash'); events.emit('vehicle:crashed', { vehicleId: v.id, impact: v.lastImpact }); }
     }
     if (cur) { this.stats.distanceDriven += cur.speed * dt; this.pedestrianCheck(cur, dt); }

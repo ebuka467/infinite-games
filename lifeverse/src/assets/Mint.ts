@@ -64,7 +64,7 @@ export function setMintQuality(q: MintQuality) { quality = q; }
  * fills the lower third of the screen — so they keep more than bins and benches do.
  */
 const TEX_SIZE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 256, orm: 0, normal: 0 }, medium: { color: 512, orm: 256, normal: 0 }, high: { color: 1024, orm: 512, normal: 512 } };
-const TEX_SIZE_VEHICLE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 512, orm: 256, normal: 0 }, medium: { color: 1024, orm: 512, normal: 0 }, high: { color: 2048, orm: 1024, normal: 1024 } };
+const TEX_SIZE_VEHICLE: Record<MintQuality, { color: number; orm: number; normal: number }> = { low: { color: 512, orm: 256, normal: 0 }, medium: { color: 1024, orm: 512, normal: 512 }, high: { color: 2048, orm: 1024, normal: 1024 } };
 /**
  * Reflections. Mint paints are metallic (metalness from the ORM map); without an environment a metal in three.js is a
  * black hole with a sun glint, which is why the cars used to look like dark camouflage. The game hands over a small

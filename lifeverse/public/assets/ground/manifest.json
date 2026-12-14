@@ -1,0 +1,55 @@
+{
+ "license": "CC0 1.0 (ambientCG.com)",
+ "sources": {
+  "grass": "https://ambientcg.com/view?id=Ground037",
+  "meadow": "https://ambientcg.com/view?id=Grass004",
+  "sand": "https://ambientcg.com/view?id=Ground054",
+  "dirt": "https://ambientcg.com/view?id=Ground048",
+  "rock": "https://ambientcg.com/view?id=Rock030",
+  "concrete": "https://ambientcg.com/view?id=Concrete034",
+  "asphalt": "https://ambientcg.com/view?id=Asphalt012",
+  "paving": "https://ambientcg.com/view?id=PavingStones070"
+ },
+ "mean": {
+  "grass": [
+   0.3306,
+   0.3062,
+   0.1114
+  ],
+  "meadow": [
+   0.1269,
+   0.1613,
+   0.0343
+  ],
+  "sand": [
+   0.3329,
+   0.2594,
+   0.1563
+  ],
+  "dirt": [
+   0.1048,
+   0.0563,
+   0.0377
+  ],
+  "rock": [
+   0.0841,
+   0.0785,
+   0.0657
+  ],
+  "concrete": [
+   0.481,
+   0.481,
+   0.481
+  ],
+  "asphalt": [
+   0.0597,
+   0.0589,
+   0.0588
+  ],
+  "paving": [
+   0.2756,
+   0.2681,
+   0.2427
+  ]
+ }
+}

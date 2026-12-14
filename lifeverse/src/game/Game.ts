@@ -17,6 +17,8 @@ import { RoadNetwork } from '../render/Roads';
 import { Sky } from '../render/Sky';
 import { Water } from '../render/Water';
 import { Beacons } from '../render/Beacons';
+import { PostFX } from '../render/PostFX';
+import { groundDetail } from '../render/GroundDetail';
 import { setNightFactor, applyColorMode } from '../render/Materials';
 import { Player } from '../player/Player';
 import { GameCamera } from '../player/Camera';
@@ -46,6 +48,8 @@ export class Game {
   settings: Settings;
   plan!: CityPlanData; terrain!: Terrain; terrainStreamer!: TerrainStreamer; buildings!: BuildingStreamer; roads!: RoadNetwork; sky!: Sky; water!: Water; beacons!: Beacons;
   player!: Player; camera!: GameCamera; hud!: Hud; touch!: TouchControls;
+  /** the post-processing stack (null in the headless harness, where there is no WebGL) */
+  post: PostFX | null = null;
   systems: GameSystem[] = [];
   /** shared interactable registry (set by registerSystems) */
   interactables!: import('./Interact').Interactables;
@@ -90,8 +94,10 @@ export class Game {
     document.documentElement.style.setProperty('--ui-scale', String(s.uiScale));
     document.documentElement.style.setProperty('--subtitle-size', s.subtitleSize === 'small' ? '16px' : s.subtitleSize === 'large' ? '26px' : '20px');
     applyColorMode(s.colorMode);
-    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.5 : 1); this.renderer.setPixelRatio(this.basePixelRatio * this.renderScale);
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.5 : 1); this.renderer.setPixelRatio(this.basePixelRatio * this.renderScale); this.post?.resize();
     this.renderer.shadowMap.enabled = s.quality !== 'low';
+    if (this.post && this.post.quality !== s.quality) this.post.setQuality(s.quality);
+    groundDetail.setQuality(s.quality, this.renderer); // photographic ground sets: off / 512² / 1024²
     if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
     // detailed buildings within N chunks (the massing boxes stand in beyond): 25 / 49 / 121 chunks of ~50k triangles each
@@ -138,6 +144,7 @@ export class Game {
     this.scene.add(this.player.group);
     this.focus.copy(this.player.position);
     this.hud = new Hud(this.uiRoot, this.input); this.touch = new TouchControls(this.uiRoot, this.input);
+    if (!(navigator.userAgent ?? '').includes('jsdom')) { try { this.post = new PostFX(this.renderer, this.scene, this.camera.camera, this.settings.quality); } catch (e) { this.post = null; console.warn('post-processing unavailable, rendering directly', e); } }
     this.applySettings();
     this.terrainStreamer.update(this.focus.x, this.focus.z); this.buildings.update(this.focus.x, this.focus.z, 0); this.roads.updateFurniture(this.focus.x, this.focus.z);
     this.canvas.addEventListener('wheel', (e) => { if (!this.input.blocked) this.camera.zoom(Math.sign(e.deltaY)); }, { passive: true });
@@ -161,7 +168,7 @@ export class Game {
     });
   }
 
-  resize() { const w = window.innerWidth, h = window.innerHeight; this.renderer.setSize(w, h, false); if (this.camera) { this.camera.camera.aspect = w / h; this.camera.camera.updateProjectionMatrix(); } }
+  resize() { const w = window.innerWidth, h = window.innerHeight; this.renderer.setSize(w, h, false); if (this.camera) { this.camera.camera.aspect = w / h; this.camera.camera.updateProjectionMatrix(); } this.post?.resize(); }
 
   /** Records a fault (console + one toast per distinct fault) without interrupting the caller. */
   reportFault(name: string, e: unknown) {
@@ -223,7 +230,7 @@ export class Game {
       setNightFactor(this.sky.nightFactor);
     });
     this.guarded('camera', () => this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize));
-    this.guarded('render', () => this.renderer.render(this.scene, this.camera.camera));
+    this.guarded('render', () => { if (this.post?.active) { this.post.setMood(this.sky.nightFactor, this.sky.weather === 'clear' ? 0 : this.sky.weather === 'cloudy' ? 0.5 : 1); this.post.render(dt); } else this.renderer.render(this.scene, this.camera.camera); });
     const ms = performance.now() - t0; this.frameMs = this.frameMs * 0.9 + ms * 0.1;
     this.fpsSamples.push(now); while (this.fpsSamples.length && this.fpsSamples[0] < now - 1000) this.fpsSamples.shift(); this.fps = this.fpsSamples.length;
     this.adaptResolution(dt);
@@ -242,15 +249,17 @@ export class Game {
    * Low quality once (with a toast) rather than left to crawl.
    */
   private slowChecks = 0; private autoLowered = false;
+  /** dynamic resolution + the one-time drop to Low on machines that cannot keep up; off for captures and benchmarks */
+  adaptiveQuality = true;
   private adaptResolution(dt: number) {
     this.runSeconds += dt; this.dynTimer += dt;
-    if (this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
+    if (!this.adaptiveQuality || this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
     this.dynTimer = 0; let scale = this.renderScale;
     const floor = this.settings.quality === 'low' ? 0.5 : 0.6;
     if (this.fps < 12 && scale > floor) scale = floor; // far too slow: one jump (each resize is itself a long frame on a weak GPU)
     else if (this.fps < 26 && scale > floor) scale = Math.max(floor, scale - 0.1);
     else if (this.fps > 56 && scale < 1) scale = Math.min(1, scale + 0.1);
-    if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); }
+    if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); this.post?.resize(); }
     if (this.fps < 20 && scale <= floor + 1e-6 && this.settings.quality !== 'low') {
       if (++this.slowChecks >= 3 && !this.autoLowered) {
         this.autoLowered = true; this.settings.quality = 'low'; this.saveSettings();
@@ -265,7 +274,7 @@ export class Game {
   setWeather(w: Sky['weather']) { this.sky.weather = w; }
   addSystem(s: GameSystem) { this.systems.push(s); return s; }
   getSystem<T extends GameSystem>(name: string): T | undefined { return this.systems.find((s) => s.name === name) as T | undefined; }
-  dispose() { this.stop(); for (const s of this.systems) s.dispose?.(); this.terrainStreamer.dispose(); this.renderer.dispose(); if (this.resizeObs) window.removeEventListener('resize', this.resizeObs); events.clear(); }
+  dispose() { this.stop(); for (const s of this.systems) s.dispose?.(); this.terrainStreamer.dispose(); this.post?.dispose(); this.renderer.dispose(); if (this.resizeObs) window.removeEventListener('resize', this.resizeObs); events.clear(); }
 }
 
 export const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));

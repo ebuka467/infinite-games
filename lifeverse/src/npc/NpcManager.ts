@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { Game, GameSystem } from '../game/Game';
 import type { Interactables, InteractSystem } from '../game/Interact';
 import type { InteriorStreamer } from '../world/InteriorStreamer';
+import type { VehicleManager } from '../vehicles/VehicleManager';
 import { InteriorStreamer as IS } from '../world/InteriorStreamer';
 import type { RoadProfile } from '../world/Terrain';
 import type { PlacedBuilding } from '../world/CityPlan';
@@ -188,6 +189,15 @@ export class NpcManager implements GameSystem {
       const pos = this.routePoint(route); const y = g.terrain.groundAt(pos.x, pos.z);
       if (y < 0.5) continue; // not in the sea
       const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
+      // every third walker brings somebody from home along: the pair keep step and stop together
+      if (Math.random() < 0.34 && street + 1 < this.maxStreet) {
+        const mates = pool.filter((q) => q !== person && !this.byPerson.has(q.id) && q.homeId === person.homeId && q.age !== 'toddler');
+        const mate = mates.length ? mates[Math.floor(Math.random() * mates.length)] : null;
+        if (mate) {
+          const r2: Route = { ...route, offset: route.offset + 0.75 }; const p2 = this.routePoint(r2);
+          const m = this.spawn(mate, p2.x, y, p2.z, n.heading); m.route = r2; m.state = 'wander'; m.leader = n; m.targetSpeed = n.targetSpeed; m.stateTimer = n.stateTimer;
+        }
+      }
       return;
     }
   }
@@ -215,36 +225,72 @@ export class NpcManager implements GameSystem {
       n.bumpCooldown -= dt;
       if (n.scripted) { n.syncBody(); continue; }
       if (n.state === 'wander' && n.route) {
-        const r = n.route; n.stateTimer -= dt;
-        // player avoidance
-        const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const dist = Math.hypot(dx, dz);
-        const fx = Math.sin(n.heading), fz = Math.cos(n.heading); const ahead = dist > 0.01 ? (dx * fx + dz * fz) / dist : 0;
+        const r = n.route; n.stateTimer -= dt; n.crossWait = Math.max(0, n.crossWait - dt);
+        if (n.leader) { // keep step with the person they came out with
+          const L = n.leader; if (!this.npcs.includes(L) || L.interior) n.leader = null;
+          else if (L.route) { r.profile = L.route.profile; r.dir = L.route.dir; r.side = L.route.side; r.s = L.route.s; r.offset = L.route.offset + 0.75; n.targetSpeed = L.targetSpeed; if (L.state === 'stand') { n.state = 'stand'; n.stateTimer = L.stateTimer; n.speed = 0; n.animator.play('look-around', 0.3); } }
+        }
+        const fx = Math.sin(n.heading), fz = Math.cos(n.heading);
         let slow = 1;
-        if (dist < 2.2 && ahead > 0.6) { const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 3; slow = dist < 1.1 ? 0.15 : 0.6; }
+        // player avoidance
+        { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const dist = Math.hypot(dx, dz); const ahead = dist > 0.01 ? (dx * fx + dz * fz) / dist : 0;
+          if (dist < 2.2 && ahead > 0.6) { const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 3; slow = dist < 1.1 ? 0.15 : 0.6; } }
+        // the other walkers: step round anybody close ahead, hang back behind somebody slower on the same line
+        for (const o of this.npcs) {
+          if (o === n || o.interior || o === n.leader || o.leader === n) continue;
+          const dx = o.position.x - n.position.x, dz = o.position.z - n.position.z; const d2 = dx * dx + dz * dz; if (d2 > 2.4 * 2.4) continue;
+          const dist = Math.sqrt(d2) || 0.01; const ahead = (dx * fx + dz * fz) / dist; if (ahead < 0.4) continue;
+          const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 2.4 * (1.2 - dist / 2.4);
+          if (dist < 1.0 && o.speed < n.speed) slow = Math.min(slow, 0.5);
+        }
+        // traffic: anything coming at them fast → jump clear; anything parked on the pavement → walk round it
+        const vm = this.vehicles(); let kerbWait = false;
+        if (vm) for (const v of vm.vehicles) {
+          const dx = v.position.x - n.position.x, dz = v.position.z - n.position.z; const d2 = dx * dx + dz * dz; if (d2 > 30 * 30) continue;
+          const sp = v.speed;
+          if (sp > 3.5) { // closest approach over the next second
+            const vx = v.velocity.x, vz = v.velocity.z; const t = clamp(-(dx * vx + dz * vz) / Math.max(1e-3, vx * vx + vz * vz), 0, 1.0);
+            const cx = dx + vx * t, cz = dz + vz * t; const miss = Math.hypot(cx, cz);
+            if (miss < 1.6 && t < 0.9) { n.threat = { x: v.position.x + vx * t, z: v.position.z + vz * t }; n.state = 'flee'; n.stateTimer = 1.6 + Math.random(); n.speed = Math.max(n.speed, 2.5); this.bubble(n, Math.random() < 0.5 ? 'Hey!! Watch it!' : 'Whoa!', 2.5); break; }
+            // about to step into the carriageway with a car coming: wait at the kerb
+            if (n.crossing && miss < 6 && t < 1.0) kerbWait = true;
+          } else if (d2 < 3.2 * 3.2) { const dist = Math.sqrt(d2) || 0.01; const ahead = (dx * fx + dz * fz) / dist; if (ahead > 0.3) { const lateral = dx * fz - dz * fx; n.sideShift += (lateral > 0 ? -1 : 1) * dt * 3; if (dist < 1.6) slow = Math.min(slow, 0.4); } }
+        }
+        if (n.state !== 'wander') { n.syncBody(); continue; }
         n.sideShift *= Math.max(0, 1 - dt * 1.5); n.sideShift = clamp(n.sideShift, -1.2, 1.2);
-        n.speed += (n.targetSpeed * slow - n.speed) * Math.min(1, dt * 4);
-        r.s += r.dir * n.speed * dt;
-        if (r.s <= 0 || r.s >= r.profile.length) { r.dir = -r.dir as 1 | -1; r.s = clamp(r.s, 0, r.profile.length); if (!this.switchRoad(n, 1)) { /* turned around */ } }
+        // the sidewalk point they are heading for; they walk to it rather than being pinned on it, so a change of road or side
+        // becomes a real street crossing (and the traffic brakes for them — Traffic.ts looks for walkers ahead)
         const pt = this.routePoint(r, this.tmp);
-        const px = -Math.cos(n.heading) * 0, pz = 0; void px; void pz;
         const tx = pt.x + Math.cos(n.heading) * n.sideShift * 0.6, tz = pt.z - Math.sin(n.heading) * n.sideShift * 0.6;
         const mx = tx - n.position.x, mz = tz - n.position.z; const md = Math.hypot(mx, mz);
-        if (md > 0.02) n.heading = dampAngle(n.heading, Math.atan2(mx, mz), 8, dt);
-        n.position.x = tx; n.position.z = tz;
-        const gy = terrain.groundAt(tx, tz); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
-        if (n.stateTimer <= 0) {
+        n.crossing = md > 2.5;
+        if (kerbWait) { slow = 0; if (n.crossWait <= 0) { n.crossWait = 3; n.animator.play('look-around', 0.3); } }
+        n.speed += (n.targetSpeed * slow * (n.crossing ? 1.35 : 1) - n.speed) * Math.min(1, dt * 4);
+        if (md < 1.2 && !n.leader) { // on the line: advance along the road
+          r.s += r.dir * n.speed * dt;
+          if (r.s <= 0 || r.s >= r.profile.length) { r.dir = -r.dir as 1 | -1; r.s = clamp(r.s, 0, r.profile.length); if (!this.switchRoad(n, 1)) { /* turned around */ } }
+        }
+        if (md > 0.02) {
+          n.heading = dampAngle(n.heading, Math.atan2(mx, mz), md > 1.2 ? 5 : 8, dt);
+          const step = Math.min(md, n.speed * dt * (md > 1.2 ? 1.0 : 1.5));
+          n.position.x += (mx / md) * step; n.position.z += (mz / md) * step;
+        }
+        const gy = terrain.groundAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
+        if (n.stateTimer <= 0 && !n.leader) {
           n.stateTimer = 5 + Math.random() * 6;
           const roll = Math.random();
-          if (roll < 0.35) this.switchRoad(n, 0.4);
-          else if (roll < 0.43) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
+          if (roll < 0.3) this.switchRoad(n, 0.4);
+          else if (roll < 0.4) { r.side = -r.side as 1 | -1; } // cross over to the other pavement
+          else if (roll < 0.48) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
         }
       } else if (n.state === 'stand') {
         n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
       } else if (n.state === 'flee') {
-        const dx = n.position.x - p.position.x, dz = n.position.z - p.position.z; const d = Math.hypot(dx, dz) || 1;
+        const ox = n.threat?.x ?? p.position.x, oz = n.threat?.z ?? p.position.z;
+        const dx = n.position.x - ox, dz = n.position.z - oz; const d = Math.hypot(dx, dz) || 1;
         n.heading = dampAngle(n.heading, Math.atan2(dx / d, dz / d), 6, dt); n.speed += (4.2 - n.speed) * Math.min(1, dt * 3);
         n.position.x += Math.sin(n.heading) * n.speed * dt; n.position.z += Math.cos(n.heading) * n.speed * dt; const gy = terrain.groundAt(n.position.x, n.position.z); n.position.y += (gy - n.position.y) * Math.min(1, dt * 10);
-        n.stateTimer -= dt; if (n.stateTimer <= 0 && n.route) { n.state = 'wander'; this.resnap(n); }
+        n.stateTimer -= dt; if (n.stateTimer <= 0 && n.route) { n.state = 'wander'; n.threat = null; this.resnap(n); }
       } else if (n.state === 'pursue') {
         // officers on foot: close on the player and stop an arm's length away
         const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; const d = Math.hypot(dx, dz) || 1;
@@ -263,6 +309,7 @@ export class NpcManager implements GameSystem {
       n.syncBody();
     }
   }
+  private vehicles(): VehicleManager | null { return this.game.getSystem<VehicleManager>('vehicles') ?? null; }
   private resnap(n: Npc) { if (!n.route) return; // put the walker back on its sidewalk
     const r = n.route; let best = 0, bd = Infinity; for (const nd of r.profile.nodes) { const d = (nd.x - n.position.x) ** 2 + (nd.z - n.position.z) ** 2; if (d < bd) { bd = d; best = nd.s; } } r.s = best; }
   private switchRoad(n: Npc, prob: number): boolean {

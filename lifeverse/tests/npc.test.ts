@@ -67,3 +67,50 @@ describe('npcs in the live game', () => {
     h.dispose();
   }, 120000);
 });
+
+describe('crowd behaviour', () => {
+  it('walkers move continuously (no teleports), keep apart, cross streets on foot and pairs stay together', async () => {
+    const h = await createHeadlessGame({ hour: 12 }); const g = h.game;
+    await settle(h, 50, 60);
+    const npcs = g.getSystem<NpcManager>('npcs')!;
+    for (let i = 0; i < 8 && npcs.npcs.filter((n) => !n.interior).length < 6; i++) await settle(h, 50, 30);
+    const street = npcs.npcs.filter((n) => !n.interior && n.route);
+    expect(street.length).toBeGreaterThan(3);
+    // run the population for a while and watch every walker's step length: a change of road or pavement must be walked, never jumped
+    const last = new Map(street.map((n) => [n, n.position.clone()]));
+    let maxStep = 0, crossings = 0, overlaps = 0, samples = 0;
+    for (let f = 0; f < 60 * 8; f++) {
+      h.tick(1 / 60);
+      for (const n of street) {
+        if (!npcs.npcs.includes(n)) continue;
+        const prev = last.get(n)!; const d = Math.hypot(n.position.x - prev.x, n.position.z - prev.z);
+        if (n.state === 'wander' || n.state === 'flee') maxStep = Math.max(maxStep, d);
+        prev.copy(n.position);
+        if (n.crossing) crossings++;
+      }
+      if (f % 30 === 0) {
+        const walkers = npcs.npcs.filter((n) => !n.interior && n.state === 'wander');
+        for (let i = 0; i < walkers.length; i++) for (let j = i + 1; j < walkers.length; j++) { samples++; if (walkers[i].position.distanceTo(walkers[j].position) < 0.45) overlaps++; }
+      }
+    }
+    expect(maxStep).toBeLessThan(0.2); // 6 m/s at most in one 60 Hz step
+    void crossings;
+    // send one walker over to the other pavement: they must walk the whole way (crossing flag up, continuous steps) and arrive
+    const w = npcs.npcs.find((n) => !n.interior && n.route && !n.leader && n.state === 'wander')!;
+    expect(w).toBeTruthy();
+    w.route!.side = -w.route!.side as 1 | -1; w.stateTimer = 1e9; // no new decisions while we watch
+    let sawCrossing = false, biggest = 0; const from = w.position.clone();
+    for (let f = 0; f < 60 * 16 && npcs.npcs.includes(w); f++) {
+      const px = w.position.x, pz = w.position.z; h.tick(1 / 60);
+      biggest = Math.max(biggest, Math.hypot(w.position.x - px, w.position.z - pz));
+      if (w.crossing) sawCrossing = true; else if (sawCrossing && w.state === 'wander') break;
+    }
+    expect(sawCrossing).toBe(true); expect(biggest).toBeLessThan(0.2);
+    expect(from.distanceTo(w.position)).toBeGreaterThan(5); // actually got across the road
+    if (samples > 0) expect(overlaps / samples).toBeLessThan(0.05); // they step round each other
+    // pairs: a follower mirrors the leader's route and stays within arm's reach
+    const follower = npcs.npcs.find((n) => n.leader && npcs.npcs.includes(n.leader));
+    if (follower) { expect(follower.route!.profile).toBe(follower.leader!.route!.profile); expect(follower.position.distanceTo(follower.leader!.position)).toBeLessThan(4); }
+  }, 150000);
+});
+

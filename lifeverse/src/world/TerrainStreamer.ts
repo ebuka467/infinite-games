@@ -152,6 +152,7 @@ export class TerrainStreamer {
     geo.setAttribute('position', new THREE.BufferAttribute(d.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(d.colors, 3));
+    geo.setAttribute('splatA', new THREE.BufferAttribute(d.splatA, 3)); geo.setAttribute('splatB', new THREE.BufferAttribute(d.splatB, 3));
     geo.setIndex(new THREE.BufferAttribute(d.indices, 1));
     const [ox, oz] = chunkOrigin(s.cx, s.cz);
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(ox + CHUNK / 2, (d.minY + d.maxY) / 2, oz + CHUNK / 2), Math.hypot(CHUNK / 2, CHUNK / 2, (d.maxY - d.minY) / 2 + 6) + 1);

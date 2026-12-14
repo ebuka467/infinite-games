@@ -25,6 +25,14 @@ export class Npc {
   /** how much more they can take before they go down (weapons) */ hp = 100;
   lodTick = 0; visible = true; interior = false;
   /** driven by a cinematic scene: the population logic neither moves nor despawns them */ scripted = false;
+  /** where a frightened walker runs from (a car that nearly clipped them; the player otherwise) */
+  threat: { x: number; z: number } | null = null;
+  /** walking pairs: the follower mirrors its leader's route and stops when they stop */
+  leader: Npc | null = null;
+  /** seconds since this walker last had to wait at a kerb or step round somebody — drives the small "huh" reactions */
+  crossWait = 0;
+  /** currently off the pavement line, heading for the other side / another road */
+  crossing = false;
   constructor(readonly person: Person, physics: Physics, x: number, y: number, z: number, heading: number) {
     this.model = buildCharacter(person.appearance); this.group.add(this.model.root);
     this.position.set(x, y, z); this.heading = heading; this.group.position.copy(this.position); this.group.rotation.y = heading;

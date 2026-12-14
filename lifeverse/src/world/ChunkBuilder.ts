@@ -4,12 +4,14 @@
  */
 import { CHUNK, WORLD_HALF, districtAt, zonesAt, farmPlot, ZONES } from './WorldMap';
 import type { Terrain } from './Terrain';
-import { terrainColor } from './TerrainColor';
+import { terrainSurface, lastLayers } from './TerrainColor';
 import { Rng, hash2, smoothstep } from '../core/Random';
 
 export interface ChunkData {
   cx: number; cz: number; res: number;
   positions: Float32Array; normals: Float32Array; colors: Float32Array; indices: Uint32Array;
+  /** surface-layer weights per vertex (grass, meadow, sand | dirt, rock, concrete) for the ground shader's detail textures */
+  splatA: Float32Array; splatB: Float32Array;
   /** (res+1)^2 heights for the Rapier heightfield (column-major: index = ix*(res+1)+iz) */
   heights: Float32Array;
   minY: number; maxY: number; hasWater: boolean; hasLand: boolean;
@@ -46,6 +48,7 @@ export function buildChunk(terrain: Terrain, cx: number, cz: number, res: number
   const skirtCount = res * 4;
   const vcount = n * n + skirtCount;
   const positions = new Float32Array(vcount * 3), normals = new Float32Array(vcount * 3), colors = new Float32Array(vcount * 3);
+  const splatA = new Float32Array(vcount * 3), splatB = new Float32Array(vcount * 3);
   for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
     const vi = iz * n + ix; const x = ox + ix * step, z = oz + iz * step, y = H(ix, iz);
     positions[vi * 3] = x; positions[vi * 3 + 1] = y; positions[vi * 3 + 2] = z;
@@ -54,8 +57,9 @@ export function buildChunk(terrain: Terrain, cx: number, cz: number, res: number
     const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
     normals[vi * 3] = nx; normals[vi * 3 + 1] = ny; normals[vi * 3 + 2] = nz;
     const slope = Math.sqrt(1 - ny * ny) / Math.max(ny, 0.05);
-    const c = terrainColor(terrain, x, z, y, slope);
+    const c = terrainSurface(terrain, x, z, y, slope);
     colors[vi * 3] = c[0]; colors[vi * 3 + 1] = c[1]; colors[vi * 3 + 2] = c[2];
+    const w = lastLayers; splatA[vi * 3] = w[0]; splatA[vi * 3 + 1] = w[1]; splatA[vi * 3 + 2] = w[2]; splatB[vi * 3] = w[3]; splatB[vi * 3 + 1] = w[4]; splatB[vi * 3 + 2] = w[5];
   }
   // indices: two triangles per cell, diagonal chosen along the smaller height difference for crisper ridges
   const idx: number[] = [];
@@ -76,6 +80,7 @@ export function buildChunk(terrain: Terrain, cx: number, cz: number, res: number
     positions[sv * 3] = positions[src * 3]; positions[sv * 3 + 1] = positions[src * 3 + 1] - SKIRT_DEPTH; positions[sv * 3 + 2] = positions[src * 3 + 2];
     normals[sv * 3] = normals[src * 3]; normals[sv * 3 + 1] = normals[src * 3 + 1]; normals[sv * 3 + 2] = normals[src * 3 + 2];
     colors[sv * 3] = colors[src * 3] * 0.8; colors[sv * 3 + 1] = colors[src * 3 + 1] * 0.8; colors[sv * 3 + 2] = colors[src * 3 + 2] * 0.8;
+    for (let q = 0; q < 3; q++) { splatA[sv * 3 + q] = splatA[src * 3 + q]; splatB[sv * 3 + q] = splatB[src * 3 + q]; }
     sv++;
   }
   for (let k = 0; k < border.length; k++) {
@@ -84,7 +89,7 @@ export function buildChunk(terrain: Terrain, cx: number, cz: number, res: number
     idx.push(a, sa, b, b, sa, sb);
   }
   const scatter = withScatter ? scatterChunk(terrain, cx, cz) : new Float32Array(0);
-  return { cx, cz, res, positions, normals, colors, indices: new Uint32Array(idx), heights, minY, maxY, hasWater, hasLand, scatter };
+  return { cx, cz, res, positions, normals, colors, splatA, splatB, indices: new Uint32Array(idx), heights, minY, maxY, hasWater, hasLand, scatter };
 }
 
 /** Deterministic vegetation / rock placement per chunk. */

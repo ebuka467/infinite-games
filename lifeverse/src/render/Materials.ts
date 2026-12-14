@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { groundDetail } from './GroundDetail';
 
 /** Shared materials (marked `shared` so chunk disposal keeps them alive). */
 function shared<T extends THREE.Material>(m: T): T { m.userData.shared = true; return m; }
@@ -59,14 +60,80 @@ function plasterSurface(m: THREE.MeshStandardMaterial) {
     if (slope > 0.5) { vec2 nh = normalize(n.xz + 1e-5); float across = dot(vWorldP.xz, vec2(-nh.y, nh.x)); d *= 1.0 + 0.09 * sin(across * 82.7) * (1.0 - smoothstep(14.0, 34.0, lvDist)); d *= 0.94 + 0.12 * lvNoise(uv * 0.8) * mid; }
     diffuseColor.rgb *= d;`);
 }
-/** terrain: patchy dusty ground — big soft patches, a mid grain and fine grit underfoot */
+/** terrain: photographic grass / meadow / sand / dirt / rock / concrete laid under the vertex tint (see GroundDetail.ts),
+ *  picked per pixel from the two strongest layer weights, triplanar on slopes, plus the old soft patchiness to hide tiling */
+const GROUND_VERT = (s: THREE.WebGLProgramParametersWithUniforms) => {
+  s.vertexShader = s.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec3 splatA; attribute vec3 splatB; varying vec3 vSplatA; varying vec3 vSplatB; varying vec3 vWorldN;')
+    .replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\nvSplatA = splatA; vSplatB = splatB; vWorldN = normalize(mat3(modelMatrix) * objectNormal);');
+};
+const GROUND_PRELUDE = `
+uniform sampler2DArray uGroundC; uniform sampler2DArray uGroundN; uniform float uSplat;
+uniform float uGroundScale[6]; uniform vec3 uGroundMean[6];
+varying vec3 vSplatA; varying vec3 vSplatB; varying vec3 vWorldN;
+vec3 lvGroundPert = vec3(0.0); float lvGroundRough = -1.0; float lvGroundNk = 0.0;
+/* one layer: albedo ratio against the photo's mean, world-space normal tilt, roughness — xz projection, triplanar when steep */
+void lvGroundLayer(int layer, vec3 bw, bool tri, out vec3 alb, out vec3 pert, out float rough) {
+  vec3 p = vWorldP / uGroundScale[layer]; float L = float(layer);
+  vec4 cy = texture(uGroundC, vec3(p.x, p.z, L)); vec4 ny = texture(uGroundN, vec3(p.x, p.z, L));
+  vec2 ty = ny.xy * 2.0 - 1.0;
+  if (tri) {
+    vec4 cx = texture(uGroundC, vec3(p.z, p.y, L)), nx = texture(uGroundN, vec3(p.z, p.y, L));
+    vec4 cz = texture(uGroundC, vec3(p.x, p.y, L)), nz = texture(uGroundN, vec3(p.x, p.y, L));
+    vec2 tx = nx.xy * 2.0 - 1.0, tz = nz.xy * 2.0 - 1.0;
+    alb = cy.rgb * bw.y + cx.rgb * bw.x + cz.rgb * bw.z;
+    rough = ny.b * bw.y + nx.b * bw.x + nz.b * bw.z;
+    pert = vec3(ty.x, 0.0, ty.y) * bw.y + vec3(0.0, tx.y, tx.x) * bw.x + vec3(tz.x, tz.y, 0.0) * bw.z;
+  } else { alb = cy.rgb; rough = ny.b; pert = vec3(ty.x, 0.0, ty.y); }
+  alb = clamp(alb / uGroundMean[layer], 0.2, 3.0);
+}`;
 function groundSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-ground-v1', `
-    vec2 uv = vWorldP.xz;
-    float near = 1.0 - smoothstep(15.0, 45.0, lvDist), mid = 1.0 - smoothstep(60.0, 180.0, lvDist);
-    float g1 = lvNoise(uv * 1.3), g2 = lvNoise(uv * 0.11) * 0.65 + lvNoise(uv * 0.29) * 0.35, g3 = lvNoise(uv * 7.0);
-    float d = 1.0 + 0.09 * (g1 - 0.5) * mid + 0.16 * (g2 - 0.5) * mid + 0.06 * (g3 - 0.5) * near;
-    diffuseColor.rgb *= d;`);
+  m.onBeforeCompile = (s) => {
+    DETAIL_VERT(s); GROUND_VERT(s);
+    Object.assign(s.uniforms, groundDetail.uniforms);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', DETAIL_PRELUDE + GROUND_PRELUDE)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float lvDist = distance(cameraPosition, vWorldP);
+  vec2 uv = vWorldP.xz;
+  float near = 1.0 - smoothstep(15.0, 45.0, lvDist), mid = 1.0 - smoothstep(60.0, 180.0, lvDist);
+  float g1 = lvNoise(uv * 1.3), g2 = lvNoise(uv * 0.11) * 0.65 + lvNoise(uv * 0.29) * 0.35, g3 = lvNoise(uv * 7.0);
+  float fine = 1.0 - 0.7 * uSplat; /* the photos carry the fine grain now; keep the big soft patches that break up tiling */
+  diffuseColor.rgb *= 1.0 + 0.09 * fine * (g1 - 0.5) * mid + 0.16 * (g2 - 0.5) * mid + 0.06 * fine * (g3 - 0.5) * near;
+  if (uSplat > 0.5) {
+    float fade = 1.0 - smoothstep(90.0, 260.0, lvDist);
+    if (fade > 0.001) {
+      float w[6]; w[0] = vSplatA.x; w[1] = vSplatA.y; w[2] = vSplatA.z; w[3] = vSplatB.x; w[4] = vSplatB.y; w[5] = vSplatB.z;
+      int i0 = 0; float w0 = w[0];
+      for (int i = 1; i < 6; i++) { if (w[i] > w0) { w0 = w[i]; i0 = i; } }
+      int i1 = i0 == 0 ? 1 : 0; float w1 = w[i1];
+      for (int i = 0; i < 6; i++) { if (i != i0 && w[i] > w1) { w1 = w[i]; i1 = i; } }
+      if (w0 > 0.001) {
+        vec3 bw = pow(abs(vWorldN), vec3(6.0)); bw /= (bw.x + bw.y + bw.z);
+        bool tri = bw.y < 0.92;
+        /* canonical pair order (by index, not by rank) so the blend is seamless where the two weights cross */
+        int a = min(i0, i1), b = max(i0, i1); float wa = w[a], wb = w[b];
+        vec3 albA, pertA; float roughA; lvGroundLayer(a, bw, tri, albA, pertA, roughA);
+        vec3 alb = albA, pert = pertA; float rough = roughA;
+        if (wb > 0.02) {
+          vec3 albB, pertB; float roughB; lvGroundLayer(b, bw, tri, albB, pertB, roughB);
+          float t = wb / max(wa + wb, 1e-4);
+          t = smoothstep(0.3, 0.7, t + (lvNoise(uv * 0.9) - 0.5) * 0.34);
+          alb = mix(albA, albB, t); pert = mix(pertA, pertB, t); rough = mix(roughA, roughB, t);
+        }
+        alb = mix(vec3(dot(alb, vec3(0.333))), alb, 0.75); /* the ratio keeps the hue swings in check */
+        diffuseColor.rgb *= mix(vec3(1.0), alb, fade);
+        lvGroundPert = pert; lvGroundNk = 0.85 * (1.0 - smoothstep(25.0, 110.0, lvDist)); lvGroundRough = mix(-1.0, rough, step(0.001, fade));
+      }
+    }
+  }
+}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (lvGroundRough >= 0.0) roughnessFactor = mix(roughnessFactor, lvGroundRough, 0.5);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (lvGroundNk > 0.0) normal = normalize(normal + mat3(viewMatrix) * (lvGroundPert * lvGroundNk));');
+  };
+  m.customProgramCacheKey = () => 'lv-ground-v2';
+  return m;
 }
 /** interior floors: terrazzo — a plain ground with white, terracotta and dark chips set in it */
 function terrazzoSurface(m: THREE.MeshStandardMaterial) {

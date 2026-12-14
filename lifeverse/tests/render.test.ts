@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { buildCityPlan, type CityPlanData } from '../src/world/CityPlan';
 import { Terrain } from '../src/world/Terrain';
 import { buildChunk, scatterChunk, SCATTER_KIND, SCATTER_STRIDE } from '../src/world/ChunkBuilder';
+import { terrainSurface, lastLayers, LAYER } from '../src/world/TerrainColor';
+import { ZONES } from '../src/world/WorldMap';
 import { CHUNK, WORLD_HALF, farmPlot } from '../src/world/WorldMap';
 import { buildBuilding } from '../src/render/Buildings';
 import { BUILDING_TYPES } from '../src/world/BuildingTypes';
@@ -27,7 +29,33 @@ describe('terrain chunks', () => {
       expect(d.indices.length % 3).toBe(0);
       for (let i = 0; i < d.indices.length; i++) expect(d.indices[i]).toBeLessThan(d.positions.length / 3);
       if (d.scatter.length) expect(d.scatter.length % SCATTER_STRIDE).toBe(0);
+      // surface layers: one weight triple per vertex, finite, and summing to about one wherever the ground is painted
+      expect(d.splatA.length).toBe(d.positions.length); expect(d.splatB.length).toBe(d.positions.length);
+      expect(finite(d.splatA) && finite(d.splatB)).toBe(true);
+      let bad = 0;
+      for (let v = 0; v < d.positions.length / 3; v++) {
+        const sum = d.splatA[v * 3] + d.splatA[v * 3 + 1] + d.splatA[v * 3 + 2] + d.splatB[v * 3] + d.splatB[v * 3 + 1] + d.splatB[v * 3 + 2];
+        if (sum < 0.9 || sum > 1.1) bad++;
+      }
+      expect(bad).toBe(0);
     }
+  });
+  it('paints the layer the tint says: beach sand, meadow grass, plaza concrete, mountain rock', () => {
+    const at = (x: number, z: number) => { const h = terrain.heightAt(x, z); const n = terrain.normalAt(x, z); const slope = Math.sqrt(1 - n[1] * n[1]) / Math.max(n[1], 0.05); terrainSurface(terrain, x, z, h, slope); return Array.from(lastLayers); };
+    const top = (w: number[]) => w.indexOf(Math.max(...w));
+    expect(top(at(-1962, 1385))).not.toBe(LAYER.rock); // player start: a lawn, not a cliff
+    const sq = ZONES.find((z) => z.kind === 'square'); if (sq) expect(top(at(sq.x, sq.z))).toBe(LAYER.concrete);
+    // the beach: low ground inside the zone and away from any road is sand (the verges of the beach road are red earth by design)
+    const beach = ZONES.find((z) => z.id === 'strip-beach-n')!; let sandy = 0, lowSpots = 0;
+    for (let x = beach.x - beach.r; x <= beach.x + beach.r; x += 12) for (let z = beach.z - beach.r; z <= beach.z + beach.r; z += 24) {
+      const h = terrain.heightAt(x, z); if (h < 0.2 || h > 1.8 || terrain.roadAt(x, z) || Math.hypot(x - beach.x, z - beach.z) > beach.r * 0.7) continue;
+      lowSpots++; if (top(at(x, z)) === LAYER.sand) sandy++;
+    }
+    expect(lowSpots).toBeGreaterThan(0); expect(sandy / lowSpots).toBeGreaterThan(0.6);
+    // a steep face anywhere in the wilderness
+    let steep: number[] | null = null;
+    for (let x = 400; x < 900 && !steep; x += 20) for (let z = -2800; z < -2200; z += 20) { const n = terrain.normalAt(x, z); if (n[1] < 0.75 && terrain.heightAt(x, z) > 20) { steep = at(x, z); break; } }
+    if (steep) expect(top(steep)).toBe(LAYER.rock);
   });
 });
 

@@ -31,6 +31,7 @@ export class Driver {
   /** when set, steer straight at this point instead of the path (pursuit, pulling over) */
   chaseTarget: THREE.Vector3 | null = null; chaseSpeed = 1;
   hold = 0; // seconds to stay stopped
+  private shuntCooldown = 0;
   private stuck = 0; private reversing = 0; private ghostS = 0; arrived = false; aggressive = false;
   private passTimer = 0; private passBias = 0; private passFor = 0; private passTries = 0; private stuckCount = 0; private ghosting = false; debugBlock = ''; debugWho = '';
   constructor(readonly v: Vehicle, public kind: DriverKind) { v.driver = 'ai'; v.engineOn = true; }
@@ -51,6 +52,14 @@ export class Driver {
 
   update(dt: number, vehicles: Vehicle[], npcs: NpcManager | null, playerPos: THREE.Vector3, playerOnFoot: boolean, ghost: boolean) {
     const v = this.v, c = v.controls;
+    // shunted by another vehicle (kerbs and potholes jolt the body too, so the impact only counts with a car alongside): stop,
+    // lean on the horn, give it a moment, then carry on — the ambient world should not simply drive off as if nothing happened
+    this.shuntCooldown -= dt;
+    if (v.lastImpact > 3.5 && this.hold <= 0 && this.shuntCooldown <= 0 && !this.chaseTarget) {
+      const reach = v.spec.length / 2 + 1.5;
+      const culprit = vehicles.some((o) => o !== v && o.position.distanceToSquared(v.position) < (reach + o.spec.length / 2) ** 2);
+      if (culprit) { this.shuntCooldown = 12; this.hold = Math.min(2.5, 0.8 + v.lastImpact * 0.15); if (v.hornTimer <= 0) { v.hornTimer = 1.2; events.emit('vehicle:horn', { vehicleId: v.id }); } }
+    }
     if (this.hold > 0) { this.hold -= dt; c.throttle = 0; c.brake = 1; c.handbrake = true; c.steer = 0; return; }
     c.handbrake = false;
     if (ghost && !this.chaseTarget) { if (!this.ghosting) { this.ghosting = true; v.body.setGravityScale(0, true); } v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.ghostStep(dt); return; }

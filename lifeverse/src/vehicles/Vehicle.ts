@@ -133,7 +133,11 @@ export class Vehicle {
     // impact damage from velocity discontinuities (collisions), ignoring gravity
     const dvx = vel.x - this.prevVel.x, dvy = vel.y - this.prevVel.y + 9.81 * dt, dvz = vel.z - this.prevVel.z; const dv = Math.hypot(dvx, dvy, dvz);
     this.lastImpact = 0;
-    if (dv > 2.5 && this.time > 1.5) { const dmg = (dv - 2.0) * (s.kind === 'bicycle' ? 1.2 : 2.6) * (s.mass > 5000 ? 0.5 : 1); this.damage = clamp(this.damage + dmg, 0, 100); this.lastImpact = dv; this.crashed = 1.5; }
+    if (dv > 2.5 && this.time > 1.5) {
+      const dmg = (dv - 2.0) * (s.kind === 'bicycle' ? 1.2 : 2.6) * (s.mass > 5000 ? 0.5 : 1); this.damage = clamp(this.damage + dmg, 0, 100); this.lastImpact = dv; this.crashed = 1.5;
+      // a glancing hit on a wall or another car must not send the body pin-balling: cap the spin the impact imparted
+      if (!b.isKinematic()) { const w = b.angvel(); const m = Math.hypot(w.x, w.y, w.z); const cap = s.kind === 'bicycle' || s.kind === 'dirtbike' ? 5 : 3.2; if (m > cap) b.setAngvel({ x: w.x * cap / m, y: w.y * cap / m, z: w.z * cap / m }, true); }
+    }
     this.crashed = Math.max(0, this.crashed - dt);
     this.prevVel.set(vel.x, vel.y, vel.z);
     // never let a vehicle sink through the world: the chassis origin rests `chassisY` above the surface, and the suspension

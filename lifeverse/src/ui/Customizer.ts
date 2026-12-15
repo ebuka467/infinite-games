@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { el, clear, fmtMoney } from './dom';
 import { randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
-import { buildBody, onPackReady } from '../characters/Packs';
+import { buildBody, onPackReady, packsEnabled, playerBodyStyle, setPlayerBodyStyle, type BodyStyle } from '../characters/Packs';
 import { Animator, poseModel } from '../characters/Animations';
 import type { Expression } from '../characters/Face';
 import { WARDROBE, type ClothingItem, type Slot } from '../characters/Wardrobe';
@@ -144,6 +144,7 @@ export class Customizer {
     if (this.tab === 'body') {
       section('Presets', el('div', { class: 'opt-row' }, PRESETS.map((p) => el('button', { onclick: () => change(() => Object.assign(this.app, p.app)) }, [p.name]))));
       section('Skin tone', swatches(SKIN_TONES, this.app.skin, (v) => (this.app.skin = v)));
+      if (packsEnabled()) section('Body style', options(['pack', 'classic'] as BodyStyle[], playerBodyStyle(), (v) => setPlayerBodyStyle(v)), el('p', { class: 'hint' }, [playerBodyStyle() === 'pack' ? 'The island\'s character pack: your outfit picks the figure, its hair and face are the pack\'s own.' : 'The sculpted classic body: every face, hair and build control applies.']));
       section('Build', slider('Height', 0.88, 1.12, 0.01, this.app.height, (v) => (this.app.height = v)), slider('Build', 0.85, 1.25, 0.01, this.app.build, (v) => (this.app.build = v)), slider('Frame', 0, 1, 0.02, this.app.frame ?? 0.5, (v) => (this.app.frame = v)));
       section('Preview pose', options(['idle', 'walk', 'run', 'wave', 'dance-1', 'sit', 'cheer', 'think'], this.previewAnim, (v) => (this.previewAnim = v)));
       section('Mood', options(MOODS, this.previewMood, (v) => (this.previewMood = v)));

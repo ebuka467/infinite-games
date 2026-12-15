@@ -309,12 +309,14 @@ export function buildPackCharacter(t: PackTemplate, app: Appearance): PackCharac
   // procedural rig (which rests at identity) sit the same way here, and follow the joint when it moves
   const bones = {} as Record<BoneName, THREE.Bone>;
   for (const g of BONES) { const s = t.sockets[g]; const sock = new THREE.Bone(); sock.name = `socket:${g}`; sock.quaternion.copy(s.quat).invert(); sock.scale.setScalar(1 / s.scale); joints[s.joint].add(sock); bones[g] = sock; }
-  const face = new FaceRig(new THREE.Mesh(new THREE.BufferGeometry(), material), {}); face.mesh.visible = false; bones.head.add(face.mesh);
+  // no morph-target face on the packs: an empty FaceRig keeps the Animator's face calls and the visibility toggles harmless (never added to the scene)
+  const face = new FaceRig(new THREE.Mesh(new THREE.BufferGeometry(), material), {}); face.mesh.visible = false;
   const attachments: THREE.Object3D[] = [face.mesh];
   const m = measure(app);
   const model: PackCharacter = {
     kind: 'pack', pack: t.id, template: t, joints,
-    root, mesh, headMesh, face, bones, attachments, appearance: app, measure: m, scale: scale * t.fit, headTop: t.height,
+    // scale is relative to the 1.76 m procedural adult (the fit is folded into the root), headTop in the same units
+    root, mesh, headMesh, face, bones, attachments, appearance: app, measure: m, scale, headTop: t.height * t.fit,
     setHeadVisible(v) { headMesh.visible = v; },
     setAppearance(next) { paletteFor(t, next, palette); model.appearance = next; model.measure = measure(next); },
     applyPose(pose: Pose, restHipsY = 0.98) {
@@ -338,6 +340,12 @@ let enabled = true;
 /** `?procedural=1` / tests: everyone keeps the procedural body */
 export function setPacksEnabled(v: boolean) { enabled = v; }
 export const packsEnabled = () => enabled && packsAvailable();
+/** the player's own choice (customizer → Body style): the pack like everyone else, or the sculpted classic body where every face control applies */
+export type BodyStyle = 'pack' | 'classic';
+const BODY_KEY = 'lifeverse.body';
+export function playerBodyStyle(): BodyStyle { try { return typeof localStorage !== 'undefined' && localStorage.getItem(BODY_KEY) === 'classic' ? 'classic' : 'pack'; } catch { return 'pack'; } }
+export function setPlayerBodyStyle(v: BodyStyle) { try { if (v === 'classic') localStorage.setItem(BODY_KEY, v); else localStorage.removeItem(BODY_KEY); } catch { /* private mode */ } }
+const wantsPack = (seed: string | number) => seed !== 'player' || playerBodyStyle() === 'pack';
 const hash32 = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 /**
  * The pack for a wardrobe draw: the garments' tags decide (uniforms → worker / tactical, smart and formal → suit or
@@ -371,12 +379,12 @@ export function packFor(app: Appearance, feminine = (app.frame ?? 0.5) > 0.5, se
  * NpcManager swap once it lands via onPackReady), the procedural rig otherwise and for children.
  */
 export function buildBody(app: Appearance, feminine?: boolean, seed: string | number = 0): CharacterModel {
-  const id = packsEnabled() ? packFor(app, feminine, seed) : null;
+  const id = packsEnabled() && wantsPack(seed) ? packFor(app, feminine, seed) : null;
   if (id && ensurePack(id)) { const t = templates.get(id)!; try { return buildPackCharacter(t, app); } catch (e) { console.warn(`[packs] ${id}: ${(e as Error)?.message ?? e}`); } }
   return buildCharacter(app);
 }
 /** true when `model` is the procedural body and the pack it should wear has arrived since it was built */
 export function bodyUpgradable(model: CharacterModel, feminine?: boolean, seed: string | number = 0): boolean {
-  if (isPackCharacter(model) || !packsEnabled()) return false;
+  if (isPackCharacter(model) || !packsEnabled() || !wantsPack(seed)) return false;
   const id = packFor(model.appearance, feminine, seed); return !!id && templates.has(id);
 }

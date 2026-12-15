@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { protoFromGltf } from '../src/vehicles/VehicleModel';
-import { FLEET } from '../src/vehicles/Fleet';
+import { FLEET, FLEET_BY_ID, TRAFFIC_POOL, SERVICE_POOL, TAXI_POOL, DISTRICT_FLAVOUR, PLACE_FLEETS } from '../src/vehicles/Fleet';
+import { MINT } from '../src/assets/Mint';
 import { MODEL_DIMS } from '../src/vehicles/ModelDims';
 
 /**
@@ -48,4 +49,19 @@ describe('imported vehicle GLBs', () => {
       expect(b.min.y, `${s.id} keel`).toBeGreaterThan(-0.05); expect(b.max.z, `${s.id} stern at origin`).toBeLessThan(0.3); expect(-b.min.z, `${s.id} length`).toBeGreaterThan(s.length * 0.7);
     }
   }, 60000);
+});
+
+describe('fleet catalogue', () => {
+  it('ids are unique, every pool entry names a spec, and every Mint spec names a bundled model', () => {
+    const ids = FLEET.map((s) => s.id); expect(ids.filter((x, i) => ids.indexOf(x) !== i), 'duplicate ids').toEqual([]);
+    const missing: string[] = []; const check = (list: readonly string[], where: string) => { for (const id of list) if (!FLEET_BY_ID[id]) missing.push(`${where}:${id}`); };
+    check(TRAFFIC_POOL, 'traffic'); check(SERVICE_POOL, 'service'); check(TAXI_POOL, 'taxi');
+    for (const [d, l] of Object.entries(DISTRICT_FLAVOUR)) check(l, d);
+    for (const f of PLACE_FLEETS) check(f.pool, `place:${(f.ids ?? f.kinds ?? f.buildings ?? [])[0]}`);
+    expect(missing).toEqual([]);
+    const unknownModels = FLEET.filter((s) => s.source === 'mint' && !MINT[s.mint!.slug]).map((s) => `${s.id} → ${s.mint!.slug}`); expect(unknownModels, 'Mint slugs absent from the manifest').toEqual([]);
+    expect(FLEET.filter((s) => s.source === 'mint').length).toBeGreaterThan(300);
+    // the Lagos trio ride on Mint artwork now, the keke on three wheels
+    expect(FLEET_BY_ID['danfo-bus'].source).toBe('mint'); expect(FLEET_BY_ID['keke-napep'].mint?.wheels).toBe(3); expect(FLEET_BY_ID['okada-bike'].mint?.wheels).toBe(2);
+  });
 });

@@ -32,7 +32,7 @@ export class Driver {
   chaseTarget: THREE.Vector3 | null = null; chaseSpeed = 1;
   hold = 0; // seconds to stay stopped
   private shuntCooldown = 0;
-  private stuck = 0; private reversing = 0; private ghostS = 0; arrived = false; aggressive = false;
+  private stuck = 0; private stuckDist = 0; private reversing = 0; private ghostS = 0; arrived = false; aggressive = false;
   private passTimer = 0; private passBias = 0; private passFor = 0; private passTries = 0; private stuckCount = 0; private ghosting = false; debugBlock = ''; debugWho = '';
   constructor(readonly v: Vehicle, public kind: DriverKind) { v.driver = 'ai'; v.engineOn = true; }
 
@@ -50,7 +50,9 @@ export class Driver {
   get target(): RoutePoint | null { return this.path[Math.min(this.idx, this.path.length - 1)] ?? null; }
   get remaining() { let s = 0; for (let i = Math.max(1, this.idx); i < this.path.length; i++) s += Math.hypot(this.path[i].x - this.path[i - 1].x, this.path[i].z - this.path[i - 1].z); return s; }
 
-  update(dt: number, vehicles: Vehicle[], npcs: NpcManager | null, playerPos: THREE.Vector3, playerOnFoot: boolean, ghost: boolean) {
+  /** the vehicle this driver is currently waiting behind (read by the other drivers to break a mutual stand-off) */
+  blockedBy: Vehicle | null = null;
+  update(dt: number, vehicles: Vehicle[], npcs: NpcManager | null, playerPos: THREE.Vector3, playerOnFoot: boolean, ghost: boolean, drivers: Map<Vehicle, Driver> | null = null) {
     const v = this.v, c = v.controls;
     // shunted by another vehicle (kerbs and potholes jolt the body too, so the impact only counts with a car alongside): stop,
     // lean on the horn, give it a moment, then carry on — the ambient world should not simply drive off as if nothing happened
@@ -85,7 +87,11 @@ export class Driver {
       const p = this.path[this.idx]; tx = p.x; tz = p.z;
       if (this.passFor > 0) { // overtaking a stationary obstacle: shift the aim point toward the road centre
         this.passFor -= dt; const q = this.path[Math.max(0, this.idx - 1)]; let dx = p.x - q.x, dz = p.z - q.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-        tx += dz * this.passBias; tz -= dx * this.passBias; // left of travel = (+tz, −tx)
+        // a right-hand try stays on the carriageway: the lane already hugs the kerb side, so the room there is what is left between
+        // the lane and the kerb — on a 7 m lane next to nothing (never up on the pavement, among the bike racks and lamp posts)
+        const laneOff = Math.min(p.halfWidth * 0.5, 4.2, Math.max(1.2, p.halfWidth - (p.halfWidth <= 3.6 ? 0.4 : 2.0) - 1.5)); const roomRight = Math.max(0, p.halfWidth - laneOff - v.spec.width / 2 - 0.2);
+        const bias = Math.max(this.passBias, -roomRight);
+        tx += dz * bias; tz -= dx * bias; // left of travel = (+tz, −tx)
       }
       // speed from road class, scaled, reduced by the heading change coming up in the next ~30 m
       // slow for bends: heading change over the braking horizon, weighted by how soon it comes
@@ -99,9 +105,22 @@ export class Driver {
     const want = Math.atan2(tx - v.position.x, tz - v.position.z); const err = wrapAngle(want - v.heading);
     let steer = clamp(-err / v.spec.steerMax, -1, 1); if (v.forwardSpeed < -0.5) steer = -steer;
     // ── obstacles ahead: vehicles, pedestrians, the player on foot ──
-    const reach = 7 + v.speed * 1.3 + v.spec.length * 0.5; let blockDist = Infinity, blockStill = false, nearStill = false;
-    const ahead = (x: number, z: number, lateral: number, still = false) => { _rel.set(x - v.position.x, 0, z - v.position.z); const f = _rel.x * Math.sin(v.heading) + _rel.z * Math.cos(v.heading); const l = -_rel.x * Math.cos(v.heading) + _rel.z * Math.sin(v.heading); if (f > -1 && f < reach && Math.abs(l) < lateral && f < blockDist) { blockDist = f; blockStill = still; } };
-    for (const o of vehicles) { if (o === v) continue; const d2 = (o.position.x - v.position.x) ** 2 + (o.position.z - v.position.z) ** 2; if (d2 > (reach + 6) ** 2) continue; if (this.kind === 'police' && this.chaseTarget && o.playerInside) continue; const before = blockDist; const parked = !o.driver && !o.playerInside; const still = parked || o.speed < 1; ahead(o.position.x, o.position.z, v.spec.width / 2 + o.spec.width / 2 + (still ? 0.2 : 0.6), still); if (still && this.passFor > 0) { _rel.set(o.position.x - v.position.x, 0, o.position.z - v.position.z); const f = _rel.x * Math.sin(v.heading) + _rel.z * Math.cos(v.heading); if (f > -2 && f < 10) nearStill = true; } if (blockDist !== before) this.debugWho = `${o.spec.id}#${o.id} spd ${o.speed.toFixed(1)} at ${o.position.x.toFixed(0)},${o.position.z.toFixed(0)} amb ${o.ambient} drv ${o.driver} pin ${o.playerInside}`; }
+    const reach = 7 + v.speed * 1.3 + v.spec.length * 0.5; let blockDist = Infinity, blockStill = false, nearStill = false, blockLat = 0, blockHalf = 0;
+    const ahead = (x: number, z: number, lateral: number, still = false, half = 0.5) => { _rel.set(x - v.position.x, 0, z - v.position.z); const f = _rel.x * Math.sin(v.heading) + _rel.z * Math.cos(v.heading); const l = -_rel.x * Math.cos(v.heading) + _rel.z * Math.sin(v.heading); if (f > -1 && f < reach && Math.abs(l) < lateral && f < blockDist) { blockDist = f; blockStill = still; blockLat = l; blockHalf = half; } }; // l > 0: right of travel
+    let blockVeh: Vehicle | null = null;
+    for (const o of vehicles) {
+      if (o === v) continue; const d2 = (o.position.x - v.position.x) ** 2 + (o.position.z - v.position.z) ** 2; if (d2 > (reach + 6) ** 2) continue; if (this.kind === 'police' && this.chaseTarget && o.playerInside) continue;
+      const before = blockDist; const parked = !o.driver && !o.playerInside; const still = parked || o.speed < 1;
+      // two drivers each waiting for the other at a crossing (both 'ahead' of each other, both stopped) would sit nose to nose until
+      // the pass-around logic sends them creeping into one another: one of them goes first — a cab with a fare before ambient
+      // traffic, otherwise by id — as long as the other is not right under the bonnet
+      const od = drivers?.get(o);
+      if (od && od.blockedBy === v && o.speed < 1 && v.speed < 1) { const mine = this.aggressive && !od.aggressive ? true : !this.aggressive && od.aggressive ? false : v.id < o.id; if (mine) { _rel.set(o.position.x - v.position.x, 0, o.position.z - v.position.z); const f = _rel.x * Math.sin(v.heading) + _rel.z * Math.cos(v.heading); if (f > v.spec.length / 2 + 1.5) continue; } }
+      ahead(o.position.x, o.position.z, v.spec.width / 2 + o.spec.width / 2 + (still ? 0.2 : 0.6), still, o.spec.width / 2);
+      if (still && this.passFor > 0) { _rel.set(o.position.x - v.position.x, 0, o.position.z - v.position.z); const f = _rel.x * Math.sin(v.heading) + _rel.z * Math.cos(v.heading); if (f > -2 && f < 10) nearStill = true; }
+      if (blockDist !== before) { blockVeh = o; this.debugWho = `${o.spec.id}#${o.id} spd ${o.speed.toFixed(1)} at ${o.position.x.toFixed(0)},${o.position.z.toFixed(0)} amb ${o.ambient} drv ${o.driver} pin ${o.playerInside}`; }
+    }
+    this.blockedBy = blockVeh;
     // level crossings: a moving train anywhere near the road ahead means stop well short of it
     for (const o of vehicles) {
       if (o.spec.drivetrain !== 'rail' || o.speed < 1) continue; const d2 = (o.position.x - v.position.x) ** 2 + (o.position.z - v.position.z) ** 2; if (d2 > 90 * 90) continue;
@@ -121,8 +140,12 @@ export class Driver {
     // a stationary vehicle in the lane: after a short wait, pull out around it
     if (blockDist < 12 && blockStill && v.speed < 1.5) {
       this.passTimer += dt;
-      if (this.passTimer > 1.2 && this.passFor <= 0) { this.passBias = 2.4; this.passFor = 5; this.passTimer = 0; this.passTries = 1; }
-      else if (this.passTimer > 3 && this.passFor > 0) { this.passTimer = 0; this.passTries++; this.reversing = 1.2; this.passBias = (this.passTries % 2 ? 1 : -1) * Math.min(3.6, 2.4 + this.passTries * 0.4); this.passFor = 6; } // back up and try wider / the other side
+      // the first try pulls out to the left just far enough to clear the obstacle where it actually sits (a car parked half a metre
+      // to the right needs less than one dead ahead); later tries back up — further when nose-to-tail, the swing needs room — and go
+      // wider, or try the other side
+      const clear = v.spec.width / 2 + blockHalf + 0.5 - blockLat; // leftward shift that puts the obstacle just outside our flank
+      if (this.passTimer > 1.2 && this.passFor <= 0) { this.passBias = clamp(clear, 1.2, 3.2); this.passFor = 5; this.passTimer = 0; this.passTries = 1; }
+      else if (this.passTimer > 3 && this.passFor > 0) { this.passTimer = 0; this.passTries++; this.reversing = blockDist < bonnet + 1.5 ? 3.2 : blockDist < bonnet + 3 ? 2.2 : 1.2; this.passBias = this.passTries % 2 ? Math.min(3.8, clamp(clear, 1.2, 3.2) + this.passTries * 0.3) : -Math.min(3.6, 2.4 + this.passTries * 0.4); this.passFor = 6; }
     } else { this.passTimer = Math.max(0, this.passTimer - dt); if (this.passFor <= 0) this.passTries = 0; }
     // ── throttle / brake ──
     const diff = targetSpeed - v.forwardSpeed;
@@ -133,8 +156,13 @@ export class Driver {
     else if (diff < -0.6) { c.throttle = 0; c.brake = clamp(-diff * 0.35, 0.15, 1); }
     else { c.throttle = targetSpeed > 0.5 ? 0.12 : 0; c.brake = targetSpeed < 0.5 ? 1 : 0; }
     if (targetSpeed < 0.3 && v.speed < 0.5) c.handbrake = true;
-    // ── stuck: wanted to move, did not ──
-    if (targetSpeed > 1.5 && v.speed < 0.35 && blockDist === Infinity) { this.stuck += dt; if (this.stuck > 2.5) { this.stuck = 0; if (++this.stuckCount >= 3) this.unstick(); else this.reversing = 1.4; } } else { this.stuck = Math.max(0, this.stuck - dt); if (v.speed > 2) this.stuckCount = 0; }
+    // ── stuck: wanted to move, did not — judged on ground covered over a few seconds, so a car jittering against a kerb, a
+    // bollard or a bike rack (speed flickering, never quite zero) counts as stuck too instead of grinding its bodywork to 100 % damage
+    if (targetSpeed > 1.5 && blockDist === Infinity) {
+      this.stuck += dt; this.stuckDist += v.speed * dt;
+      if (this.stuck > 3) { if (this.stuckDist < 2.5) { if (++this.stuckCount >= 3) this.unstick(); else this.reversing = 1.6; } this.stuck = 0; this.stuckDist = 0; }
+    } else { this.stuck = 0; this.stuckDist = 0; }
+    if (v.speed > 3) this.stuckCount = 0;
   }
 
   /** last resort after repeated failed reversing attempts: set the vehicle back onto its lane */
@@ -362,7 +390,7 @@ export class TrafficSystem implements GameSystem {
     for (const [v, d] of this.drivers) {
       if (!live.has(v)) { this.drivers.delete(v); continue; }
       const far = !v.playerInside && ((v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2 > 300 * 300 || !g.terrainStreamer.hasPhysicsAt(v.position.x, v.position.z));
-      d.update(dt, vm.vehicles, this.npcs, pl, onFoot, far);
+      d.update(dt, vm.vehicles, this.npcs, pl, onFoot, far, this.drivers);
     }
   }
   update(dt: number) {

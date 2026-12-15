@@ -109,7 +109,11 @@ export class RoadGraph {
     for (let i = 0; i < route.length; i++) {
       const n = this.nodes[route[i]]; const p = this.nodes[route[Math.max(0, i - 1)]], q = this.nodes[route[Math.min(route.length - 1, i + 1)]];
       let tx = q.x - p.x, tz = q.z - p.z; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
-      const off = Math.min(n.halfWidth * laneOffset, 4.2); // right of travel = (−tz, tx)
+      // lane centre: half the carriageway out, but never inside the kerb-side parking strip — a 10 m street parks a 2 m car
+      // against each kerb (narrow lanes park half on the pavement, highways and dirt roads not at all), and the lane runs a car's
+      // width plus clearance inside it, otherwise every parked car is an obstacle in the lane and the traffic pushes through it
+      const cls = n.profile?.road.cls; const parkedIn = cls === 'highway' || cls === 'dirt' ? 0 : n.halfWidth <= 3.6 ? 0.4 : 2.0;
+      const off = Math.min(n.halfWidth * laneOffset, 4.2, Math.max(1.2, n.halfWidth - parkedIn - 1.5)); // right of travel = (−tz, tx)
       out.push({ x: n.x - tz * off, y: n.y, z: n.z + tx * off, halfWidth: n.halfWidth, speed: n.speed });
     }
     return out;

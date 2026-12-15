@@ -117,4 +117,26 @@ describe('world geography', () => {
       }
     }
   });
+  it('crossing roads meet on one level: no deck steps more than a kerb high where one road runs onto another carriageway', () => {
+    // every node of every road that lies on another road's asphalt must sit on that road's surface — the junction solve pins the
+    // crossing and levels a platform either side of it; a hump inside that platform is a step the traffic slams into
+    const roads = terrain.roadProfiles.filter((p) => !['runway', 'taxiway', 'airstrip'].includes(p.road.cls));
+    const cell = 32; const hash = new Map<string, { p: (typeof roads)[number]; i: number }[]>(); const key = (x: number, z: number) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+    for (const p of roads) for (let i = 1; i < p.nodes.length; i++) { const a = p.nodes[i - 1], b = p.nodes[i]; for (let x = Math.min(a.x, b.x) - 8; x <= Math.max(a.x, b.x) + 8 + cell; x += cell) for (let z = Math.min(a.z, b.z) - 8; z <= Math.max(a.z, b.z) + 8 + cell; z += cell) { const k = key(x, z); (hash.get(k) ?? hash.set(k, []).get(k)!).push({ p, i }); } }
+    const steps: { d: number; where: string }[] = []; let samples = 0;
+    for (const p of roads) for (const n of p.nodes) {
+      const segs = hash.get(key(n.x, n.z)); if (!segs) continue; const seen = new Set<string>();
+      for (const { p: q, i } of segs) {
+        if (q === p || seen.has(q.road.id)) continue; const a = q.nodes[i - 1], b = q.nodes[i];
+        const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6; const t = Math.max(0, Math.min(1, ((n.x - a.x) * dx + (n.z - a.z) * dz) / l2));
+        if (Math.hypot(n.x - a.x - dx * t, n.z - a.z - dz * t) > q.halfWidth - 0.3) continue; seen.add(q.road.id);
+        const diff = Math.abs(n.y - (a.y + (b.y - a.y) * t)); if (diff > 3) continue; // a bridge over another road is meant to differ
+        samples++; steps.push({ d: diff, where: `${p.road.id} over ${q.road.id} at ${n.x.toFixed(0)},${n.z.toFixed(0)}` });
+      }
+    }
+    steps.sort((u, v) => v.d - u.d);
+    expect(samples).toBeGreaterThan(2000);
+    expect(steps[0].d, steps.slice(0, 5).map((s) => `${s.d.toFixed(2)} ${s.where}`).join(' | ')).toBeLessThan(0.25);
+    expect(steps.filter((s) => s.d > 0.12).length, 'crossings with a step over 12 cm').toBeLessThan(8);
+  });
 });

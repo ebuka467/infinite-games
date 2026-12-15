@@ -166,24 +166,54 @@ export class Terrain {
       }
       const groups = new Map<number, number[]>(); junctions.forEach((_, i) => { const r = findJ(i); (groups.get(r) ?? groups.set(r, []).get(r)!).push(i); });
       for (const idxs of groups.values()) {
-        if (idxs.length < 2) continue; const ms = idxs.flatMap((i) => junctions[i].members); if (ms.some((m) => rigid(m.p))) continue; // never bend a highway for a lane
+        if (idxs.length < 2) continue; const ms = idxs.flatMap((i) => junctions[i].members);
+        // never bend a highway for a lane: a group with a highway crossing in it takes the highway's level (the crossing is set
+        // already; its neighbours come up or down to it instead of leaving a step inside the highway's carriageway), unless the
+        // group holds highway crossings at two different heights, or a neighbour so far off that pulling it over would be a ramp
+        const rigidJ = idxs.filter((i) => junctions[i].members.some((m) => rigid(m.p)));
+        if (rigidJ.length) {
+          const y = junctions[rigidJ[0]].y; if (rigidJ.some((i) => Math.abs(junctions[i].y - y) > 0.05)) continue;
+          for (const i of idxs) { if (rigidJ.includes(i) || Math.abs(junctions[i].y - y) > 2) continue; junctions[i].y = y; for (const m of junctions[i].members) pin(m.p, m.n, y); }
+          continue;
+        }
         const y = ms.reduce((acc, m) => acc + m.n.y, 0) / ms.length; for (const i of idxs) { junctions[i].y = y; for (const m of junctions[i].members) pin(m.p, m.n, y); }
       }
     }
-    // 3b. level platforms: every (non-rigid) road is held flat across a junction — wide enough to cover the other roads'
-    // carriageways and pavements — so crossing decks never step and the ground under them is one plane (no terrain wedges)
+    // 3b. level platforms: every (non-rigid) road is held level across a junction — far enough to cover the other roads'
+    // carriageways and pavements (further for a skewed crossing, where the carriageways overlap for longer) — so crossing decks
+    // never step and the ground under them is one plane (no terrain wedges). A highway keeps its grade, so a road crossing one
+    // is not flat but follows the highway's surface across it.
+    const dirAt = (p: RoadProfile, n: RoadProfile['nodes'][number]): [number, number] => { const i = p.nodes.indexOf(n); const a = p.nodes[Math.max(0, i - 1)], b = p.nodes[Math.min(p.nodes.length - 1, i + 1)]; const dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
     for (const j of junctions) {
       for (const m of j.members) {
         if (rigid(m.p) && !j.force) continue;
-        const others = j.members.filter((o) => o.p !== m.p); const R = (others.length ? Math.max(...others.map((o) => o.p.halfWidth)) : m.p.halfWidth) + 4;
+        const others = j.members.filter((o) => o.p !== m.p);
+        const [fx, fz] = dirAt(m.p, m.n); let R = m.p.halfWidth;
+        for (const o of others) { const [ox, oz] = dirAt(o.p, o.n); const sin = j.force ? 1 : Math.sqrt(Math.max(0, 1 - (fx * ox + fz * oz) ** 2)); R = Math.max(R, Math.min(40, o.p.halfWidth / Math.max(sin, 0.2))); } // (a seam between two legs of one road is not a crossing)
+        R += 4;
+        const slope = j.force ? null : others.find((o) => rigid(o.p)) ?? null;
+        const levelAt = (x: number, z: number) => (slope ? this.heightOnProfile(slope.p, this.arcNear(slope.p, slope.n, x, z)) : j.y);
         const fixed = pins.get(m.p);
         for (const dir of [-1, 1]) {
           const s = m.n.s + dir * R; if (s <= 0.5 || s >= m.p.length - 0.5) continue;
-          let blocked = false; if (fixed) for (const [o, oy] of fixed) if (o !== m.n && ((o.s > Math.min(m.n.s, s) - 0.01 && o.s < Math.max(m.n.s, s) + 0.01) || (Math.abs(o.s - s) < 5 && Math.abs(oy - j.y) > 0.3))) { blocked = true; break; }
+          // another pin inside the platform (or a differently-levelled one within 5 m of its edge) means two junctions are fighting
+          // over this stretch: leave it to the re-grade — unless that pin already sits at this platform's height, in which case the
+          // platform simply continues through it
+          let blocked = false; if (fixed) for (const [o, oy] of fixed) if (o !== m.n && Math.abs(oy - j.y) > 0.01 && ((o.s > Math.min(m.n.s, s) - 0.01 && o.s < Math.max(m.n.s, s) + 0.01) || (Math.abs(o.s - s) < 5 && Math.abs(oy - j.y) > 0.3))) { blocked = true; break; }
           if (blocked) continue;
-          const n = this.nodeAt(m.p, s); if (pins.get(m.p)?.has(n)) continue; pin(m.p, n, j.y);
-          // easing node a little further out: half-way between the platform and the grade beyond (a vertical curve instead of one hard kink)
-          const s2 = s + dir * 6; if (s2 > 0.5 && s2 < m.p.length - 0.5) { const n2 = this.nodeAt(m.p, s2); if (!pins.get(m.p)?.has(n2)) n2.y = (j.y + this.heightOnProfile(m.p, s + dir * 12)) / 2; }
+          const n = this.nodeAt(m.p, s); if (!pins.get(m.p)?.has(n)) pin(m.p, n, levelAt(n.x, n.z));
+          // every node between the junction and the platform edge lies on the platform too: the re-grade only limits slopes, so an
+          // unpinned node in here would keep its old height (anything within grade × spacing — a 30 cm hump three metres from the
+          // crossing) and the crossing road's deck would stand on it as a kerb-high step across the carriageway
+          const lo = Math.min(m.n.s, s), hi = Math.max(m.n.s, s);
+          for (const o of m.p.nodes) if (o !== m.n && o !== n && o.s > lo && o.s < hi && !pins.get(m.p)?.has(o)) pin(m.p, o, levelAt(o.x, o.z));
+          // easing node a little further out: half-way between the platform and the grade beyond (a vertical curve instead of one hard
+          // kink) — but not when another pin sits within that run (the next junction's platform is right there: the re-grade between
+          // the two pins is the transition, and an easing node dropped inside the neighbouring platform would be a hump in it)
+          const s2 = s + dir * 6; if (s2 > 0.5 && s2 < m.p.length - 0.5) {
+            let pinnedBeyond = false; const f2 = pins.get(m.p); if (f2) for (const o of f2.keys()) { const ds = (o.s - s) * dir; if (ds > 0.01 && ds <= 12.01) { pinnedBeyond = true; break; } }
+            if (!pinnedBeyond) { const n2 = this.nodeAt(m.p, s2); if (!pins.get(m.p)?.has(n2)) n2.y = (n.y + this.heightOnProfile(m.p, s + dir * 12)) / 2; }
+          }
         }
       }
     }
@@ -207,6 +237,15 @@ export class Terrain {
     if (Math.abs(best.s - s) < 1) return best;
     let i = 1; while (i < n.length - 1 && n[i].s < s) i++; const a = n[i - 1], b = n[i]; const t = clamp((s - a.s) / Math.max(1e-6, b.s - a.s), 0, 1);
     const node = { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), y: lerp(a.y, b.y, t), s }; n.splice(i, 0, node); return node;
+  }
+  /** Arc length along `p` of the point nearest (x, z), searched on the segments around `near` (a junction node). */
+  private arcNear(p: RoadProfile, near: RoadProfile['nodes'][number], x: number, z: number): number {
+    const n = p.nodes; const i0 = n.indexOf(near); let best = near.s, bd = Infinity;
+    for (let i = Math.max(1, i0 - 8); i <= Math.min(n.length - 1, i0 + 8); i++) {
+      const a = n[i - 1], b = n[i]; const dx = b.x - a.x, dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6; const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / l2, 0, 1);
+      const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t); if (d < bd) { bd = d; best = a.s + (b.s - a.s) * t; }
+    }
+    return best;
   }
   private heightOnProfile(p: RoadProfile, s: number) { const n = p.nodes; let i = 1; while (i < n.length - 1 && n[i].s < s) i++; const a = n[i - 1], b = n[i]; const t = clamp((s - a.s) / Math.max(1e-6, b.s - a.s), 0, 1); return lerp(a.y, b.y, t); }
 

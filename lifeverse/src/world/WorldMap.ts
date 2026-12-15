@@ -259,7 +259,7 @@ export const ARTERIALS: Road[] = [
   { id: 'mountain-pass', cls: 'street', name: 'Mountain Pass Road', points: [[-900, -1200], [-800, -1600], [-700, -2000], [-700, -2500], [-900, -2800], [-1400, -2900]] },
   { id: 'lake-road', cls: 'dirt', name: 'Lake Trail', points: [[200, -1400], [200, -1700], [140, -1880], [330, -1905], [600, -2050], [940, -2240], [1120, -2420], [1300, -2700], [1600, -2860]] },
   { id: 'strip-road', cls: 'dirt', name: 'Strip Track', points: [[1600, -2860], [1900, -2700], [2100, -2200], [2300, -1200]] },
-  { id: 'farm-lane', cls: 'lane', name: 'Farm Lane', points: [[-1700, -1300], [-1620, -1240], [-1500, -1200], [-1450, -1050], [-1300, -900]] },
+  { id: 'farm-lane', cls: 'lane', name: 'Farm Lane', points: [[-1700, -1300], [-1700, -1230], [-1600, -1180], [-1500, -1200], [-1450, -1050]] }, // leaves Village Road squarely and rejoins it at the fields' far corner (its old last leg lay on top of the road)
   { id: 'hacienda-drive', cls: 'lane', name: 'Hacienda drive', points: [[-2100, -1600], [-2240, -1740]] },
   { id: 'airport-service', cls: 'street', name: 'Airport Service Road', points: [[-1700, 250], [-1900, 160], [-2100, 160], [-2300, 160], [-2500, 150], [-2700, 140], [-2900, 150]] },
   { id: 'runway', cls: 'runway', name: 'Runway 09/27', points: [[-3600, 250], [-1800, 250]] },

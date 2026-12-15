@@ -127,7 +127,7 @@ export class VehicleManager implements GameSystem {
         if (this.nearJunction(p, pt.x, pt.z)) continue;
         const d2 = (pt.x - f.x) ** 2 + (pt.z - f.z) ** 2; if (d2 > 200 * 200) continue;
         wanted.add(key); if (this.parkedKeys.has(key) || this.ambient.size >= this.maxAmbient) continue;
-        const side = (h >>> 4) & 1 ? 1 : -1; const off = p.halfWidth <= 3.6 ? p.halfWidth + 0.6 : p.halfWidth - 1.0; // narrow lanes: park half on the kerb
+        const side = (h >>> 4) & 1 ? 1 : -1; const off = p.halfWidth <= 3.6 ? p.halfWidth + 0.6 : p.halfWidth - 0.9; // narrow lanes: park half on the kerb; elsewhere tight against it (the lane points stay a car's width inside, see RoadGraph.lanePoints)
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
         if (g.terrain.isWater(x, z) || Math.hypot(x - g.player.position.x, z - g.player.position.z) < 12) continue;
         if (this.vehicles.some((v) => (v.position.x - x) ** 2 + (v.position.z - z) ** 2 < 36)) continue;

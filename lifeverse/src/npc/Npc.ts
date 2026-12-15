@@ -25,6 +25,8 @@ export class Npc {
   /** world-space height of the head top (for bubbles) */
   readonly height: number;
   stateTimer = 0; bumpCooldown = 0; sideShift = 0; lineTimer = 8 + Math.random() * 20;
+  /** seconds before this walker reacts to the next loud thing (a shot, a crash, a horn) — so a volley reads as one fright, not twenty */ reactCooldown = 0;
+  /** a face-the-threat pose (hands up / hands on head) held while the state timer runs; cleared by the next state change */ posed = false;
   /** how much more they can take before they go down (weapons) */ hp = 100;
   lodTick = 0; visible = true; interior = false;
   /** driven by a cinematic scene: the population logic neither moves nor despawns them */ scripted = false;

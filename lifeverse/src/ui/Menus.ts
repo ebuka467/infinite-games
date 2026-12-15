@@ -6,7 +6,14 @@ import { el, clear, keyLabel, fmtMoney } from './dom';
 import { ACTION_LABELS, DEFAULT_BINDINGS, type Action } from '../core/Input';
 import type { Settings } from '../core/Settings';
 import { events } from '../core/Events';
-import { mintReport } from '../assets/Mint';
+import { mintReport, MINT } from '../assets/Mint';
+
+/** per-model credits of the Khronos sample assets (CC0 1.0 / CC BY 4.0), from the manifest */
+function khronosCredits(): string[] {
+  const by = new Map<string, string[]>();
+  for (const e of Object.values(MINT)) { if (e.g !== 'khronos') continue; const lic = e.license ?? 'CC0 1.0'; const a = by.get(lic) ?? []; a.push(e.name); by.set(lic, a); }
+  return [...by.entries()].sort().map(([lic, names]) => `${names.sort().join(', ')} — ${lic}. `);
+}
 
 type Tab = 'main' | 'save' | 'settings' | 'controls' | 'access' | 'about';
 
@@ -123,7 +130,8 @@ export class PauseMenu implements GameSystem {
   }
   private renderAbout(body: HTMLElement) {
     body.append(el('p', {}, ['Lifeverse is an original open-world life simulation with an optional crime-drama story. The island, buildings, characters, animals, aircraft, trains, ferries and animations are generated procedurally from original code.']),
-      el('p', { class: 'muted' }, ['Vehicles, animals, houses and street furniture are CC0 (public domain) models: textured artwork from Mint (mint.gg) and low-poly kits by Kenney via the OmniMod 3D Library. Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md for licences.']),
+      el('p', { class: 'muted' }, ['Vehicles, aircraft, animals, houses and street furniture are CC0 (public domain) models: textured artwork from Mint (mint.gg) and low-poly kits by Kenney via the OmniMod 3D Library; the rigged characters are Quaternius\u2019 CC0 packs. Sound is synthesised live in WebAudio — no recordings. Engine: TypeScript · Three.js · Rapier physics · Vite. See docs/CREDITS.md for licences.']),
+      el('p', { class: 'muted' }, ['Showcase props from the Khronos glTF Sample Assets (github.com/KhronosGroup/glTF-Sample-Assets), each under its own licence: ', ...khronosCredits()]),
       el('p', { class: 'muted', style: 'font-size:12px' }, [`Version 1.0.0 · build ${__BUILD_ID__}`]),
       el('button', { onclick: () => events.emit('ui:toast', { text: `Version 1.0.0 — build ${__BUILD_ID__}`, kind: 'info' }) }, ['Version info']));
     // Diagnostics: what this browser is running, the live state flags and every fault the game isolated — copyable, so a bug report needs no guesswork.

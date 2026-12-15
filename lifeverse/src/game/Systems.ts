@@ -22,6 +22,7 @@ import { HouseholdSystem } from './Household';
 import { StorySystem } from '../story/Story';
 import { AtlasSystem } from '../ui/Atlas';
 import { PhoneSystem } from '../ui/Phone';
+import { AudioSystem } from '../audio/Audio';
 
 export function registerSystems(game: Game, session: Session) {
   const registry = new Interactables();
@@ -47,6 +48,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new AtlasSystem(game));
   game.addSystem(new PhoneSystem(game, session));
   game.addSystem(new PauseMenu(game, session));
+  game.addSystem(new AudioSystem(game));
 }
 
 /** Called after saves have been restored into the systems. */

@@ -24,17 +24,25 @@ function toyCar(L = 1.9, W = 0.8, R = 0.17, cabinBack = true): THREE.Group {
 
 describe('round 10 · Mint library', () => {
   it('manifest and fleet agree: every mint spec exists, is sized to its class and tagged for the pools', () => {
-    const mint = FLEET.filter((v) => v.source === 'mint');
-    expect(mint.length).toBeGreaterThanOrEqual(120);
+    const all = FLEET.filter((v) => v.source === 'mint'); const mint = all.filter((v) => v.drivetrain !== 'air'), air = all.filter((v) => v.drivetrain === 'air');
+    expect(mint.length).toBeGreaterThanOrEqual(120); expect(air.length).toBeGreaterThanOrEqual(30);
     for (const v of mint) {
       const e = mintEntry(v.mint!.slug); expect(e, v.id).toBeTruthy(); expect(e!.g).toBe('vehicles');
       expect(v.length).toBeGreaterThan(1.2); expect(v.length).toBeLessThan(20); expect(v.width).toBeGreaterThan(0.4); expect(v.width).toBeLessThan(3.2);
-      expect(v.wheelbase).toBeLessThan(v.length); expect(v.wheelRadius).toBeGreaterThan(0.2); expect(v.wheelRadius).toBeLessThan(0.75);
+      expect(v.wheelbase).toBeLessThan(v.length); expect(v.wheelRadius, v.id).toBeGreaterThanOrEqual(0.2); expect(v.wheelRadius, v.id).toBeLessThanOrEqual(0.8); // trikes ride on 20 cm wheels, the harvester on 80 cm ones
       expect(v.mass).toBeGreaterThan(50); expect(v.brakeForce).toBeGreaterThan(0); expect(v.seats).toBeGreaterThanOrEqual(1);
       if (v.price > 0) expect(v.tags).toContain('owned-ok');
     }
+    // the flying club: aircraft-group artwork, sized from a microlight to a jumbo, every one tagged for the air pools
+    for (const v of air) {
+      const e = mintEntry(v.mint!.slug); expect(e, v.id).toBeTruthy(); expect(e!.g, v.id).toBe('aircraft');
+      expect(v.length).toBeGreaterThan(3); expect(v.length).toBeLessThan(80); expect(v.width).toBeGreaterThan(3); expect(v.width).toBeLessThan(80);
+      expect(v.kind === 'plane' || v.kind === 'helicopter', v.id).toBe(true); expect(v.tags, v.id).toContain('air'); expect(v.mass).toBeGreaterThan(100);
+      if (v.price > 0) expect(v.tags, v.id).toContain('owned-ok');
+    }
     expect(Object.keys(MINT_CLASS).length).toBeGreaterThanOrEqual(20);
     expect(mintSlugs('vehicles').length).toBe(mint.length); // the whole vehicle selection is in the fleet
+    expect(mintSlugs('aircraft').filter((slug) => slug !== 'airport-jet-bridge').length).toBe(air.length); // and the whole aircraft selection (the jet bridge is a prop)
     // every pool id resolves, taxis are taxis, liveried fleets keep their paint
     for (const id of [...TRAFFIC_POOL, ...SERVICE_POOL, ...TAXI_POOL, ...Object.values(DISTRICT_FLAVOUR).flat(), ...PLACE_FLEETS.flatMap((f) => f.pool)]) expect(FLEET_BY_ID[id], id).toBeTruthy();
     for (const id of TAXI_POOL) expect(FLEET_BY_ID[id].kind).toBe('taxi');

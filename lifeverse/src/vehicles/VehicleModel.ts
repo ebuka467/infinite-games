@@ -181,8 +181,10 @@ export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
   const cfg = spec.mint ?? { slug: m.slug, face: 'auto' as const, widthScale: 1, wheels: 4 as const, overlay: true };
   const geos = m.parts.map((p) => p.geo.clone());
   const apply = (mat: THREE.Matrix4) => { for (const g of geos) g.applyMatrix4(mat); };
-  if (m.size.x > m.size.z) apply(new THREE.Matrix4().makeRotationY(Math.PI / 2)); // long axis → z
-  const long = Math.max(m.size.x, m.size.z); const k = spec.length / long;
+  // aircraft keep the file's axes (wingspan along x is often the longer one; the fuselage is z and the nose +z, as for the cars)
+  const air = spec.drivetrain === 'air';
+  if (!air && m.size.x > m.size.z) apply(new THREE.Matrix4().makeRotationY(Math.PI / 2)); // long axis → z
+  const long = air ? m.size.z : Math.max(m.size.x, m.size.z); const k = spec.length / long;
   apply(new THREE.Matrix4().makeScale(k * cfg.widthScale, k, k));
   const box = new THREE.Box3(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
   const W = box.max.x - box.min.x;
@@ -196,6 +198,15 @@ export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
   const centreZ = spec.centreZ ?? -spec.wheelbase / 2;
   apply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, centreZ - (box.min.z + box.max.z) / 2));
   box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); g.computeBoundingSphere(); box.union(g.boundingBox!); }
+  let triangles = 0; for (const g of geos) triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+  const skins = geos.map((geo, i) => ({ geo, mat: m.parts[i].mat }));
+  if (air) {
+    // the artwork carries its own undercarriage; the physics wheels (a tricycle: nose wheel steered, mains on the spec's track) are invisible.
+    // Helicopters and balloons hover on impulses and have none.
+    const wheels: Proto['wheels'] = [];
+    if (spec.kind === 'plane') for (const [x, z, steer] of [[0, -spec.wheelbase, true], [-spec.track / 2, 0, false], [spec.track / 2, 0, false]] as const) wheels.push({ def: { x, z, radius: spec.wheelRadius, width: 0.2, steer, drive: false }, geo: new THREE.BufferGeometry() });
+    return { body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null, wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true, skins, overlay: false };
+  }
   // axles
   const two = cfg.wheels === 2; const R = spec.wheelRadius;
   let pos: ArrayLike<number> = geos[0].attributes.position.array;
@@ -208,11 +219,10 @@ export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
   const wheels: Proto['wheels'] = [];
   // three-wheelers (rickshaws, kekes, tuk-tuks): one steered wheel on the centre line in front, the driven pair behind
   for (const z of [front, rear]) for (const x of (cfg.wheels === 3 && z === front ? [0] : xs)) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: wheelGeo() });
-  let triangles = 0; for (const g of geos) triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
   return {
     body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null,
     wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true,
-    skins: geos.map((geo, i) => ({ geo, mat: m.parts[i].mat })), overlay
+    skins, overlay
   };
 }
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

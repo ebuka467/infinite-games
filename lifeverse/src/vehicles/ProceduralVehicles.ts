@@ -381,6 +381,13 @@ function helicopter(s: VehicleSpec): Parts {
   door(p, -0.95, y0 + 0.1, zc - 2.1, 1.1, 1.0, -1, '#000', 0.45); door(p, 0.95, y0 + 0.1, zc - 2.1, 1.1, 1.0, 1, '#000', 0.45);
   return p;
 }
+/** lighter-than-air stand-in: an envelope (or a hull for the blimp) over a small gondola, all in the paint colour */
+function balloon(s: VehicleSpec): Parts {
+  const p = P(); const zc = -s.wheelbase / 2 - 1.0; const H = s.height;
+  if (s.tags.includes('blimp')) { p.paint.push(place(withColor(facet(new THREE.SphereGeometry(1, 12, 8)), '#000'), 0, H * 0.6, zc, 0, s.width * 0.5, H * 0.45, s.length * 0.5)); p.flat.push(box(1.6, 1.4, 5, '#3a3f44', 0, H * 0.6 - H * 0.45 - 0.7, zc - 2)); }
+  else { p.paint.push(place(withColor(facet(new THREE.SphereGeometry(1, 12, 10)), '#000'), 0, H * 0.62, zc, 0, s.width * 0.5, H * 0.38, s.width * 0.5)); p.flat.push(box(1.4, 1.1, 1.4, '#8a5a2b', 0, 0.55, zc)); for (const sx of [-0.6, 0.6]) for (const sz of [-0.6, 0.6]) p.flat.push(tube(sx, 1.1, zc + sz, sx * 1.5, H * 0.3, zc + sz * 1.5, 0.03, '#3a3f44')); }
+  return p;
+}
 export function mergeAll(list: G[]): G | null { if (!list.length) return null; return mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)), false); }
 
 /* ───────────────────────── rail ───────────────────────── */
@@ -440,10 +447,12 @@ export function buildParts(s: VehicleSpec): Parts {
     case 'skye-twin': return plane(s, false);
     case 'cargo-turboprop': return plane(s, true);
     case 'police-heli': case 'news-heli': return helicopter(s);
+    case 'hot-air-balloon': case 'hot-air-balloon-2': case 'blimp': return balloon(s);
     case 'metro-car': return metroCar(s);
     case 'freight-loco': return locomotive(s);
     case 'freight-boxcar': return boxcar(s);
     default: { // stand-ins for imported artwork while its GLB loads
+      if (s.drivetrain === 'air') return s.kind === 'helicopter' ? helicopter(s) : plane(s, s.tags.includes('airliner') || s.length > 14);
       if (s.drivetrain === 'hull') return s.length > 14 ? ferry(s) : s.kind === 'speedboat' ? speedboat(s, false) : skiff(s);
       if (s.kind === 'tractor') return tractor(s); if (s.kind === 'van' || s.kind === 'ambulance') return van(s, s.kind === 'ambulance'); if (s.kind === 'truck') return truck(s); if (s.kind === 'pickup') return pickup(s); if (s.kind === 'taxi') return taxi(s); if (s.kind === 'police') return police(s); if (s.kind === 'supercar') return supercar(s);
       if (s.kind === 'bus') return bus(s); if (s.kind === 'bicycle') return bicycle(s, false);

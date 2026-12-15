@@ -312,10 +312,11 @@ export class Vehicle {
     // fixed wing: thrust along forward, lift ∝ v² × (AoA + camber) along up, drag opposite velocity, control torques scale with airspeed
     const v = Math.max(0.1, this.speed); const q = v * v; const thrust = engineOk ? s.engineForce * clamp(c.throttle, 0, 1) * clamp(1.2 - v / s.maxSpeed, 0, 1) : 0;
     const aoa = clamp(Math.asin(clamp(-(vel.x * _u.x + vel.y * _u.y + vel.z * _u.z) / v, -1, 1)), -0.4, 0.4);
-    const wingArea = s.width * 1.6; const cl = clamp(0.55 + (aoa + clamp(c.pitch, -1, 1) * 0.12) * 5.5, -0.6, 1.9); const lift = 0.5 * 1.2 * q * wingArea * cl;
+    const wingArea = s.width * Math.max(1.6, s.width / 9); const cl = // chord grows with span (aspect ratio ≈ 9 on anything bigger than a light plane), so an airliner rotates at airliner speeds rather than never
+      clamp(0.55 + (aoa + clamp(c.pitch, -1, 1) * 0.12) * 5.5, -0.6, 1.9); const lift = 0.5 * 1.2 * q * wingArea * cl;
     const drag = 0.5 * 1.2 * q * (s.width * 0.35) * (0.06 + cl * cl * 0.05);
     b.applyImpulse({ x: (_f.x * thrust + _u.x * lift - vel.x / v * drag) * dt, y: (_f.y * thrust + _u.y * lift - vel.y / v * drag) * dt, z: (_f.z * thrust + _u.z * lift - vel.z / v * drag) * dt }, true);
-    const authority = clamp(v / 25, 0.05, 1) * s.mass;
+    const authority = clamp(v / 25, 0.05, 1) * s.mass * Math.max(1, (s.length / 12) ** 2); // the control moments grow with the airframe's inertia, so the freighter rotates like the trainer does
     const pt = c.pitch * 6.5 * authority - angAbout(b, _r) * authority * 2.2 + (air ? -this.pitchAngle * authority * 0.5 : 0) - clamp(this.pitchAngle - 0.5, 0, 1) * authority * 9 + clamp(-this.pitchAngle - 0.6, 0, 1) * authority * 9;
     const rt = -(c.roll || c.steer) * 2.2 * authority - angAbout(b, _f) * authority * 1.4 + (air && !c.roll && !c.steer ? -this.rollAngle * authority * 0.6 : 0);
     const yt = (air ? -c.yaw * 0.6 * authority : 0) - b.angvel().y * authority * 0.8 + (air ? this.rollAngle * -0.5 * authority : 0); // coordinated turn from bank

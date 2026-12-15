@@ -133,6 +133,33 @@ export const MINT_CLASS: Record<MintClass, { kind: VehicleKind; length: number; 
   golfcart:  { kind: 'car', length: 2.4, wheelRadius: 0.23, mass: 450, price: 6500, seats: 2, cargo: 2, maxSpeed: 7, power: 6, grip: 1.0, wb: 0.68, cab: 'open', wheels: 4 },
   harvester: { kind: 'tractor', length: 8.5, wheelRadius: 0.8, mass: 12000, price: 180000, seats: 1, cargo: 40, maxSpeed: 8, power: 4.5, grip: 1.3, wb: 0.5, cab: 'tractor', wheels: 4 }
 };
+/**
+ * An aircraft whose artwork is a Mint model, scaled to its real length (`span` sizes the collider and the lift; the model keeps its
+ * own proportions). Planes roll on an invisible tricycle undercarriage; helicopters, eVTOLs and balloons hover on impulses (Vehicle.stepAir).
+ * The procedural plane / helicopter stands in until the artwork has loaded.
+ */
+function mintAir(id: string, slug: string, name: string, kind: 'plane' | 'helicopter', color: string, price: number, d: { length: number; span: number; height: number; mass: number },
+  o: { maxSpeed: number; power?: number; seats: number; cargo: number; electric?: boolean; fuelTank: number; consumption: number; tags?: string[]; wheelbase?: number; track?: number } & Partial<VehicleSpec>, description: string): VehicleSpec {
+  if (!MINT[slug]) throw new Error(`${slug} is not in mint-manifest.json — add it to tools/mint-select.mjs`);
+  const { maxSpeed, power = kind === 'plane' ? 7 : 14, seats, cargo, electric = false, fuelTank, consumption, tags = ['air', 'owned-ok'], ...rest } = o;
+  const L = d.length, W = d.span, H = d.height, m = d.mass; const plane = kind === 'plane';
+  const wheelbase = o.wheelbase ?? clamp(0.3 * L, 1.5, 24), track = o.track ?? clamp(0.22 * W, 1.4, 12); const wheelRadius = clamp(0.035 * L + 0.12, 0.2, 0.75);
+  const chassisY = plane ? clamp(0.25 * H + wheelRadius, 0.9, 5) : clamp(0.3 * H, 0.9, 4);
+  // bounds centre a little ahead of the main gear (the cabin and engines sit forward of it); the collider wraps the fuselage, not the wings
+  const centreZ = -wheelbase / 2 - 0.08 * L; const nose = centreZ - L / 2;
+  const fuselage = clamp(plane ? 0.09 * L : 0.14 * L, 0.6, 3.6);
+  // the box's underside sits at axle height on a plane (the wheels carry it) and just above the skids on a helicopter
+  const he: [number, number, number] = [fuselage, Math.max(0.4, Math.min(H * 0.3, plane ? chassisY - wheelRadius : chassisY - 0.1)), L / 2 * 0.95];
+  const seatY = clamp(0.3 * H, 0.45, 2.2), seatZ = nose + (plane ? 0.24 : 0.2) * L; const sx = clamp(0.3 * fuselage, 0.25, 0.6);
+  const extra: [number, number, number][] = [[sx, seatY, seatZ], [-sx, seatY, seatZ + 1.0], [sx, seatY, seatZ + 1.0], [-sx, seatY, seatZ + 2.0], [sx, seatY, seatZ + 2.0], [-sx, seatY, seatZ + 3.0], [sx, seatY, seatZ + 3.0]];
+  return {
+    id, name, kind, drivetrain: 'air', source: 'mint', mint: { slug, face: 'auto', widthScale: 1, wheels: 4, overlay: false }, color, price, description,
+    length: L, width: W, height: H, wheelbase, track, wheelRadius, mass: m,
+    maxSpeed, engineForce: m * power, brakeForce: m * 6, steerMax: 0.5, grip: 0.9, fuelTank, consumption, electric,
+    seats, cargo, seat: [seats === 1 ? 0 : -sx, seatY, seatZ], extraSeats: extra.slice(0, Math.max(0, Math.min(7, seats - 1))),
+    chassisY, halfExtents: he, centreZ, tags, ...rest
+  };
+}
 /** A road vehicle whose artwork is a Mint model (`slug` in src/assets/mint-manifest.json). Dimensions follow the catalog's proportions at the class's real-world length. */
 function mint(slug: string, name: string | null, cls: MintClass, description = '', o: { length?: number; widthScale?: number; face?: 'auto' | '+z' | '-z'; overlay?: boolean; cab?: Cab; seats?: number; cargo?: number; electric?: boolean; tags?: string[] } & Partial<VehicleSpec> = {}): VehicleSpec {
   const m = MINT[slug]; if (!m) throw new Error(`${slug} is not in mint-manifest.json — add it to tools/mint-select.mjs`);
@@ -441,15 +468,42 @@ export const FLEET: VehicleSpec[] = [
   proc('harbour-ferry', 'Harbour Ferry', 'ferry', 'hull', '#f4f1e6', 0, { length: 22, width: 7, height: 6, wheelbase: 16, track: 5, wheelRadius: 0.1, mass: 60000 },
     { maxSpeed: 9, engineForce: 60000 * 2, seats: 40, cargo: 0, seat: [0, 4.2, -9], extraSeats: [[-2.2, 2.4, -4], [2.2, 2.4, -4], [-2.2, 2.4, -8], [2.2, 2.4, -8], [-2.2, 2.4, -12], [2.2, 2.4, -12]], chassisY: 1.6, halfExtents: [3.5, 1.6, 11], fuelTank: 2000, consumption: 300, tags: ['water', 'transit', 'kinematic'] }, 'Double-ended passenger ferry linking the Port, Sunset Bay and the Canals.'),
 
-  // ── air ──
-  proc('skye-twin', 'Skye Twin', 'plane', 'air', '#f5f0e6', 240000, { length: 9.5, width: 13, height: 3.4, wheelbase: 3.2, track: 3.2, wheelRadius: 0.3, mass: 2200 },
-    { maxSpeed: 78, engineForce: 2200 * 7, seats: 4, cargo: 12, seat: [-0.45, 1.05, -5.6], extraSeats: [[0.45, 1.05, -5.6], [-0.45, 1.0, -4.5], [0.45, 1.0, -4.5]], chassisY: 1.3, halfExtents: [1.0, 1.0, 4.6], fuelTank: 420, consumption: 60, tags: ['air', 'story'] }, 'Cream twin-engine bush plane with a tall tail and oversized tyres, flown by Skye out of the airport\'s cargo apron.'),
-  proc('cargo-turboprop', 'Cargo Turboprop', 'plane', 'air', '#8a9099', 0, { length: 15, width: 21, height: 5.2, wheelbase: 5, track: 4.6, wheelRadius: 0.45, mass: 7800 },
-    { maxSpeed: 95, engineForce: 7800 * 6, seats: 3, cargo: 60, seat: [-0.6, 1.9, -11.5], extraSeats: [[0.6, 1.9, -11.5]], chassisY: 2.0, halfExtents: [1.5, 1.6, 7.4], fuelTank: 1800, consumption: 180, tags: ['air', 'cargo'] }, 'Grey high-wing cargo turboprop with a rear ramp.'),
-  proc('police-heli', 'Police Helicopter', 'helicopter', 'air', '#1d2a44', 0, { length: 11, width: 2.4, height: 3.6, wheelbase: 3, track: 2.2, wheelRadius: 0.2, mass: 2400 },
-    { maxSpeed: 60, engineForce: 2400 * 14, seats: 4, cargo: 2, seat: [-0.5, 1.0, -3.3], extraSeats: [[0.5, 1.0, -3.3], [-0.5, 1.0, -2.1], [0.5, 1.0, -2.1]], chassisY: 1.2, halfExtents: [1.1, 1.1, 3.4], fuelTank: 600, consumption: 120, tags: ['air', 'police'] }, 'Navy police helicopter with a searchlight. You\'ll hear it before you see it.'),
-  proc('news-heli', 'Channel 9 Helicopter', 'helicopter', 'air', '#d8262c', 0, { length: 11, width: 2.4, height: 3.6, wheelbase: 3, track: 2.2, wheelRadius: 0.2, mass: 2300 },
-    { maxSpeed: 58, engineForce: 2300 * 14, seats: 4, cargo: 2, seat: [-0.5, 1.0, -3.3], extraSeats: [[0.5, 1.0, -3.3]], chassisY: 1.2, halfExtents: [1.1, 1.1, 3.4], fuelTank: 600, consumption: 120, tags: ['air', 'news'] }, 'Red news helicopter with a camera gimbal.'),
+  // ── air (Mint artwork, procedural stand-ins while it loads; see mintAir) ──
+  // the flyable light aircraft and helicopters sold at the airport
+  mintAir('skye-twin', 'light-twin-engine-airplane', 'Skye Twin', 'plane', '#f5f0e6', 240000, { length: 9.5, span: 13, height: 3.4, mass: 2200 }, { maxSpeed: 78, seats: 4, cargo: 12, fuelTank: 420, consumption: 60, tags: ['air', 'story', 'owned-ok'] }, 'Cream twin-engine light plane with a tall tail and oversized tyres, flown by Skye out of the airport\'s cargo apron.'),
+  mintAir('bush-plane', 'high-wing-bush-plane', 'Kodiak Bush Plane', 'plane', '#d9b24a', 165000, { length: 8.3, span: 10.9, height: 2.7, mass: 1100 }, { maxSpeed: 62, seats: 4, cargo: 10, fuelTank: 220, consumption: 38 }, 'High-wing bush plane on tundra tyres. Lands on anything flat, and on a few things that aren\'t.'),
+  mintAir('trainer', 'single-engine-propeller-plane', 'Cherokee Trainer', 'plane', '#f1f3f5', 120000, { length: 7.3, span: 10.7, height: 2.4, mass: 1000 }, { maxSpeed: 60, seats: 4, cargo: 4, fuelTank: 180, consumption: 32 }, 'Single-engine four-seater the flying school trains on. Forgiving.'),
+  mintAir('taildragger', 'classic-taildragger-airplane', 'Classic Taildragger', 'plane', '#e8d7a0', 95000, { length: 6.8, span: 10.7, height: 2.1, mass: 750 }, { maxSpeed: 48, seats: 2, cargo: 2, fuelTank: 120, consumption: 24 }, 'Fabric-covered taildragger from the fifties. Slow, cheap and loved.'),
+  mintAir('seaplane', 'seaplane-with-floats', 'Bay Seaplane', 'plane', '#e9eef2', 190000, { length: 8.5, span: 11, height: 3.6, mass: 1300 }, { maxSpeed: 58, seats: 4, cargo: 8, fuelTank: 200, consumption: 36 }, 'Float plane that works the bays and the lake. Keep it off the runway kerbs.'),
+  mintAir('crop-duster', 'yellow-crop-duster-plane', 'Crop Duster', 'plane', '#f2c421', 140000, { length: 8.4, span: 12.5, height: 2.8, mass: 1600 }, { maxSpeed: 56, seats: 1, cargo: 20, fuelTank: 260, consumption: 48 }, 'Yellow agricultural plane with a hopper where the passengers would be.'),
+  mintAir('stunt-plane', 'aerobatic-stunt-plane', 'Aerobat', 'plane', '#d8262c', 210000, { length: 6.7, span: 7.4, height: 2.2, mass: 700 }, { maxSpeed: 95, power: 11, seats: 1, cargo: 1, fuelTank: 110, consumption: 40 }, 'Competition aerobatic monoplane. Rolls faster than you can think.'),
+  mintAir('biplane', 'vintage-biplane', 'Vintage Biplane', 'plane', '#b23a2e', 150000, { length: 7.3, span: 8.5, height: 2.8, mass: 900 }, { maxSpeed: 52, seats: 2, cargo: 2, fuelTank: 140, consumption: 30 }, 'Open-cockpit biplane. Goggles not included.'),
+  mintAir('turboprop-single', 'single-engine-turboprop-plane', 'Meridian Turboprop', 'plane', '#f5f5f5', 650000, { length: 10.9, span: 13.1, height: 3.6, mass: 3300 }, { maxSpeed: 105, seats: 6, cargo: 16, fuelTank: 600, consumption: 90 }, 'Pressurised single-engine turboprop: six seats and a long way on a tank.'),
+  mintAir('microlight', 'ultralight-trike-microlight', 'Microlight Trike', 'plane', '#f28c28', 28000, { length: 3.6, span: 10, height: 2.5, mass: 300 }, { maxSpeed: 30, seats: 2, cargo: 0, fuelTank: 40, consumption: 12, wheelbase: 1.6, track: 1.7 }, 'Hang-glider wing on a three-wheeled trike. The cheapest way into the sky.'),
+  mintAir('gyrocopter', 'open-cockpit-gyrocopter', 'Gyrocopter', 'plane', '#2f5f8f', 60000, { length: 4.6, span: 5.4, height: 2.6, mass: 420 }, { maxSpeed: 40, seats: 1, cargo: 1, fuelTank: 60, consumption: 16, wheelbase: 1.8, track: 1.8 }, 'Open-cockpit autogyro: a pusher prop and a free-spinning rotor. Takes off in a hundred metres.'),
+  mintAir('evtol', 'electric-air-taxi-evtol', 'Air Taxi eVTOL', 'helicopter', '#e7ebef', 450000, { length: 8, span: 9.8, height: 2.6, mass: 1800 }, { maxSpeed: 55, seats: 4, cargo: 4, electric: true, fuelTank: 160, consumption: 60 }, 'Electric vertical take-off air taxi. Eight rotors, no tail, almost silent.'),
+  mintAir('business-jet', 'private-business-jet', 'Citation Business Jet', 'plane', '#f7f7f7', 2400000, { length: 17, span: 16.5, height: 5.2, mass: 7500 }, { maxSpeed: 150, power: 6, seats: 8, cargo: 20, fuelTank: 3000, consumption: 420 }, 'Mid-size business jet. Eight leather seats and a galley.'),
+  mintAir('black-jet', 'black-private-jet', 'Phenom Private Jet', 'plane', '#111214', 3800000, { length: 20, span: 19, height: 6, mass: 9500 }, { maxSpeed: 160, power: 6, seats: 9, cargo: 24, fuelTank: 4000, consumption: 500 }, 'Black private jet. Whose it is, nobody at the airport will say.'),
+  mintAir('two-seat-heli', 'small-two-seat-helicopter', 'Robin Two-Seater', 'helicopter', '#e63b2e', 140000, { length: 8.7, span: 7.7, height: 2.7, mass: 620 }, { maxSpeed: 48, seats: 2, cargo: 1, fuelTank: 110, consumption: 40 }, 'Two-seat piston helicopter the flying school teaches hovering in.'),
+  mintAir('tour-heli', 'sightseeing-tour-helicopter', 'Sightseeing Helicopter', 'helicopter', '#2a8fd6', 420000, { length: 12, span: 10.7, height: 3.5, mass: 1700 }, { maxSpeed: 62, seats: 6, cargo: 4, fuelTank: 420, consumption: 110 }, 'Wide-windowed tour helicopter. Six seats and a view of the whole island.'),
+  mintAir('exec-heli', 'black-executive-helicopter', 'Executive Helicopter', 'helicopter', '#15171a', 900000, { length: 13, span: 11, height: 3.6, mass: 2600 }, { maxSpeed: 72, seats: 6, cargo: 6, fuelTank: 600, consumption: 150 }, 'Black executive helicopter with leather inside and tinted glass outside.'),
+  // the services' aircraft and the ambient traffic (not for sale)
+  mintAir('police-heli', 'police-helicopter', 'Police Helicopter', 'helicopter', '#1d2a44', 0, { length: 12, span: 10.7, height: 3.6, mass: 2400 }, { maxSpeed: 60, seats: 4, cargo: 2, fuelTank: 600, consumption: 120, tags: ['air', 'police'] }, 'Navy police helicopter with a searchlight. You\'ll hear it before you see it.'),
+  mintAir('news-heli', 'civilian-utility-helicopter', 'Channel 9 Helicopter', 'helicopter', '#d8262c', 0, { length: 12.5, span: 10.7, height: 3.6, mass: 2300 }, { maxSpeed: 58, seats: 4, cargo: 2, fuelTank: 600, consumption: 120, tags: ['air', 'news'] }, 'News helicopter with a camera gimbal under the nose.'),
+  mintAir('coastguard-heli', 'coast-guard-rescue-helicopter', 'Coast Guard Rescue', 'helicopter', '#f26522', 0, { length: 15, span: 13.4, height: 4.2, mass: 4500 }, { maxSpeed: 68, seats: 6, cargo: 10, fuelTank: 1200, consumption: 220, tags: ['air', 'coastguard'] }, 'Orange-and-white rescue helicopter with a winch over the door.'),
+  mintAir('air-ambulance', 'air-ambulance-helicopter', 'Air Ambulance', 'helicopter', '#f4c20d', 0, { length: 12.5, span: 10.7, height: 3.6, mass: 2800 }, { maxSpeed: 65, seats: 4, cargo: 4, fuelTank: 650, consumption: 130, tags: ['air', 'ambulance'] }, 'Yellow air ambulance that flies the hospital\'s roof pad.'),
+  mintAir('cargo-turboprop', 'cargo-transport-plane', 'Cargo Turboprop', 'plane', '#8a9099', 0, { length: 30, span: 40, height: 11.5, mass: 34000 }, { maxSpeed: 120, power: 5, seats: 3, cargo: 120, fuelTank: 9000, consumption: 900, tags: ['air', 'cargo', 'airliner'] }, 'Four-engined high-wing freighter with a rear ramp. Flies the island circuit twice a day.'),
+  mintAir('twin-turboprop', 'twin-engine-turboprop-plane', 'Regional Turboprop', 'plane', '#f5f5f5', 0, { length: 22, span: 24, height: 7, mass: 12000 }, { maxSpeed: 110, power: 5, seats: 30, cargo: 40, fuelTank: 3000, consumption: 400, tags: ['air', 'airliner'] }, 'Thirty-seat twin turboprop on the short hops to the mainland.'),
+  mintAir('regional-jet', 'regional-jet-airliner', 'Regional Jet', 'plane', '#f5f5f5', 0, { length: 33, span: 26, height: 10, mass: 38000 }, { maxSpeed: 150, power: 5, seats: 70, cargo: 60, fuelTank: 9000, consumption: 1500, tags: ['air', 'airliner'] }, 'Seventy-seat regional jet in Island Air colours.'),
+  mintAir('airliner', 'commercial-passenger-airliner', 'Island Air 320', 'plane', '#f5f5f5', 0, { length: 38, span: 34, height: 12, mass: 75000 }, { maxSpeed: 160, power: 5, seats: 150, cargo: 120, fuelTank: 24000, consumption: 2500, tags: ['air', 'airliner'] }, 'Narrow-body airliner at the terminal gates.'),
+  mintAir('airliner-white', 'white-passenger-airplane', 'Charter 737', 'plane', '#f5f5f5', 0, { length: 40, span: 36, height: 12.5, mass: 78000 }, { maxSpeed: 160, power: 5, seats: 160, cargo: 120, fuelTank: 26000, consumption: 2600, tags: ['air', 'airliner'] }, 'White charter airliner.'),
+  mintAir('airliner-red', 'red-passenger-airliner', 'Sunset Red 757', 'plane', '#d8262c', 0, { length: 42, span: 36, height: 13, mass: 90000 }, { maxSpeed: 165, power: 5, seats: 180, cargo: 140, fuelTank: 30000, consumption: 2900, tags: ['air', 'airliner'] }, 'Red low-cost airliner.'),
+  mintAir('jumbo', 'jumbo-wide-body-airliner', 'Jumbo 747', 'plane', '#f5f5f5', 0, { length: 70, span: 64, height: 19, mass: 350000 }, { maxSpeed: 170, power: 5, seats: 400, cargo: 300, fuelTank: 180000, consumption: 12000, tags: ['air', 'airliner'] }, 'Wide-body jumbo on the long-haul stand. Dwarfs everything else on the apron.'),
+  mintAir('vintage-airliner', 'vintage-propeller-airliner', 'Dakota', 'plane', '#c9ced3', 0, { length: 20, span: 29, height: 5.2, mass: 11000 }, { maxSpeed: 90, seats: 20, cargo: 30, fuelTank: 3000, consumption: 500, tags: ['air', 'airliner'] }, 'Polished-metal propliner from the forties, kept flying by the hangar club.'),
+  // lighter than air: drift with the ambient traffic (AirTraffic.ts), never flown
+  mintAir('hot-air-balloon', 'striped-hot-air-balloon', 'Hot-air Balloon', 'helicopter', '#e2572b', 0, { length: 17, span: 17, height: 28, mass: 800 }, { maxSpeed: 8, seats: 4, cargo: 0, fuelTank: 60, consumption: 20, tags: ['air', 'balloon'] }, 'Striped hot-air balloon over the valley on still mornings.'),
+  mintAir('hot-air-balloon-2', 'rainbow-hot-air-balloon', 'Rainbow Balloon', 'helicopter', '#e2572b', 0, { length: 17, span: 17, height: 28, mass: 800 }, { maxSpeed: 8, seats: 4, cargo: 0, fuelTank: 60, consumption: 20, tags: ['air', 'balloon'] }, 'Rainbow hot-air balloon.'),
+  mintAir('blimp', 'modern-blimp', 'Skyline Blimp', 'helicopter', '#f5f5f5', 0, { length: 60, span: 25, height: 24, mass: 6000 }, { maxSpeed: 14, seats: 8, cargo: 0, fuelTank: 2000, consumption: 100, tags: ['air', 'blimp'] }, 'Advertising blimp circling the towers.'),
 
   // ── rail (path-driven by the transit system) ──
   proc('metro-car', 'Metro Car', 'metro', 'rail', '#e9eef2', 0, { length: 18, width: 2.8, height: 3.6, wheelbase: 12, track: 1.4, wheelRadius: 0.4, mass: 30000 },
@@ -474,6 +528,26 @@ export const SHOWROOM = FLEET.filter((v) => v.price > 0 && v.tags.includes('owne
 export const MARINA = FLEET.filter((v) => v.drivetrain === 'hull' && v.kind !== 'ship' && v.kind !== 'ferry' && !v.tags.includes('story') && !v.tags.includes('police') && !v.tags.includes('port'));
 /** ships anchored off the port */
 export const PORT_SHIPS = FLEET.filter((v) => v.kind === 'ship');
+/**
+ * Where aircraft park at Sunset Airport (world x/z, heading; the district is a plateau at y = 8): the airliners nose-in to the
+ * terminal's airside face (z = 60) with the jumbo and the freighter on the remote stands west of it, the business jets and the
+ * police helicopter by the tower, the light aircraft in a row in front of Skye's hangar and the helicopters on the pads east of
+ * Hangar 2. `locked` aircraft (the airliners) cannot be taken; the rest can, at the usual cost to your reputation.
+ */
+export const AIRPORT_STANDS: { spec: string; x: number; z: number; heading: number; locked?: boolean }[] = [
+  { spec: 'jumbo', x: -2880, z: 102, heading: Math.PI, locked: true }, { spec: 'airliner-red', x: -2790, z: 95, heading: Math.PI, locked: true }, { spec: 'airliner', x: -2740, z: 93, heading: Math.PI, locked: true },
+  { spec: 'regional-jet', x: -2695, z: 92, heading: Math.PI, locked: true }, { spec: 'airliner-white', x: -2645, z: 94, heading: Math.PI, locked: true }, { spec: 'twin-turboprop', x: -2595, z: 90, heading: Math.PI, locked: true },
+  { spec: 'cargo-turboprop', x: -2960, z: 100, heading: 0, locked: true },
+  { spec: 'business-jet', x: -2540, z: 95, heading: Math.PI }, { spec: 'black-jet', x: -2510, z: 96, heading: Math.PI, locked: true }, { spec: 'police-heli', x: -2470, z: 98, heading: Math.PI, locked: true },
+  { spec: 'bush-plane', x: -2350, z: 122, heading: 0 }, { spec: 'trainer', x: -2336, z: 122, heading: 0 }, { spec: 'taildragger', x: -2322, z: 122, heading: 0 }, { spec: 'crop-duster', x: -2308, z: 122, heading: 0 },
+  { spec: 'biplane', x: -2292, z: 122, heading: 0 }, { spec: 'stunt-plane', x: -2279, z: 122, heading: 0 }, { spec: 'microlight', x: -2266, z: 122, heading: 0 }, { spec: 'skye-twin', x: -2250, z: 122, heading: 0 },
+  { spec: 'seaplane', x: -2232, z: 122, heading: 0 }, { spec: 'turboprop-single', x: -2216, z: 122, heading: 0 }, { spec: 'gyrocopter', x: -2202, z: 122, heading: 0 },
+  { spec: 'vintage-airliner', x: -2120, z: 122, heading: 0, locked: true },
+  { spec: 'two-seat-heli', x: -2060, z: 112, heading: Math.PI / 2 }, { spec: 'tour-heli', x: -2046, z: 112, heading: Math.PI / 2 }, { spec: 'exec-heli', x: -2032, z: 112, heading: Math.PI / 2, locked: true },
+  { spec: 'evtol', x: -2018, z: 112, heading: Math.PI / 2 }, { spec: 'air-ambulance', x: -2004, z: 112, heading: Math.PI / 2, locked: true }, { spec: 'coastguard-heli', x: -1988, z: 112, heading: Math.PI / 2, locked: true }
+];
+/** the aircraft on sale at the airport's flying club (VehicleManager.openDealer at the terminal / hangars) */
+export const HANGAR_SALES = FLEET.filter((v) => v.price > 0 && v.tags.includes('owned-ok') && v.drivetrain === 'air').sort((a, b) => a.price - b.price);
 const weighted = (groups: [string[], number][]): string[] => groups.flatMap(([ids, w]) => Array.from({ length: w }, () => ids).flat());
 /** everyday traffic (repeats weight the common cars): modern family cars first, then electric, vans, a little luxury and sport, and the odd classic */
 export const TRAFFIC_POOL = weighted([

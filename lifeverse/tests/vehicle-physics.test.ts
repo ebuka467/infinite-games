@@ -30,7 +30,7 @@ describe('vehicle physics', () => {
       if (s.kind === 'bicycle' || s.kind === 'dirtbike') expect(vis.wheels.length, s.id).toBe(s.mint?.wheels ?? 2); // quads ride like dirt bikes on four wheels
       if (s.kind === 'tractor' || s.kind === 'forklift') expect(vis.wheels.length, s.id).toBe(4);
       if (s.kind === 'forklift') expect(vis.lift, s.id).toBeTruthy();
-      if (s.kind === 'helicopter' || s.kind === 'plane') expect(vis.rotors.length, s.id).toBeGreaterThan(0);
+      if ((s.kind === 'helicopter' || s.kind === 'plane') && !s.tags.includes('balloon') && !s.tags.includes('blimp')) expect(vis.rotors.length, s.id).toBeGreaterThan(0);
       expect(vis.near.children.length).toBeGreaterThan(0); expect(vis.far.children.length).toBeGreaterThan(0);
       vis.dispose();
     }
@@ -99,5 +99,19 @@ describe('vehicle physics', () => {
     const heli = make('police-heli', 100, 100); run(heli, 1); heli.controls.collective = 1; run(heli, 4); expect(heli.position.y).toBeGreaterThan(4);
     heli.controls.collective = 0; const y0 = heli.position.y; run(heli, 3); expect(Math.abs(heli.position.y - y0)).toBeLessThan(6);
     plane.dispose(); heli.dispose(); physics.removeCollider(ground);
+  });
+  it('the whole flying club gets airborne: light planes, the business jet and the freighter roll, rotate and climb; the helicopters and the eVTOL hover', () => {
+    const ground = flatGround(0);
+    for (const id of ['bush-plane', 'taildragger', 'microlight', 'business-jet', 'cargo-turboprop']) {
+      const plane = make(id, 0, -450); run(plane, 1); const y0 = plane.position.y; expect(Math.abs(plane.pitchAngle), `${id} sits level`).toBeLessThan(0.12);
+      plane.controls.throttle = 1; run(plane, plane.spec.mass > 5000 ? 22 : 12); expect(plane.speed, `${id} accelerates`).toBeGreaterThan(18); // the heavy ones need the whole runway
+      plane.controls.pitch = 0.35; run(plane, 8); expect(plane.position.y - y0, `${id} climbs`).toBeGreaterThan(6); expect(plane.speed, `${id} keeps flying speed`).toBeGreaterThan(plane.spec.maxSpeed * 0.3); // a steep climb bleeds speed, more so on the slow ones
+      plane.dispose();
+    }
+    for (const id of ['two-seat-heli', 'evtol', 'coastguard-heli']) {
+      const heli = make(id, 100, 100); run(heli, 1); heli.controls.collective = 1; run(heli, 4); expect(heli.position.y, `${id} lifts`).toBeGreaterThan(4);
+      heli.controls.collective = 0; const y0 = heli.position.y; run(heli, 3); expect(Math.abs(heli.position.y - y0), `${id} holds a hover`).toBeLessThan(6); heli.dispose();
+    }
+    physics.removeCollider(ground);
   });
 });

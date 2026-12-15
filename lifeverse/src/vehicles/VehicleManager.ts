@@ -16,7 +16,7 @@ import { clamp, hashString } from '../core/Random';
 import { groups, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, GROUP_VEHICLE, GROUP_NPC } from '../core/Physics';
 import { Panel } from '../ui/Panel';
 import { fmtMoney } from '../ui/dom';
-import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, PAINT_SHOP, trafficPaint, trafficPick, placeFleetAt, spec as specOf, type VehicleSpec } from './Fleet';
+import { FLEET, FLEET_BY_ID, SHOWROOM, MARINA, PORT_SHIPS, AIRPORT_STANDS, HANGAR_SALES, PAINT_SHOP, trafficPaint, trafficPick, placeFleetAt, spec as specOf, type VehicleSpec } from './Fleet';
 import { LOCATIONS, districtAt } from '../world/WorldMap';
 import { Vehicle, noControls } from './Vehicle';
 import { loadProto, protoSync, instantiate, evictMint, finalProto, artworkPending, retryProto } from './VehicleModel';
@@ -138,12 +138,31 @@ export class VehicleManager implements GameSystem {
         void this.spawn(specId, x, z, heading, { paint, id, fuel: 10 + (h % 30) }).then((v) => { v.ambient = true; v.controls.handbrake = true; v.locked = (h >>> 12) % 5 === 0; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v); });
       }
     }
-    this.scanMoorings(wanted);
+    this.scanMoorings(wanted); this.scanStands(wanted);
     for (const v of [...this.vehicles]) {
       if (!v.ambient || v === this.current) continue;
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
       const key = [...this.parkedKeys.entries()].find(([, id]) => id === v.id)?.[0];
       if (d2 > 280 * 280 || (key && !wanted.has(key) && d2 > 120 * 120 && !v.stolen)) this.remove(v);
+    }
+  }
+
+  /* ───────────── aircraft on the airport stands ───────────── */
+  private scanStands(wanted: Set<string>) {
+    const f = this.game.focus; if (Math.abs(f.x + 2500) > 900 || Math.abs(f.z - 100) > 600) return; // nowhere near the airport
+    let parked = 0; for (const [, id] of this.parkedKeys) if (id.startsWith('stand-')) parked++;
+    const limit = this.game.settings.quality === 'high' ? 16 : this.game.settings.quality === 'medium' ? 12 : 8;
+    // nearest stands first, so the budget goes to what is in front of you
+    const near = AIRPORT_STANDS.map((st) => ({ st, d: Math.hypot(st.x - f.x, st.z - f.z) })).filter((e) => e.d < 420).sort((a, b) => a.d - b.d);
+    for (const { st } of near) {
+      const key = `stand:${st.spec}`; wanted.add(key); if (this.parkedKeys.has(key)) continue;
+      if (parked >= limit) break;
+      if (this.vehicles.some((v) => (v.position.x - st.x) ** 2 + (v.position.z - st.z) ** 2 < 36)) continue;
+      const sp = FLEET_BY_ID[st.spec]; if (!sp) continue;
+      const id = `stand-${st.spec}`; this.parkedKeys.set(key, id); this.ambient.add(id); parked++;
+      // the stand-in goes down at once (an apron with nothing on it reads as broken); upgradeStandIns swaps the artwork in as it arrives
+      const v = this.spawnSync(sp.id, st.x, st.z, st.heading, { paint: sp.color, id, fuel: sp.fuelTank * 0.6 });
+      v.ambient = true; v.controls.handbrake = true; v.locked = !!st.locked; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v);
     }
   }
 
@@ -413,16 +432,18 @@ export class VehicleManager implements GameSystem {
   /* ───────────── dealership ───────────── */
   openDealer(b: PlacedBuilding) {
     const g = this.game; const eco = g.getSystem<Economy>('economy')!;
-    const panel = new Panel(g.uiRoot, g.input, b.name || 'Dealership', 'New and nearly-new. Keys handed over on the forecourt.');
-    panel.list(SHOWROOM.map((s) => ({ id: s.id, label: s.name, sub: `${s.seats} seats · ${Math.round(s.maxSpeed * 3.6)} km/h · ${s.electric ? 'electric' : 'petrol'}`, swatch: s.color, price: s.price, badge: s.description, onPick: () => { this.buy(s, b); } })), eco.money)
+    const air = b.type.id === 'hangar' || b.type.id === 'terminal';
+    const panel = new Panel(g.uiRoot, g.input, b.name || (air ? 'Flying club' : 'Dealership'), air ? 'Light aircraft and helicopters, delivered to the apron with a full tank.' : 'New and nearly-new. Keys handed over on the forecourt.');
+    panel.list((air ? HANGAR_SALES : SHOWROOM).map((s) => ({ id: s.id, label: s.name, sub: `${s.seats} seats · ${Math.round(s.maxSpeed * 3.6)} km/h · ${s.electric ? 'electric' : 'petrol'}`, swatch: s.color, price: s.price, badge: s.description, onPick: () => { this.buy(s, b); } })), eco.money)
       .actions([{ label: 'Just looking', onClick: () => undefined }]);
   }
   buy(s: VehicleSpec, b: PlacedBuilding, paint = s.color): boolean {
     const g = this.game; const eco = g.getSystem<Economy>('economy')!;
     if (!eco.pay(s.price, `Bought ${s.name}`)) { events.emit('ui:toast', { text: `You can't afford the ${s.name}.`, kind: 'warn' }); return false; }
     const fd = frontDoor(b); const c = Math.cos(fd.rot), sn = Math.sin(fd.rot);
-    // forecourt: 7 m out from the door, 5 m to the side, facing the street
-    const ox = fd.outsideX + sn * 6 + c * 5, oz = fd.outsideZ + c * 6 - sn * 5;
+    // forecourt: 7 m out from the door, 5 m to the side, facing the street; an aircraft is towed well clear of the hangar doors
+    const air = s.drivetrain === 'air'; const out = air ? 12 + s.length * 0.8 : 6, aside = air ? 0 : 5;
+    const ox = fd.outsideX + sn * out + c * aside, oz = fd.outsideZ + c * out - sn * aside;
     const owned = this.spawnSync(s.id, ox, oz, fd.rot, { paint, owned: true, name: s.name });
     void loadProto(s).then((proto) => { if (s.source !== 'glb' || !this.vehicles.includes(owned)) return; const pose = { x: owned.position.x, y: owned.position.y - s.chassisY, z: owned.position.z, h: owned.heading }; const wasCurrent = this.current === owned; if (wasCurrent) return; this.remove(owned); this.spawnWith(s, proto, pose.x, pose.z, pose.h, { paint, owned: true, name: s.name, id: owned.id, y: pose.y }); });
     this.stats.bought++; events.emit('ui:toast', { text: `Congratulations — the ${s.name} is parked out front.`, kind: 'good' }); events.emit('vehicle:bought', { spec: s.id });

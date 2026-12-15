@@ -47,7 +47,7 @@ export class NpcManager implements GameSystem {
   /** extra people expected inside a building right now (dates at a café, a wedding at the chapel…) */
   presence: ((b: PlacedBuilding, hour: number, weekend: boolean) => { person: Person; where: Whereabouts }[])[] = [];
   maxStreet = 20; maxInterior = 14;
-  stats = { spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0 };
+  stats = { spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0, frights: 0 };
   /** bench seats currently claimed (key = bench position + seat index) */
   private seatsTaken = new Set<string>();
   /** street vendors by stall key (a food cart / market stall near the focus always has somebody behind it) */
@@ -61,8 +61,96 @@ export class NpcManager implements GameSystem {
     this.dialogue = new DialogueUI(game.uiRoot, game.input);
     this.applyQuality();
     warmPacks(); this.offPack = onPackReady(() => { for (const n of this.npcs) n.refreshBody(); });
+    this.subscribe();
   }
-  private offPack: () => void;
+  private offPack: () => void; private offEvents: (() => void)[] = []; private menaceTimer = 0;
+
+  /* ───────────── reactions: gunfire, crashes, horns, a weapon in your hand, somebody hurt ─────────────
+   * The street answers what happens on it. Shots scatter everyone within earshot (the brave freeze with their hands on their
+   * heads first); a crash turns heads and raises phones; a horn moves whoever is dawdling in front of the bumper; a drawn
+   * gun at close range gets hands in the air; a person knocked down draws a ring of bystanders who call for help. Each walker
+   * takes one fright at a time (reactCooldown), so a burst of fire does not restart the animation every frame. */
+  private subscribe() {
+    this.offEvents.push(
+      events.on('crime:gunfire', ({ x, z }) => this.scatter(x, z, 48)),
+      events.on('weapon:fired', ({ x, z, weapon }) => { if (weapon !== 'fists' && weapon !== 'bat' && weapon !== 'knife') this.scatter(x, z, 48); else this.startle(x, z, 10, 'brawl'); }),
+      events.on('vehicle:crashed', ({ vehicleId, impact }) => { const v = this.vehicles()?.vehicles.find((o) => o.id === vehicleId); if (v && impact > 4.5) this.startle(v.position.x, v.position.z, 30, 'crash'); }),
+      events.on('vehicle:horn', ({ vehicleId }) => { const v = this.vehicles()?.vehicles.find((o) => o.id === vehicleId); if (v) this.hornAt(v.position.x, v.position.z, v.heading); }),
+      events.on('npc:hurt', ({ npcId, down }) => { const n = this.byPerson.get(npcId); if (n && down) this.gather(n); }),
+      events.on('npc:bumped', ({ npcId, speed }) => { const n = this.byPerson.get(npcId); if (n && speed > 6) this.startle(n.position.x, n.position.z, 8, 'brawl'); })
+    );
+  }
+  /** can this walker be pulled out of what they are doing? */
+  private reactive(n: Npc) { return !n.interior && !n.scripted && n.state !== 'down' && n.state !== 'talk' && n.state !== 'pursue' && n.state !== 'stunned' && n.reactCooldown <= 0; }
+  /** freeze on the spot in a pose for a while (hands up, hands on head, phone raised…) */
+  private pose(n: Npc, clip: string, seconds: number, line?: string) {
+    if (n.seat) this.leaveSeat(n);
+    n.stateTimer = n.state === 'stand' ? Math.max(n.stateTimer, seconds) : seconds; n.state = 'stand'; n.speed = 0; n.posed = true; n.animator.play(clip, 0.15, true); if (line) this.bubble(n, line, Math.min(3.5, seconds)); // somebody told to stand (a cashier at the till, a scene) keeps standing afterwards
+  }
+  private runFrom(n: Npc, x: number, z: number, seconds: number, line?: string) {
+    if (n.seat) this.leaveSeat(n);
+    n.threat = { x, z }; n.state = 'flee'; n.stateTimer = seconds; n.posed = false; n.speed = Math.max(n.speed, 2.5); if (line) this.bubble(n, line, 2.5);
+  }
+  /** gunfire: everyone within `radius` runs; the calm few freeze with their hands on their heads first, then run too */
+  scatter(x: number, z: number, radius: number) {
+    const r2 = radius * radius; const lines = ['Gun!', 'Get down!', 'Run!', 'Somebody call the police!', 'Oh my god—', 'Move, move!'];
+    for (const n of this.npcs) {
+      if (!this.reactive(n)) continue; const d2 = (n.position.x - x) ** 2 + (n.position.z - z) ** 2; if (d2 > r2) continue;
+      n.reactCooldown = 6 + Math.random() * 4; const calm = n.person.personality.patience > 0.7 && Math.random() < 0.5;
+      if (calm) { this.pose(n, 'hands-on-head', 1.2 + Math.random() * 1.5, 'Don\u2019t shoot!'); n.pendingGesture = null; n.threat = { x, z }; }
+      else this.runFrom(n, x, z, 7 + Math.random() * 5, Math.random() < 0.6 ? lines[Math.floor(Math.random() * lines.length)] : undefined);
+      this.stats.frights++;
+    }
+  }
+  /** a crash or a scuffle: heads turn; the nearest step back, the rest watch, a few raise a phone */
+  startle(x: number, z: number, radius: number, kind: 'crash' | 'brawl') {
+    const r2 = radius * radius;
+    for (const n of this.npcs) {
+      if (!this.reactive(n)) continue; const d2 = (n.position.x - x) ** 2 + (n.position.z - z) ** 2; if (d2 > r2) continue;
+      n.reactCooldown = 4 + Math.random() * 4; const d = Math.sqrt(d2); n.gazeAt = new THREE.Vector3(x, n.position.y + 1.2, z); n.gazeWeight = 1; n.gazeHold = 3;
+      if (d < 5) this.runFrom(n, x, z, 1.5 + Math.random(), kind === 'crash' ? 'Whoa!' : 'Hey! Break it up!');
+      else if (Math.random() < 0.3) this.pose(n, 'take-photo', 3 + Math.random() * 3);
+      else if (Math.random() < 0.5) this.pose(n, Math.random() < 0.5 ? 'point' : 'hands-on-head', 2 + Math.random() * 2, kind === 'crash' ? ['Did you see that?!', 'Is everyone okay?', 'Call an ambulance!'][Math.floor(Math.random() * 3)] : undefined);
+      else { this.pose(n, 'look-around', 2 + Math.random() * 2); }
+      this.stats.frights++;
+    }
+  }
+  /** a horn: whoever is loitering in the 12 m in front of the bumper steps out of the way */
+  hornAt(x: number, z: number, heading: number) {
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    for (const n of this.npcs) {
+      if (!this.reactive(n) || n.state === 'flee') continue; const dx = n.position.x - x, dz = n.position.z - z; const ahead = dx * fx + dz * fz; if (ahead < 0 || ahead > 12) continue;
+      const side = Math.abs(dx * fz - dz * fx); if (side > 3.5) continue;
+      n.reactCooldown = 3; this.runFrom(n, x, z, 1.2 + Math.random() * 0.6, Math.random() < 0.5 ? 'Alright, alright!' : 'I\u2019m going!');
+    }
+  }
+  /** somebody is down: the people nearby close in, hands on heads, and somebody calls it in */
+  gather(victim: Npc) {
+    const x = victim.position.x, z = victim.position.z; let callers = 0;
+    for (const n of this.npcs) {
+      if (n === victim || !this.reactive(n)) continue; const d2 = (n.position.x - x) ** 2 + (n.position.z - z) ** 2; if (d2 > 18 * 18) continue;
+      n.reactCooldown = 8; n.gazeAt = new THREE.Vector3(x, n.position.y + 0.4, z); n.gazeWeight = 1; n.gazeHold = 6;
+      if (callers < 1 && n.person.personality.warmth > 0.5) { callers++; this.pose(n, 'phone-call', 6, 'Hello? Yes, somebody\u2019s been hurt—'); }
+      else if (Math.random() < 0.5) this.pose(n, 'hands-on-head', 4 + Math.random() * 3, Math.random() < 0.4 ? 'Oh no, oh no…' : undefined);
+      else this.runFrom(n, x, z, 2 + Math.random() * 2, 'Get help!');
+      this.stats.frights++;
+    }
+  }
+  /** a gun in the player's hand at close range: the people in front of it put their hands up */
+  private menace(dt: number) {
+    const g = this.game; const w = g.getSystem('weapons') as unknown as { drawn?: { melee?: boolean } | null; aiming?: boolean; robbing?: { npc: Npc } | null } | null; if (!w?.drawn || w.drawn.melee) return;
+    const p = g.player; const fx = Math.sin(p.heading), fz = Math.cos(p.heading); const reach = w.aiming ? 14 : 7;
+    for (const n of this.npcs) {
+      if (!this.reactive(n) || n.state === 'flee' || n === w.robbing?.npc) continue; const dx = n.position.x - p.position.x, dz = n.position.z - p.position.z; const d = Math.hypot(dx, dz); if (d > reach || d < 0.3) continue;
+      if ((dx * fx + dz * fz) / d < 0.8) continue; // in front of the muzzle
+      n.reactCooldown = 5 + Math.random() * 3; n.gazeAt = p.position.clone(); n.gazeWeight = 1; n.gazeHold = 5;
+      const staff = !!n.person.job && d < 8; // the person behind the till complies rather than bolting — that is what the robbery flow in Weapons waits for
+      if (!staff && n.person.personality.patience < 0.35) this.runFrom(n, p.position.x, p.position.z, 6 + Math.random() * 4, 'Help! He\u2019s got a gun!');
+      else this.pose(n, 'hands-up', 4 + Math.random() * 3, ['Don\u2019t shoot!', 'Take it, take whatever you want!', 'Please—', 'Okay! Okay!'][Math.floor(Math.random() * 4)]);
+      if (Math.random() < 0.25) events.emit('crime:committed', { kind: 'menacing', severity: 1 });
+      this.stats.frights++; void dt;
+    }
+  }
   applyQuality() { const q = this.game.settings.quality; this.maxStreet = q === 'high' ? 40 : q === 'medium' ? 24 : 10; this.maxInterior = q === 'low' ? 8 : 14; }
   private cellKey(x: number, z: number) { return Math.floor(x / CELL) * 100000 + Math.floor(z / CELL); }
   get interiors() { return this.game.getSystem<InteriorStreamer>('interiors'); }
@@ -117,6 +205,7 @@ export class NpcManager implements GameSystem {
     const existing = this.bubbles.find((b) => b.npc === npc); if (existing) { existing.el.textContent = text; existing.ttl = ttl; return; }
     if (this.bubbles.length > 8) { const old = this.bubbles.shift()!; old.el.remove(); }
     const e = el('div', { class: 'bubble' }, [text]); this.bubbleRoot.appendChild(e); this.bubbles.push({ el: e, npc, ttl });
+    events.emit('audio:sfx', { id: 'speech', x: npc.position.x, y: npc.position.y + 1.5, z: npc.position.z, gain: Math.min(1, 0.4 + text.length / 40) });
   }
 
   private evaluate() {
@@ -262,8 +351,9 @@ export class NpcManager implements GameSystem {
   }
   fixedUpdate(dt: number) {
     const g = this.game; const p = g.player; const terrain = g.terrain;
+    this.menaceTimer -= dt; if (this.menaceTimer <= 0) { this.menaceTimer = 0.25; this.menace(0.25); }
     for (const n of this.npcs) {
-      n.bumpCooldown -= dt;
+      n.bumpCooldown -= dt; if (n.reactCooldown > 0) n.reactCooldown -= dt;
       if (n.scripted) { n.syncBody(); continue; }
       if (n.seat && n.state !== 'seek' && n.state !== 'sit') this.leaveSeat(n); // knocked, arrested or called away: the seat is free again
       if (n.state === 'wander' && n.route) {
@@ -329,7 +419,8 @@ export class NpcManager implements GameSystem {
           else if (roll < 0.66 && !n.jogger) this.trySit(n);
         }
       } else if (n.state === 'stand') {
-        n.stateTimer -= dt; if (n.stateTimer <= 0) { n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+        n.stateTimer -= dt; if (n.stateTimer <= 0) { if (n.posed) { n.posed = false; n.animator.play('idle', 0.3); if (n.threat) { this.runFrom(n, n.threat.x, n.threat.z, 5 + Math.random() * 3); continue; } } n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+        if (n.posed && n.threat) { const dx = n.threat.x - n.position.x, dz = n.threat.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 4, dt); }
         // somebody has stopped right in front of them: turn to face them
         if (n.playerNear > 0.4) { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 3, dt); }
       } else if (n.state === 'seek') {
@@ -519,6 +610,6 @@ export class NpcManager implements GameSystem {
 
   serialize() { const rels = [...this.relationships.entries()].filter(([, r]) => r.met > 0 || r.affinity !== 0).sort((a, b) => b[1].lastDay - a[1].lastDay).slice(0, 400); return { relationships: Object.fromEntries(rels), stats: this.stats }; }
   deserialize(d: { relationships?: Record<string, Relationship>; stats?: NpcManager['stats'] } | undefined) { if (!d) return; this.relationships = new Map(Object.entries(d.relationships ?? {})); if (d.stats) this.stats = { ...this.stats, ...d.stats }; }
-  dispose() { this.offPack(); for (const n of [...this.npcs]) { this.talking = null; this.despawn(n); } this.bubbleRoot.remove(); this.dialogue.close(); this.game.scene.remove(this.group); }
+  dispose() { this.offPack(); for (const off of this.offEvents) off(); for (const n of [...this.npcs]) { this.talking = null; this.despawn(n); } this.bubbleRoot.remove(); this.dialogue.close(); this.game.scene.remove(this.group); }
 }
 void hashString; void wrapAngle;

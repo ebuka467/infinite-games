@@ -85,7 +85,9 @@ export const PROPS: Record<string, PropDef> = {
   'beach-hut': P('tropical-beach-bungalow', { length: 7.0 }, 'road', [3.5, 2.0, 3.2]),
   'stilt-house': P('beach-house-on-stilts', { length: 8.0 }, 'road'),
   barn: P('red-wooden-barn', { length: 12.0 }, 'road', [5.0, 4.0, 6.0]),
-  workbench: P('wooden-workbench', { length: 1.8 }, 'away', [0.9, 0.5, 0.4])
+  workbench: P('wooden-workbench', { length: 1.8 }, 'away', [0.9, 0.5, 0.4]),
+  // the airport apron
+  'jet-bridge': P('airport-jet-bridge', { length: 22 }, 'any')
 };
 /** the back-yard sets a Sunset Bay house draws from (the house's seed picks one) */
 const YARDS: string[][] = [
@@ -287,6 +289,8 @@ export class PropSystem implements GameSystem {
         add(kit[Math.floor(rng.next() * kit.length)], x, z, b.rot + (rng.chance(0.5) ? 0 : Math.PI / 2) + rng.range(-0.15, 0.15), 1.1);
       }
     };
+    // ── the airport apron: a jet bridge and a ring of cones at each of the terminal gates (the airliners park nose-in on AIRPORT_STANDS) ──
+    for (const sx of [-2790, -2740, -2695, -2645, -2595]) { add('jet-bridge', sx + 6, 71, 0, 4); for (const [dx, dz] of [[-5, 10], [5, 10], [0, 15]]) add('cone', sx + dx, 70 + dz, 0, 0.3); }
     for (const b of plan.buildings) {
       const id = b.type.id;
       if (id === 'warehouse' || id === 'warehouse-small' || id === 'hangar') yard(b, ['pallet', 'pallet', 'dumpster', 'jersey-barrier', 'cone', 'wheelbarrow'], 4);

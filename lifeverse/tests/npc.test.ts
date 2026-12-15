@@ -5,6 +5,7 @@ import { Census } from '../src/npc/Census';
 import { greeting, playerChoices, reaction, bumpLine, idleLine, type TalkContext, type Relationship } from '../src/npc/Smalltalk';
 import { createHeadlessGame, settle } from './harness';
 import type { NpcManager } from '../src/npc/NpcManager';
+import { events } from '../src/core/Events';
 
 const plan = buildCityPlan();
 
@@ -64,6 +65,47 @@ describe('npcs in the live game', () => {
     // a save round-trip keeps the relationship
     const data = npcs.serialize();
     expect(data.relationships[n.person.id].affinity).toBe(after);
+    h.dispose();
+  }, 120000);
+});
+
+describe('crowd reactions', () => {
+  it('gunfire scatters the street — people run from the shot or freeze with their hands up; a crash turns heads and raises phones; a horn clears the road ahead of the bumper', async () => {
+    const h = await createHeadlessGame({ hour: 12 }); const g = h.game;
+    await settle(h, 50, 60);
+    const npcs = g.getSystem<NpcManager>('npcs')!;
+    for (let i = 0; i < 8 && npcs.npcs.filter((n) => !n.interior).length < 4; i++) await settle(h, 50, 30);
+    const street = () => npcs.npcs.filter((n) => !n.interior && !n.scripted);
+    expect(street().length).toBeGreaterThanOrEqual(4);
+    // a shot where the crowd is thickest (walkers spread out along several streets, so the centroid can be empty pavement)
+    const busiest = street().map((n) => ({ n, near: street().filter((o) => o.position.distanceTo(n.position) < 30).length })).sort((a, b) => b.near - a.near)[0].n;
+    const cx = busiest.position.x + 2, cz = busiest.position.z + 2;
+    const before = new Map(street().map((n) => [n, n.position.clone()]));
+    const frights0 = npcs.stats.frights;
+    events.emit('crime:gunfire', { x: cx, z: cz });
+    const reacted = street().filter((n) => n.state === 'flee' || n.posed); expect(reacted.length, 'somebody reacts to the shot').toBeGreaterThan(0);
+    expect(npcs.stats.frights, 'frights counted').toBeGreaterThan(frights0);
+    for (const n of reacted) expect(n.reactCooldown).toBeGreaterThan(0);
+    await settle(h, 10, 20);
+    // the runners got further from the shot; the posed ones held their ground, hands on their heads
+    for (const n of reacted) {
+      const p0 = before.get(n)!; const d0 = Math.hypot(p0.x - cx, p0.z - cz), d1 = Math.hypot(n.position.x - cx, n.position.z - cz);
+      if (n.state === 'flee') expect(d1, n.person.name).toBeGreaterThan(d0 - 0.5);
+    }
+    // nobody reacts twice while the cooldown runs
+    const frights1 = npcs.stats.frights; events.emit('crime:gunfire', { x: cx, z: cz }); expect(npcs.stats.frights - frights1).toBeLessThanOrEqual(street().length - reacted.length);
+    // a crash nearby, once things have calmed: heads turn
+    await settle(h, 10, 160);
+    const calm = street().filter((n) => n.reactCooldown <= 0 && n.state !== 'flee' && !n.posed); expect(calm.length, 'the street has calmed down').toBeGreaterThan(0);
+    const c = calm[0]; const f2 = npcs.stats.frights; npcs.startle(c.position.x + 8, c.position.z, 30, 'crash');
+    expect(npcs.stats.frights, 'the crash registers').toBeGreaterThan(f2); expect(c.gazeWeight).toBe(1); expect(c.gazeAt).toBeTruthy();
+    // a horn: only those right in front of the bumper hop aside
+    await settle(h, 10, 160);
+    const idle = street().filter((n) => n.reactCooldown <= 0 && n.state !== 'flee' && !n.posed); expect(idle.length, 'somebody is back to idling').toBeGreaterThan(0);
+    const t = idle[0]; npcs.hornAt(t.position.x, t.position.z - 6, 0); // the horn is 6 m behind, facing +z → t is 6 m ahead
+    expect(t.state).toBe('flee');
+    const far = idle.find((n) => n !== t && Math.hypot(n.position.x - t.position.x, n.position.z - t.position.z) > 20);
+    if (far) expect(far.state).not.toBe('flee');
     h.dispose();
   }, 120000);
 });

@@ -53,7 +53,8 @@ describe('round 9', () => {
     expect(fauna.spotsNear(0, -60, 50).some((s) => s.kind === 'pigeon')).toBe(true); expect(fauna.spotsNear(-1900, -1500, 1000).filter((s) => s.kind === 'cow' || s.kind === 'sheep').length).toBeGreaterThanOrEqual(4);
     expect(fauna.spotsNear(-1900, 2030, 150).some((s) => s.kind === 'gull')).toBe(true);
     const air = g.getSystem<AirTraffic>('air')!; const a0 = air.positions(); h.tick(5); const a1 = air.positions();
-    expect(a0.length).toBe(4); for (let i = 0; i < a0.length; i++) expect(Math.hypot(a1[i].x - a0[i].x, a1[i].z - a0[i].z)).toBeGreaterThan(20);
+    expect(a0.length).toBeGreaterThanOrEqual(8); // three island hops, the coast tour, the news helicopter, two balloons and the blimp
+    for (let i = 0; i < a0.length; i++) { const slow = /balloon|blimp/.test(a0[i].id); expect(Math.hypot(a1[i].x - a0[i].x, a1[i].z - a0[i].z), a0[i].id).toBeGreaterThan(slow ? 1 : 20); }
     for (const a of a1) expect(a.y).toBeGreaterThan(5);
     h.dispose();
   }, 180000);

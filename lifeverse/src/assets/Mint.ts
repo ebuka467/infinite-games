@@ -20,11 +20,13 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import manifest from './mint-manifest.json';
 
-export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools' | 'characters';
+/** `aircraft`: Mint's planes, helicopters, airliners and balloons; `khronos`: the PBR showcase props from KhronosGroup/glTF-Sample-Assets (per-model licences, see `license`) */
+export type MintGroup = 'vehicles' | 'animals' | 'houses' | 'props' | 'tools' | 'characters' | 'aircraft' | 'khronos';
 export interface MintEntry {
   g: MintGroup; sha: string; d: [number, number, number]; tris: number; bytes: number; name: string;
   /** the catalogue's first sentence (vehicles use it as their default description) */ desc?: string;
-  /** entries that are not on Mint's CDN (the rigged Quaternius characters): where the original file lives */ url?: string;
+  /** entries that are not on Mint's CDN (the rigged Quaternius characters, the Khronos sample assets): where the original file lives */ url?: string;
+  /** per-model licence and credit when it differs from the library's (the Khronos assets: 'CC BY 4.0 (…)' / 'CC0 1.0 (…)') */ license?: string;
 }
 export const MINT: Record<string, MintEntry> = manifest.models as unknown as Record<string, MintEntry>;
 export const MINT_INFO = { source: manifest.source, license: manifest.license, cdn: manifest.cdn, generated: manifest.generated, count: manifest.count, bytes: manifest.bytes };
@@ -90,9 +92,9 @@ export const mintQuality = () => quality;
  * (meshoptimizer's simplifier, ~10–30 ms per model); instanced users trim further for their own purpose (see PROP_TRIS).
  */
 export const TRI_BUDGET: Record<MintQuality, Record<MintGroup, number>> = {
-  low: { vehicles: 5000, animals: 1500, houses: 5000, props: 3000, tools: 800, characters: 12000 },
-  medium: { vehicles: 10000, animals: 3000, houses: 10000, props: 6000, tools: 1500, characters: 12000 },
-  high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000, characters: 12000 }
+  low: { vehicles: 5000, animals: 1500, houses: 5000, props: 3000, tools: 800, characters: 12000, aircraft: 6000, khronos: 4000 },
+  medium: { vehicles: 10000, animals: 3000, houses: 10000, props: 6000, tools: 1500, characters: 12000, aircraft: 12000, khronos: 8000 },
+  high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000, characters: 12000, aircraft: 20000, khronos: 16000 }
 };
 export const triBudget = (g: MintGroup) => TRI_BUDGET[quality][g];
 /** street / garden furniture: triangles for a ~1 m piece; bigger pieces (sheds, gazebos) get up to 2.5× (PropSystem) */
@@ -198,7 +200,7 @@ function shrink(tex: THREE.Texture | null, px: number, done: Set<THREE.Texture>)
   return tex;
 }
 function tidyMaterial(m: THREE.Material, done: Set<THREE.Texture>, group: MintGroup) {
-  const s = m as THREE.MeshStandardMaterial; const t = (group === 'vehicles' ? TEX_SIZE_VEHICLE : TEX_SIZE)[quality];
+  const s = m as THREE.MeshStandardMaterial; const t = (group === 'vehicles' || group === 'aircraft' ? TEX_SIZE_VEHICLE : TEX_SIZE)[quality];
   if (s.map) s.map = shrink(s.map, t.color, done);
   // without its roughness/metalness maps a glTF material would fall back to the factors (usually 1 / 1 = chrome): pick plain paint instead
   if (t.orm <= 0 && (s.roughnessMap || s.metalnessMap)) { s.roughness = 0.75; s.metalness = 0.08; }
@@ -209,7 +211,8 @@ function tidyMaterial(m: THREE.Material, done: Set<THREE.Texture>, group: MintGr
   if (s.normalMap) s.normalMap = shrink(s.normalMap, t.normal, done);
   if (s.emissiveMap) s.emissiveMap = shrink(s.emissiveMap, t.color, done);
   if ('flatShading' in s) s.flatShading = false;
-  s.side = THREE.FrontSide; s.needsUpdate = true;
+  if (group !== 'khronos') s.side = THREE.FrontSide; // the sample assets' leaves, lamp shades and glass are authored double-sided on purpose
+  s.needsUpdate = true;
 }
 
 /** Bake every mesh of `scene` into world-space parts with the model centred on x/z and its feet on y = 0. */

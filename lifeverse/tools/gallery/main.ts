@@ -7,13 +7,14 @@
 import * as THREE from 'three';
 import { FLEET, FLEET_BY_ID } from '../../src/vehicles/Fleet';
 import { instantiate, loadProto, setAssetBase } from '../../src/vehicles/VehicleModel';
+import { setMintBase } from '../../src/assets/Mint';
 
 const q = new URLSearchParams(location.search);
 const ids = (q.get('ids') ?? '').split(',').filter(Boolean);
 const specs = ids.length ? ids.map((id) => FLEET_BY_ID[id]).filter(Boolean) : FLEET.filter((s) => s.source === 'glb');
 const view = q.get('view') ?? 'iso'; const cols = +(q.get('cols') ?? Math.ceil(Math.sqrt(specs.length))); const gap = +(q.get('gap') ?? 0);
 const lights = q.get('lights') === '1'; const far = q.get('far') === '1'; const paint = q.get('paint');
-setAssetBase('/');
+setAssetBase('/'); setMintBase('/assets/mint/'); // the page lives under /tools/gallery/, so the relative asset roots must be absolute
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(1); renderer.shadowMap.enabled = true; document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color('#87a9c4');
@@ -43,10 +44,11 @@ const placed: { spec: typeof specs[number]; x: number; z: number }[] = [];
   const c = all.getCenter(new THREE.Vector3()), size = all.getSize(new THREE.Vector3());
   const camera = new THREE.PerspectiveCamera(view === 'iso' ? 35 : 28, innerWidth / innerHeight, 0.1, 2000);
   const zoom = +(q.get('zoom') ?? 1); const span = Math.max(size.x, size.z) * 1.1 + 4; const dist = span / (2 * Math.tan((camera.fov * Math.PI) / 360)) / (camera.aspect > 1 && view !== 'iso' ? Math.min(camera.aspect, 1.8) : 1) / zoom;
+  const camY = q.get('h') ? +q.get('h')! : size.y + 1.2; // `h=` overrides the eye height of the front/back/side views
   if (view === 'top') camera.position.set(c.x, dist, c.z + 0.01);
-  else if (view === 'front') camera.position.set(c.x, size.y + 1.2, c.z - dist);
-  else if (view === 'back') camera.position.set(c.x, size.y + 1.2, c.z + dist);
-  else if (view === 'side') camera.position.set(c.x - dist, size.y + 1.0, c.z);
+  else if (view === 'front') camera.position.set(c.x, camY, c.z - dist);
+  else if (view === 'back') camera.position.set(c.x, camY, c.z + dist);
+  else if (view === 'side') camera.position.set(c.x - dist, camY, c.z);
   else camera.position.set(c.x - dist * 0.55, dist * 0.6, c.z - dist * 0.55);
   camera.lookAt(c.x, 0.6, c.z); camera.updateProjectionMatrix();
   renderer.render(scene, camera);

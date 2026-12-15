@@ -111,6 +111,7 @@ export class Activities implements GameSystem {
       case 'wardrobe': this.openWardrobe(false); return;
       case 'mirror': this.openWardrobe(false, 'mirror'); return;
       case 'work-computer': case 'office-desk': {
+        if (fam === 'hangar' && u.action === 'office-desk') { const v = this.game.getSystem<GameSystem & { openDealer?: (b: PlacedBuilding) => void }>('vehicles'); if (v?.openDealer) { v.openDealer(b); return; } } // the flying club's desk sells the aircraft on the apron
         this.occupy('type', seatPos.clone(), u.rot, [{ action: 'secondary', label: 'Browse the web (30 min)', run: () => this.timed('Browsing', 'type', 2.5, 30, () => { this.fun = clamp(this.fun + 6, 0, 100); }) }], { timeScale: 6 }); return;
       }
       case 'play-piano': case 'play-guitar': this.occupy(u.action === 'play-piano' ? 'sit' : 'idle', u.action === 'play-piano' ? this.frontOf(u, 0.6) : seatPos, u.rot + (u.action === 'play-piano' ? Math.PI : 0), [{ action: 'secondary', label: 'Practise (30 min)', run: () => this.timed('Practising', u.action === 'play-piano' ? 'type' : 'idle', 3, 30, () => { this.fun = clamp(this.fun + 12, 0, 100); this.toast('That sounded almost right.'); }) }], { timeScale: 4 }); return;

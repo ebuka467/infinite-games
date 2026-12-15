@@ -85,6 +85,16 @@ export const SELECTION = {
   tools: [
     'wooden-workbench', 'bench-vise', 'blacksmith-anvil', 'claw-hammer', 'rubber-mallet', 'cordless-drill', 'circular-saw', 'hand-saw', 'adjustable-wrench', 'pipe-wrench', 'socket-wrench', 'combination-pliers',
     'phillips-screwdriver', 'flathead-screwdriver', 'tape-measure', 'utility-knife', 'woodcutting-axe', 'hatchet', 'shovel', 'pickaxe', 'garden-hoe', 'garden-trowel', 'metal-watering-can', 'paint-roller', 'paint-brush', 'angle-grinder', 'blowtorch'
+  ],
+  // aircraft (realistic set): the flyable light planes, helicopters and business jets sold at the airport, the airliners,
+  // turboprops and cargo plane the ambient traffic flies and parks at the terminal, and the balloons / blimp drifting over the island
+  aircraft: [
+    'light-twin-engine-airplane', 'high-wing-bush-plane', 'single-engine-propeller-plane', 'classic-taildragger-airplane', 'seaplane-with-floats', 'yellow-crop-duster-plane',
+    'aerobatic-stunt-plane', 'vintage-biplane', 'single-engine-turboprop-plane', 'ultralight-trike-microlight', 'open-cockpit-gyrocopter', 'electric-air-taxi-evtol',
+    'private-business-jet', 'black-private-jet',
+    'small-two-seat-helicopter', 'sightseeing-tour-helicopter', 'civilian-utility-helicopter', 'black-executive-helicopter', 'police-helicopter', 'coast-guard-rescue-helicopter', 'air-ambulance-helicopter',
+    'twin-engine-turboprop-plane', 'vintage-propeller-airliner', 'cargo-transport-plane', 'commercial-passenger-airliner', 'regional-jet-airliner', 'white-passenger-airplane', 'red-passenger-airliner', 'jumbo-wide-body-airliner',
+    'airport-jet-bridge', 'striped-hot-air-balloon', 'rainbow-hot-air-balloon', 'modern-blimp'
   ]
 };
 
@@ -119,6 +129,40 @@ export const CHARACTERS = [
 ];
 const characterUrl = (file) => `https://raw.githubusercontent.com/${QUATERNIUS_REPO}/${QUATERNIUS_COMMIT}/public/glb/${file}.glb`;
 
+/* ───────── Khronos glTF Sample Assets (github.com/KhronosGroup/glTF-Sample-Assets): PBR showcase props and an animated fox ─────────
+ * Each model carries its own licence (CC0 1.0 or CC BY 4.0 — credited below, surfaced in the game's About panel); the bundle keeps the
+ * files at a pinned commit. Dimensions are the files' real metres (the Fox and the Lantern are authored in centimetres and are refitted
+ * at load). ids: `khr-<model>`. [id, folder, sha256, bytes, triangles, dims, name, licence, credit] */
+const KHRONOS_REPO = 'KhronosGroup/glTF-Sample-Assets', KHRONOS_COMMIT = '6927e3f720516e33929f0361d564a2c075f4b3d2';
+const KHRONOS = [
+  ['khr-fox', 'Fox', 'd97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7', 162852, 576, [25.1854, 79.0289, 154.7199], 'Fox (animated)', 'CC-BY-4.0', 'PixelMannen (model), tomkranis (rig & animations)'],
+  ['khr-cesium-milk-truck', 'CesiumMilkTruck', '09371b34608116de5842d23abe260bf11acf3e1554daf334a647eb566eee5c49', 369980, 2856, [2.792, 2.5829, 4.8689], 'Cesium Milk Truck', 'CC-BY-4.0', 'Cesium'],
+  ['khr-lantern', 'Lantern', 'a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1', 9564264, 5394, [15.4912, 25.6642, 4.6314], 'Lantern', 'CC0-1.0', 'Microsoft'],
+  ['khr-water-bottle', 'WaterBottle', 'b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b', 8966700, 4510, [0.1089, 0.2604, 0.1089], 'Water bottle', 'CC0-1.0', 'Microsoft'],
+  ['khr-boom-box', 'BoomBox', 'f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15', 10614184, 6036, [0.0198, 0.0195, 0.0202], 'Boom box', 'CC0-1.0', 'Microsoft'],
+  ['khr-avocado', 'Avocado', 'ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4', 8110040, 682, [0.0426, 0.0629, 0.0276], 'Avocado', 'CC0-1.0', 'Microsoft'],
+  ['khr-barramundi-fish', 'BarramundiFish', 'ecc3bafb6b00f2c8b810863c388e3768a7b7ea0d0335e8cb8c574c266e571f4a', 12488144, 3864, [0.1429, 0.2875, 0.6431], 'Barramundi fish', 'CC0-1.0', 'Microsoft'],
+  ['khr-corset', 'Corset', '9582c0dc0dee813be77f60e6ddf7213987c7e11497bf3cc66fd7b18957ae0d26', 13491364, 18324, [0.0389, 0.0578, 0.0389], 'Corset', 'CC0-1.0', 'Microsoft / UX3D'],
+  ['khr-toy-car', 'ToyCar', '01a60862de55cd4b9f3acfab0b0def86451800f9c42467fcd61052c16cb9838c', 5422412, 108936, [0.0734, 0.0288, 0.074], 'Toy car', 'CC0-1.0', 'Guido Odendahl, Eric Chadwick'],
+  ['khr-glass-vase-flowers', 'GlassVaseFlowers', 'faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761', 1819824, 10218, [0.2173, 0.2032, 0.1425], 'Glass vase with flowers', 'CC0-1.0', 'Eric Chadwick, Rico Cilliers'],
+  ['khr-diffuse-transmission-teacup', 'DiffuseTransmissionTeacup', 'd4f567186fea262819aac6664cb9d7cef7f4600406038046771a69e10363935b', 4795028, 28184, [0.1486, 0.0704, 0.1537], 'Teacup', 'CC0-1.0', 'Eric Chadwick'],
+  ['khr-sheen-chair', 'SheenChair', 'f0af2a2b102d28d540236306ae19f8fb36842df76bd38cf76f063f9bd2853399', 4125648, 39936, [0.8266, 0.6862, 0.5703], 'Velvet chair', 'CC0-1.0', 'Wayfair / Eric Chadwick'],
+  ['khr-glam-velvet-sofa', 'GlamVelvetSofa', '67202c74a1a33377771f162dc7fad612a6c9bd51ee15124c488e9851d9ac5266', 3149844, 4196, [2.1884, 0.7875, 1.0228], 'Glam velvet sofa', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-chair-damask-purplegold', 'ChairDamaskPurplegold', '9862ff753f25ca6738bf5924afbfde01b794fae73db3f94bcd8cdc7cc570d9bb', 2028924, 9984, [0.8286, 0.6874, 0.5718], 'Damask armchair', 'CC-BY-4.0', 'Wayfair'],
+  ['khr-sheen-wood-leather-sofa', 'SheenWoodLeatherSofa', '5349e042ad41e695e89f1110230c4ee0c75b2bc62ef830c7016be6ecf665bfb6', 10107912, 46492, [2.7258, 1.1173, 0.9232], 'Wood & leather sofa', 'CC-BY-4.0', 'Darmstadt Graphics Group GmbH'],
+  ['khr-lights-punctual-lamp', 'LightsPunctualLamp', 'b9a95cd0e17dea5284117e54807b49b746960038457a31a0011b9344acc11104', 4341320, 6000, [1.127, 1.8636, 0.7216], 'Floor lamp', 'CC-BY-4.0', 'DGG'],
+  ['khr-iridescent-dish-with-olives', 'IridescentDishWithOlives', '1540b4a36b790a907f4824cfe848ba481b3da3cc8070172b7b3ba178f78a7ed1', 5742828, 24448, [0.4593, 0.2855, 0.4593], 'Dish with olives', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-materials-variants-shoe', 'MaterialsVariantsShoe', 'e1d7cb190382111e5a5b37b51e9a7f007f7eb2ab1b6185e0188e8d0a0d1265a7', 7833592, 22700, [0.2979, 0.1531, 0.1158], 'Sneaker', 'CC-BY-4.0', 'Shopify'],
+  ['khr-pot-of-coals', 'PotOfCoals', 'fac3323e77309413e96285e3ee86dd92ef5e797325e173aa180ba6472aba58ed', 4696240, 18223, [0.08, 0.0493, 0.08], 'Pot of coals', 'CC-BY-4.0', 'Darmstadt Graphics Group GmbH'],
+  ['khr-anisotropy-barn-lamp', 'AnisotropyBarnLamp', '0e728826c30bd6f3a18a0911db9f5f9ddc2dafa8e20bf9c3312c9625d1e32a24', 7833440, 10203, [0.1908, 0.2552, 0.2265], 'Barn lamp', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-glass-hurricane-candle-holder', 'GlassHurricaneCandleHolder', 'add23791ee6f5f550b94a21232a323720c92c20d280f4f7d19cf954234f0b7b8', 2705400, 4126, [0.1903, 0.3066, 0.1903], 'Hurricane candle holder', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-specular-silk-pouf', 'SpecularSilkPouf', 'a028bc6a7ac8981044fba414c1de633ac775b53602ad386f8ece74aec81d1006', 4632512, 81280, [0.6099, 0.1978, 0.61], 'Silk pouf', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-iridescence-lamp', 'IridescenceLamp', '17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13', 4083912, 18866, [0.2973, 0.4761, 0.3019], 'Iridescent lamp', 'CC-BY-4.0', 'Wayfair, LLC'],
+  ['khr-diffuse-transmission-plant', 'DiffuseTransmissionPlant', '1748be8847e24bdd5cb6c5ac2bfd0afe8f11efc4f85091148550555e47c7ee83', 5759100, 68409, [0.7012, 0.8412, 0.6574], 'House plant', 'CC-BY-4.0', 'Darmstadt Graphics Group GmbH'],
+  ['khr-iridescence-abalone', 'IridescenceAbalone', 'd15ab000d3b04f177e101b2a36aacbf1c99490fc9bfe3868d481d75736946bab', 9300744, 6036, [0.2321, 0.1556, 0.1584], 'Abalone shell', 'CC-BY-4.0', 'Abby Crawford, Eric Chadwick']
+];
+const khronosUrl = (folder) => `https://raw.githubusercontent.com/${KHRONOS_REPO}/${KHRONOS_COMMIT}/Models/${folder}/glTF-Binary/${folder}.glb`;
+
 async function loadCatalog(arg) {
   if (arg && !/^https?:/.test(arg)) return JSON.parse(fs.readFileSync(arg, 'utf8'));
   const url = arg || CATALOG_URL;
@@ -145,6 +189,9 @@ async function main() {
     const [set, outfit] = file.split('/'); const name = `${outfit.replace(/([a-z])([A-Z0-9])/g, '$1 $2')} (${set === 'modular_men' ? 'man' : 'woman'})`;
     models[`char-${id}`] = { g: 'characters', sha, url: characterUrl(file), d: [1.7, 1.87, 0.4], tris, bytes, name, source: `https://github.com/${QUATERNIUS_REPO}`, license: 'CC0-1.0 (Quaternius)' };
   }
+  for (const [id, folder, sha, bytes, tris, d, name, license, credit] of KHRONOS) {
+    models[id] = { g: 'khronos', sha, url: khronosUrl(folder), d, tris, bytes, name, source: `https://github.com/${KHRONOS_REPO}/tree/main/Models/${folder}`, license: `${license} (${credit})` };
+  }
   if (missing.length) { console.error(`not in catalog: ${missing.join(', ')}`); process.exitCode = 1; }
   const total = Object.values(models).reduce((s, m) => s + m.bytes, 0);
   const out = {
@@ -154,7 +201,7 @@ async function main() {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(out, null, 0).replace(/},"/g, '},\n"') + '\n');
   console.log(`wrote ${path.relative(ROOT, OUT)}: ${out.count} models, ${(total / 1e6).toFixed(0)} MB on the CDN`);
-  for (const g of [...Object.keys(SELECTION), 'characters']) console.log(`  ${g}: ${Object.values(models).filter((m) => m.g === g).length}`);
+  for (const g of [...Object.keys(SELECTION), 'characters', 'khronos']) console.log(`  ${g}: ${Object.values(models).filter((m) => m.g === g).length}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exit(1); });

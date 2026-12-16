@@ -60,7 +60,7 @@ function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
  *  a real road: two polished wheel paths per lane, a dirty gutter along the kerb, repair patches sealed with tar, and cast-iron
  *  manhole covers off the centre line. Those read from a long way off; the fine grain fades out within 50 m. */
 function streetSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-street-v8', `
+  return detail(m, 'lv-street-v9', `
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
     float fade = 1.0 - smoothstep(22.0, 48.0, lvDist);
     vec2 wp = vWorldP.xz;
@@ -73,7 +73,7 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
     vec3 paver = mix(vec3(0.72), stone, grout);
     // grey pavements are poured concrete: 1.2 m bays between saw-cut joints, each bay its own tone, trowel swirls and grime up close
     float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
-    float grey = (1.0 - smoothstep(0.09, 0.17, sat)) * smoothstep(0.26, 0.32, lum); // (not the darker greys: rail ballast, bridge decks)
+    float grey = 1.0 - smoothstep(0.09, 0.17, sat);
     vec2 bay = floor(wp / 1.2); vec2 bf = fract(wp / 1.2);
     float cut = 1.0 - smoothstep(0.0, 0.025, bf.x) * smoothstep(1.0, 0.975, bf.x) * smoothstep(0.0, 0.025, bf.y) * smoothstep(1.0, 0.975, bf.y);
     float hb = lvHash(bay + 11.0);
@@ -82,14 +82,18 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
     slab = mix(slab, vec3(0.7), cut);
     paver = mix(paver, slab, grey);
     // asphalt: aggregate grain up close, broad drifts of dust and old repairs, and hairline cracks in a few places
+    float asph = 1.0 - smoothstep(0.1, 0.22, lum);
     float nearFade = 1.0 - smoothstep(8.0, 28.0, lvDist);
     float grain = lvNoise(wp * 9.0) * 0.5 + lvNoise(wp * 23.0) * 0.5;
     float wear = 0.92 + 0.2 * lvNoise(wp * 0.45) * lvNoise(wp * 0.45 + 31.0) + 0.14 * (grain - 0.5) * nearFade;
     wear *= 1.0 - 0.18 * smoothstep(0.62, 0.9, lvNoise(wp * 0.7)) * smoothstep(0.5, 0.8, lvNoise(wp * 0.13 + 9.0));
     float cn = lvNoise(wp * 0.9 + 3.0); float crack = (1.0 - smoothstep(0.0, 0.016, abs(cn - 0.5))) * smoothstep(0.52, 0.62, lvNoise(wp * 0.33 + 17.0)) * smoothstep(0.45, 0.6, lvNoise(wp * 0.06 + 5.0)) * fade;
-    wear *= 1.0 - 0.38 * crack;
-    float asph = 1.0 - smoothstep(0.1, 0.22, lum);
-    vec3 det = mix(vec3(wear), paver, 1.0 - asph);
+    wear *= 1.0 - 0.38 * crack * asph;
+    // the darker surfaces between asphalt and pavement (rail ballast, dirt tracks, bridge decks, kerb stones, piers) take neither
+    // the paver nor the concrete pattern: a plain weathered tone with a coarse aggregate speckle up close
+    float paved = smoothstep(0.26, 0.32, lum);
+    vec3 det = mix(vec3(wear), paver, (1.0 - asph) * paved);
+    det *= 1.0 + (1.0 - asph) * (1.0 - paved) * (0.22 * (lvNoise(wp * 37.0) - 0.5) + 0.1 * (lvNoise(wp * 13.0) - 0.5)) * nearFade;
     // ── the carriageway's own frame (Geo.ribbon): u = half width × 1000 + metres from the centre line, v = metres along ──
     float hw10 = floor(vLvUv.x / 100.0 + 0.5); float hwR = hw10 * 0.1; float latR = vLvUv.x - hw10 * 100.0; float sR = vLvUv.y;
     // ... faded out towards junctions (Geo.ribbon weights), where two roads' decks overlap and must agree

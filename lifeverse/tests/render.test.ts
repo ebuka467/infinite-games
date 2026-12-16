@@ -14,6 +14,7 @@ import { WARDROBE } from '../src/characters/Wardrobe';
 import { vegetationPrototypes } from '../src/render/Vegetation';
 import { RoadNetwork } from '../src/render/Roads';
 import { Rng } from '../src/core/Random';
+import { ribbon } from '../src/render/Geo';
 
 let plan: CityPlanData; let terrain: Terrain;
 beforeAll(() => { plan = buildCityPlan(); terrain = new Terrain(plan); });
@@ -66,7 +67,9 @@ describe('buildings', () => {
       if (seen.has(b.type.id)) continue; seen.add(b.type.id);
       const parts = buildBuilding(b);
       expect(parts.solid.length).toBeGreaterThan(0);
-      for (const g of [...parts.solid, ...parts.emissive]) { expect(finite(g.attributes.position.array)).toBe(true); expect(g.attributes.color).toBeDefined(); }
+      for (const g of [...parts.solid, ...parts.emissive, ...parts.glass]) { expect(finite(g.attributes.position.array)).toBe(true); expect(g.attributes.color).toBeDefined(); }
+      // window glass carries the shader's cell layout in its uv: whole cells, at least one per pane
+      for (const g of parts.glass) { const uv = g.attributes.uv.array; expect(finite(uv)).toBe(true); expect(Math.abs(uv[0] - Math.round(uv[0]))).toBeLessThan(1e-4); expect(Math.max(...Array.from(uv).filter((_, i) => i % 2 === 0)) - Math.min(...Array.from(uv).filter((_, i) => i % 2 === 0))).toBeGreaterThanOrEqual(1); }
       expect(parts.height).toBeGreaterThan(1);
       if (b.type.interior) expect(parts.door.halfWidth).toBeGreaterThan(0);
       expect(parts.colliders.length).toBeGreaterThan(0);
@@ -75,8 +78,9 @@ describe('buildings', () => {
   });
   it('is deterministic per seed', () => {
     const b = plan.buildings[100]; const a1 = buildBuilding(b), a2 = buildBuilding(b);
-    expect(a1.solid.length).toBe(a2.solid.length);
+    expect(a1.solid.length).toBe(a2.solid.length); expect(a1.glass.length).toBe(a2.glass.length);
     expect(Array.from(a1.solid[3].attributes.position.array)).toEqual(Array.from(a2.solid[3].attributes.position.array));
+    if (a1.glass.length) expect(Array.from(a1.glass[0].attributes.uv.array)).toEqual(Array.from(a2.glass[0].attributes.uv.array));
   });
 });
 
@@ -122,6 +126,13 @@ describe('animations', () => {
 });
 
 describe('roads & vegetation', () => {
+  it('lays the carriageway frame into the ribbon uv (half width in u, metres along in v) for the street shader', () => {
+    const g = ribbon([[0, 0, 0], [10, 0, 0], [10, 0, 10]], 7, '#555', 0, 100);
+    const uv = g.attributes.uv.array as Float32Array;
+    expect(uv[0]).toBeCloseTo(3500 - 3.5, 4); expect(uv[2]).toBeCloseTo(3500 + 3.5, 4); // u = round(hw × 10) × 100 ± hw
+    expect(uv[1]).toBeCloseTo(100, 4); expect(uv[5]).toBeCloseTo(110, 4); expect(uv[9]).toBeCloseTo(120, 4); // v counts on from along0
+    const k = ribbon([[0, 0, 0], [10, 0, 0]], 0.3, '#888'); expect(Math.round(k.attributes.uv.array[0] / 100)).toBe(2); // a kerb: hw 0.15 → code 2 (shader treats < 2 m as not a carriageway)
+  });
   it('builds the road network and prototypes', () => {
     const r = new RoadNetwork(terrain);
     expect(r.group.children.length).toBeGreaterThan(20);

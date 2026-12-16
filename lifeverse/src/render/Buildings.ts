@@ -51,6 +51,13 @@ export function buildBuilding(b: PlacedBuilding): BuildingParts {
   const rng = new Rng(b.seed);
   const pal = PALETTES[b.district] ?? PALETTES.default;
   const parts: BuildingParts = { solid: [], emissive: [], glass: [], signs: [], colliders: [], door: { halfWidth: 0.9, height: 2.3, sill: 0, z: 0, color: '#5a4030', leaf: false }, height: 0, animated: [] };
+  const look = b.type.look, fam = b.type.interior;
+  PANE_STYLE.home = fam === 'house' || fam === 'apartment' || fam === 'farmhouse' || fam === 'villa' || fam === 'hacienda' || fam === 'inn' || fam === 'cabin' || fam === 'hotel' ? 1 : 0;
+  PANE_STYLE.lightFrame = look === 'tower' ? (rng.chance(0.35) ? 1 : 0) : look === 'industrial' ? 0 : rng.chance(b.district === 'ny-quarter' ? 0.4 : 0.75) ? 1 : 0;
+  FACADE.sill = look === 'house' || look === 'commercial' ? rng.pick(pal.trims) : null;
+  FACADE.ac = look === 'tower' || look === 'industrial' || look === 'special' ? 0 : b.district === 'sunset-bay' ? 0.4 : b.district === 'ny-quarter' ? 0.28 : b.district === 'tokyo-street' ? 0.35 : b.district === 'venice-canals' || b.district === 'village-farm' || b.district === 'pine-wilderness' ? 0.03 : 0.1;
+  FACADE.balcony = look === 'commercial' && (fam === 'apartment' || fam === 'hotel') ? 0.45 : look === 'commercial' && PANE_STYLE.home ? 0.2 : 0;
+  FACADE.rail = rng.pick(['#d9d4cc', '#2c3138', '#9ea4ab']);
   // hillside foundation: a dark base down to where the ground falls away (so no house hangs over the bank towards a steep street)
   if (b.foundation && b.foundation > 0.05 && b.type.id !== 'pier' && b.type.id !== 'pier-small') { const d = b.foundation; parts.solid.push(box(b.hw * 2 + 0.3, d, b.hd * 2 + 0.3, '#78736a', 0, -d / 2 + 0.02, 0)); if (d > 0.6) parts.colliders.push({ x: 0, y: -d / 2, z: 0, hx: b.hw + 0.15, hy: d / 2, hz: b.hd + 0.15 }); }
   switch (b.type.look) {
@@ -99,6 +106,57 @@ function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: numb
   parts.colliders.push({ x: 0, y: y0 + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd });
 }
 
+/**
+ * A sheet of window glass (MAT.windowGlass). The uv lays unit cells over the sheet — one per window-sized module, or `cols`
+ * × `rows` of them — which the glass shader fills with a frame, a reflection and a parallax room apiece; the vertex colour
+ * is the room's light (WINDOW_DARK = unlit, WINDOW_LIT / WINDOW_COOL = lit, faint by day and glowing at night).
+ */
+function pane(parts: BuildingParts, rng: Rng, w: number, h: number, color: string, x: number, y: number, z: number, rot = 0, cols = 0, rows = 0) {
+  const nc = cols || Math.max(1, Math.round(w / 1.7)), nr = rows || Math.max(1, Math.round(h / 2.1));
+  const g = new THREE.PlaneGeometry(w, h); const uv = g.attributes.uv as THREE.BufferAttribute;
+  // the cell ids live in a 64-cell block whose parity carries the building's style (see Materials.windowGlass)
+  const u0 = (rng.int(0, 30) * 2 + PANE_STYLE.lightFrame) * 64, v0 = (rng.int(0, 30) * 2 + PANE_STYLE.home) * 64;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * nc, v0 + uv.getY(i) * nr);
+  parts.glass.push(place(withColor(g, color), x, y, z, rot));
+}
+/** the window style of the building being built: light or dark frames, homes (curtains, warm rooms) or offices (blinds) */
+const PANE_STYLE = { lightFrame: 1, home: 1 };
+/** the façade dressing drawn with each window of the building being built: a sill colour (null = none), the chance of an air
+ *  conditioner under the window, the chance of a balcony in front of it (street face, upper floors) */
+const FACADE = { sill: null as string | null, ac: 0, balcony: 0, rail: '#d9d4cc' };
+/** a colour scaled darker or lighter, as a hex number for the geometry helpers */
+function shade(color: string, k: number) { return new THREE.Color(color).multiplyScalar(k).getHex(); }
+
+/** Air conditioner under (or beside) a window: a pale box on a bracket with a dark grille facing the street. */
+function acUnit(parts: BuildingParts, rng: Rng, x: number, y: number, z: number, rot: number, ww: number, wh: number) {
+  const lat = [Math.cos(rot), -Math.sin(rot)], out = [Math.sin(rot), Math.cos(rot)];
+  const below = rng.chance(0.6); const ox = below ? rng.pick([-1, 1]) * Math.min(0.2, ww / 2 - 0.36) : rng.pick([-1, 1]) * (ww / 2 + 0.5); const oy = below ? -wh / 2 - 0.32 : rng.range(-wh / 2 + 0.3, wh / 2 - 0.3);
+  const cx = x + lat[0] * ox + out[0] * 0.24, cz = z + lat[1] * ox + out[1] * 0.24;
+  parts.solid.push(box(0.74, 0.52, 0.44, rng.pick(['#d8d8d3', '#cfd3d6', '#bfb9ad']), cx, y + oy, cz, rot));
+  parts.solid.push(box(0.56, 0.36, 0.02, '#4e5356', cx + out[0] * 0.225, y + oy, cz + out[1] * 0.225, rot));
+  parts.solid.push(box(0.8, 0.04, 0.5, '#5a5a58', cx, y + oy - 0.28, cz, rot));
+}
+/** Balcony in front of a window: a slab, two posts, a top rail and a panel between them. */
+function balcony(parts: BuildingParts, rng: Rng, x: number, y: number, z: number, rot: number, ww: number, wh: number) {
+  const out = [Math.sin(rot), Math.cos(rot)], lat = [Math.cos(rot), -Math.sin(rot)]; const w = ww + 0.9, d = 1.05, y0 = y - wh / 2 - 0.06;
+  const slab = rng.pick(['#cfc9bd', '#b9b2a6', '#dcd7cd']);
+  parts.solid.push(box(w, 0.14, d, slab, x + out[0] * d / 2, y0, z + out[1] * d / 2, rot));
+  const rz = d - 0.04;
+  parts.solid.push(box(w, 0.05, 0.05, FACADE.rail, x + out[0] * rz, y0 + 1.02, z + out[1] * rz, rot));
+  for (const sx of [-1, 1]) parts.solid.push(box(0.05, 1.0, 0.05, FACADE.rail, x + out[0] * rz + lat[0] * sx * (w / 2 - 0.03), y0 + 0.52, z + out[1] * rz + lat[1] * sx * (w / 2 - 0.03), rot));
+  const panel = rng.chance(0.5) ? '#2a3038' : slab;
+  parts.solid.push(box(w - 0.1, 0.72, 0.03, panel, x + out[0] * rz, y0 + 0.5, z + out[1] * rz, rot));
+  if (rng.chance(0.4)) parts.solid.push(box(0.5, 0.3, 0.3, rng.pick(['#8a4b32', '#5a6a3a', '#d9345b']), x + out[0] * 0.5 + lat[0] * rng.range(-w / 3, w / 3), y0 + 0.22, z + out[1] * 0.5 + lat[1] * rng.range(-w / 3, w / 3), rot)); // a planter
+}
+/** Dressing for a block of flats, shops or offices: a darker plinth, a string course over the ground floor, a cornice under the
+ *  parapet and downpipes at the street corners — the mouldings that make a box read as a building. */
+function dressBlock(parts: BuildingParts, rng: Rng, hw: number, hd: number, gfh: number, top: number, wall: string, trim: string) {
+  parts.solid.push(box(hw * 2 + 0.1, 0.5, hd * 2 + 0.1, shade(wall, 0.72), 0, 0.25, 0));
+  parts.solid.push(box(hw * 2 + 0.3, 0.2, hd * 2 + 0.3, trim, 0, gfh + 0.1, 0));
+  if (top - gfh > 2.5) parts.solid.push(box(hw * 2 + 0.44, 0.34, hd * 2 + 0.44, trim, 0, top - 0.17, 0), box(hw * 2 + 0.2, 0.16, hd * 2 + 0.2, trim, 0, top - 0.42, 0));
+  if (rng.chance(0.7)) { const pipe = rng.pick(['#4a4a48', '#6d6a64', shade(wall, 0.85)]) as string | number; for (const sx of [-1, 1]) if (rng.chance(0.8)) parts.solid.push(box(0.12, top - 0.5, 0.12, pipe, sx * (hw - 0.45), top / 2 - 0.25, hd + 0.09)); }
+}
+
 /** Windows on a face. `face` 0=+Z front,1=-Z back,2=+X,3=-X. */
 function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: number, wh: number, ww: number, spacing: number, face: number, litChance: number, frame: string | null, skipCentre = 0, cool = false, bars: string | null = null, shutters: string | null = null) {
   const len = face < 2 ? hw * 2 : hd * 2;
@@ -111,7 +169,11 @@ function windowsRow(parts: BuildingParts, rng: Rng, hw: number, hd: number, y: n
     const col = lit ? (cool ? WINDOW_COOL : WINDOW_LIT) : WINDOW_DARK;
     let x = 0, z = 0, rot = 0;
     if (face === 0) { x = u; z = hd + 0.02; rot = 0; } else if (face === 1) { x = -u; z = -hd - 0.02; rot = Math.PI; } else if (face === 2) { x = hw + 0.02; z = -u; rot = Math.PI / 2; } else { x = -hw - 0.02; z = u; rot = -Math.PI / 2; }
-    parts.emissive.push(quad(ww, wh, col, x, y, z, rot));
+    pane(parts, rng, ww, wh, col, x, y, z, rot);
+    const onStreet = face === 0 && y > 3.2;
+    if (onStreet && FACADE.balcony > 0 && rng.chance(FACADE.balcony)) balcony(parts, rng, x, y, z, rot, ww, wh);
+    else if (!frame && FACADE.sill) parts.solid.push(box(ww + 0.16, 0.07, 0.14, FACADE.sill, x + Math.sin(rot) * 0.05, y - wh / 2 - 0.03, z + Math.cos(rot) * 0.05, rot));
+    if (FACADE.ac > 0 && y > 2.6 && !bars && rng.chance(FACADE.ac)) acUnit(parts, rng, x, y, z, rot, ww, wh);
     if (frame) {
       // sill + lintel bars for a chiselled look
       const fx = face < 2 ? x : x + (face === 2 ? 0.08 : -0.08), fz = face < 2 ? z + (face === 0 ? 0.08 : -0.08) : z;
@@ -144,11 +206,26 @@ function roofFor(parts: BuildingParts, kind: string | undefined, hw: number, hd:
     case 'hip': { const h = Math.min(w, d) * 0.28 + 0.5; parts.solid.push(hipRoof(w, d, h, color, 0.55, 0, y, 0)); parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd }); break; }
     case 'shed': { const g = withColor(new THREE.BoxGeometry(w + 1, 0.3, d + 1), color); g.translate(0, 0, 0); place(g, 0, y + 0.9, 0, 0, 1, 1, 1, -0.12); parts.solid.push(g); parts.solid.push(box(w, 1.6, 0.3, color, 0, y + 0.8, -hd + 0.15)); break; }
     case 'dome': { parts.solid.push(cylinder(hw * 0.45, hw * 0.45, 2.4, 10, color, 0, y + 1.2, 0)); parts.solid.push(sphere(hw * 0.45, 1, color, 0, y + 2.4, 0, 1, 0.9, 1)); parts.solid.push(cylinder(0.12, 0.12, 2.5, 4, '#e2c27a', 0, y + 2.4 + hw * 0.45 + 1.2, 0)); break; }
-    default: { // flat: parapet + rooftop clutter
+    default: { // flat: parapet with a coping, and the rooftop clutter — plant, ducts, vents, a stair bulkhead, dishes and aerials
       parts.solid.push(box(w, 0.6, 0.3, color, 0, y + 0.3, hd - 0.15), box(w, 0.6, 0.3, color, 0, y + 0.3, -hd + 0.15), box(0.3, 0.6, d, color, hw - 0.15, y + 0.3, 0), box(0.3, 0.6, d, color, -hw + 0.15, y + 0.3, 0));
-      const n = rng.int(0, 3);
-      for (let i = 0; i < n; i++) { const ux = rng.range(-hw + 2, hw - 2), uz = rng.range(-hd + 2, hd - 2); parts.solid.push(box(1.4, 0.9, 1.2, '#9a9a96', ux, y + 0.45, uz)); }
-      if (rng.chance(0.3) && w > 14) parts.solid.push(cylinder(1.2, 1.2, 2.2, 8, '#6b5b4e', rng.range(-hw + 3, hw - 3), y + 2.2, rng.range(-hd + 3, hd - 3)), cone(1.3, 0.8, 8, '#4f4540', 0, 0, 0));
+      const coping = shade(color, 1.25);
+      parts.solid.push(box(w + 0.1, 0.08, 0.4, coping, 0, y + 0.64, hd - 0.15), box(w + 0.1, 0.08, 0.4, coping, 0, y + 0.64, -hd + 0.15), box(0.4, 0.08, d, coping, hw - 0.15, y + 0.64, 0), box(0.4, 0.08, d, coping, -hw + 0.15, y + 0.64, 0));
+      if (hw < 2.5 || hd < 2.5) break;
+      const n = rng.int(1, w > 16 ? 4 : 2);
+      for (let i = 0; i < n; i++) { // air-handling units: a grey cabinet, a fan ring on top, a duct running off it
+        const ux = rng.range(-hw + 2, hw - 2), uz = rng.range(-hd + 2, hd - 2); const big = rng.chance(0.4); const uw = big ? 2.2 : 1.3, uh = big ? 1.1 : 0.8, ud = big ? 1.4 : 1.1;
+        parts.solid.push(box(uw, uh, ud, rng.pick(['#9a9a96', '#aeb2b4', '#8c9094']), ux, y + uh / 2, uz));
+        parts.solid.push(cylinder(uw * 0.28, uw * 0.28, 0.12, 8, '#3b3f44', ux, y + uh + 0.06, uz));
+        if (rng.chance(0.6)) { const len = rng.range(1.5, Math.max(1.6, Math.min(5, hw - Math.abs(ux) - 1))); parts.solid.push(box(len, 0.45, 0.45, '#b4b7ba', ux + (ux > 0 ? -1 : 1) * (uw / 2 + len / 2), y + 0.35, uz)); }
+      }
+      for (let i = rng.int(1, 3); i > 0; i--) { const vx = rng.range(-hw + 1, hw - 1), vz = rng.range(-hd + 1, hd - 1); parts.solid.push(cylinder(0.18, 0.18, 0.9, 6, '#8a8d90', vx, y + 0.45, vz), cylinder(0.3, 0.3, 0.12, 6, '#5a5d60', vx, y + 0.96, vz)); } // pipe vents with a rain cap
+      if (w > 12 && rng.chance(0.7)) { // stair / lift bulkhead with a door, set towards the back
+        const bx = rng.range(-hw + 2.5, hw - 2.5), bz = -hd + 2.4; const bw = 2.8, bh = 2.7;
+        parts.solid.push(box(bw, bh, 2.8, shade(color, 1.1), bx, y + bh / 2, bz), box(bw + 0.2, 0.15, 3.0, shade(color, 0.8), bx, y + bh + 0.07, bz), box(0.9, 2.1, 0.06, '#3f4448', bx, y + 1.05, bz + 1.43));
+      }
+      if (rng.chance(0.3) && w > 14) { const tx = rng.range(-hw + 3, hw - 3), tz = rng.range(-hd + 3, hd - 3); parts.solid.push(cylinder(1.2, 1.2, 2.2, 8, '#6b5b4e', tx, y + 1.5, tz), cone(1.3, 0.8, 8, '#4f4540', tx, y + 3.0, tz)); for (const [lx, lz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) parts.solid.push(box(0.1, 0.5, 0.1, '#4a4440', tx + lx, y + 0.25, tz + lz)); }
+      if (rng.chance(0.5)) { const dx = rng.range(-hw + 1, hw - 1), dz = rng.range(-hd + 1, hd - 1); parts.solid.push(cylinder(0.03, 0.03, 1.6, 4, '#8a8d90', dx, y + 0.8, dz), cone(0.45, 0.18, 8, '#d9dcdf', dx, y + 1.4, dz)); } // satellite dish
+      if (rng.chance(0.5)) { const ax = rng.range(-hw + 1, hw - 1), az = rng.range(-hd + 1, hd - 1); parts.solid.push(cylinder(0.03, 0.03, 3.2, 4, '#6a6d70', ax, y + 1.6, az), box(1.2, 0.03, 0.03, '#6a6d70', ax, y + 2.9, az), box(0.8, 0.03, 0.03, '#6a6d70', ax, y + 2.4, az)); } // tv aerial
     }
   }
 }
@@ -187,6 +264,8 @@ function genHouse(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
     windowsRow(parts, rng, hw, hd, y, 1.3, 1.1, 3.4, 3, 0.5, trim, 0, false, bars, shutters);
   }
   roofFor(parts, b.type.roof ?? 'gable', hw, hd, top, roof, rng);
+  // gutter along the eaves and a downpipe at a front corner
+  if (floors > 1 || rng.chance(0.5)) { const pipe = rng.pick(['#4a4a48', '#8a8d90', trim]); parts.solid.push(box(hw * 2 + 0.9, 0.1, 0.12, pipe, 0, top + 0.05, hd + 0.5)); const sx = rng.pick([-1, 1]); parts.solid.push(box(0.1, top - 0.3, 0.1, pipe, sx * (hw - 0.3), top / 2 + 0.15, hd + 0.08), box(0.1, 0.1, 0.5, pipe, sx * (hw - 0.3), top + 0.02, hd + 0.3)); }
   // chimney (not in the tropics: Lagos roofs carry a black water tank on a stand and a satellite dish instead)
   if (!lagos && rng.chance(0.6)) parts.solid.push(box(0.8, 2.2, 0.8, '#7a6a60', hw * 0.5, top + 1.2, -hd * 0.3));
   if (lagos) {
@@ -324,8 +403,8 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   // shopfront glazing either side of the door
   const glassW = hw - 1.6; const deco = b.district === 'flamingo-strip';
   if (glassW > 1 && deco) { // the Strip: glazed bays between piers rather than one wall of light, most of them lit warm
-    for (const sx of [-1, 1]) for (let x = 1.6; x + 2.2 <= hw - 0.4; x += 2.7) parts.emissive.push(quad(2.2, 2.5, rng.chance(0.55) ? WINDOW_LIT : rng.chance(0.5) ? WINDOW_COOL : WINDOW_DARK, sx * (x + 1.1), 1.6, hd + 0.03));
-  } else if (glassW > 1) { for (const sx of [-1, 1]) parts.emissive.push(quad(glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : LOBBY_GLASS, sx * (1.4 + glassW / 2), 1.6, hd + 0.03)); }
+    for (const sx of [-1, 1]) for (let x = 1.6; x + 2.2 <= hw - 0.4; x += 2.7) pane(parts, rng, 2.2, 2.5, rng.chance(0.55) ? WINDOW_LIT : rng.chance(0.5) ? WINDOW_COOL : WINDOW_DARK, sx * (x + 1.1), 1.6, hd + 0.03, 0, 1, 1);
+  } else if (glassW > 1) { for (const sx of [-1, 1]) pane(parts, rng, glassW - 0.4, 2.6, rng.chance(0.7) ? WINDOW_LIT : LOBBY_GLASS, sx * (1.4 + glassW / 2), 1.6, hd + 0.03, 0, Math.max(1, Math.round((glassW - 0.4) / 2.4)), 1); }
   // awning
   if (rng.chance(0.75) && id !== 'dealer' && id !== 'fuel' && id !== 'supermarket') { const g = withColor(new THREE.BoxGeometry(Math.min(hw * 2 - 0.6, 12), 0.12, 1.8), accent); place(g, 0, 3.1, hd + 0.9, 0, 1, 1, 1, 0.3); parts.solid.push(g); }
   // sign band: a dark fascia box, and on it the shop's lettered sign (its own name for a named place, else one of the island's chains)
@@ -380,8 +459,9 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
     for (const x of [-hw * 0.5, 0, hw * 0.5]) { parts.solid.push(box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 5), box(0.9, 1.7, 0.6, '#e04b3a', x, 0.85, hd + 9)); parts.colliders.push({ x, y: 0.85, z: hd + 5, hx: 0.45, hy: 0.85, hz: 0.3 }, { x, y: 0.85, z: hd + 9, hx: 0.45, hy: 0.85, hz: 0.3 }); }
     parts.emissive.push(quad(4, 1.2, accent, 0, 6.1, hd + 12));
   }
-  if (id === 'dealer') { parts.emissive.push(quad(hw * 2 - 1, 3.4, LOBBY_GLASS, 0, 2.2, hd + 0.04)); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
+  if (id === 'dealer') { pane(parts, rng, hw * 2 - 1, 3.4, LOBBY_GLASS, 0, 2.2, hd + 0.04, 0, Math.max(1, Math.round((hw * 2 - 1) / 3)), 1); parts.solid.push(box(0.4, 7, 0.4, trim, hw + 3, 3.5, hd + 2)); parts.emissive.push(quad(4, 1.4, accent, hw + 3, 6.2, hd + 2.3)); }
   if (id === 'hotel' && !deco) parts.emissive.push(quad(3.5, 1.2, '#ffd166', 0, top - 1.5, hd + 0.08));
+  if (!deco && id !== 'fuel' && id !== 'dealer') dressBlock(parts, rng, hw, hd, gfh, top, wall, trim);
   roofFor(parts, 'flat', hw, hd, top, rng.pick(pal.roofs), rng);
   if (id === 'club') { parts.emissive.push(quad(6, 2, '#ff2d95', 0, gfh + 1.2, hd + 0.08)); parts.solid.push(box(5, 0.2, 3, '#8b0a3a', 0, 2.9, hd + 1.5)); }
   parts.height = top + 2;
@@ -431,7 +511,7 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   parts.door = { ...parts.door, halfWidth: 1.8, height: 3.4, color: '#2c3138' };
   // lobby
   wallsWithDoor(parts, hw, hd, 0, 5, mullion, 1.8, 3.4, 0.4);
-  for (const sx of [-1, 1]) { const span = hw - 2.6; const n = Math.max(1, Math.round(span / 2.6)); const bw = span / n; for (let i = 0; i < n; i++) parts.emissive.push(quad(bw - 0.3, 3.6, LOBBY_GLASS, sx * (2.2 + bw * (i + 0.5)), 2.2, hd + 0.03)); } // lobby glazing in mullioned bays
+  for (const sx of [-1, 1]) { const span = hw - 2.6; const n = Math.max(1, Math.round(span / 2.6)); const bw = span / n; for (let i = 0; i < n; i++) pane(parts, rng, bw - 0.3, 3.6, LOBBY_GLASS, sx * (2.2 + bw * (i + 0.5)), 2.2, hd + 0.03, 0, 1, 1); } // lobby glazing in mullioned bays
   parts.solid.push(box(hw * 2 + 1.2, 0.6, 5, mullion, 0, 5.2, hd + 1.5)); // canopy
   // tiers
   const tiers = floors > 24 ? 3 : floors > 14 ? 2 : 1;
@@ -441,15 +521,20 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
     const h = tierFloors * fh;
     parts.solid.push(box(thw * 2, h, thd * 2, glassA, 0, y + h / 2, 0));
     parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: thw, hy: h / 2, hz: thd });
-    // window bands per floor + vertical mullions
+    // curtain wall: a continuous band of glass bays per floor on every face (each bay its own room, lit or not), a spandrel
+    // of the tier's colour between the floors, and the vertical mullions
+    const warmFace = rng.chance(0.5);
     for (let k = 0; k < tierFloors; k++) {
       const wy = y + k * fh + fh * 0.55;
-      const lit = (face: number) => { for (let i = 0; i < 4; i++) { if (i !== face) continue; } return rng.chance(0.45); };
-      void lit;
-      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 0, 0.42, null, 0, rng.chance(0.5));
-      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 1, 0.4, null, 0, true);
-      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 2, 0.4, null, 0, true);
-      windowsRow(parts, rng, thw, thd, wy, fh * 0.6, 1.6, 2.4, 3, 0.4, null, 0, true);
+      for (let face = 0; face < 4; face++) {
+        const len = face < 2 ? thw * 2 : thd * 2; const n = Math.max(1, Math.round((len - 0.4) / 2.6)); const bw = (len - 0.4) / n;
+        for (let i = 0; i < n; i++) {
+          const u = -(len - 0.4) / 2 + bw * (i + 0.5); const col = rng.chance(0.42) ? (face === 0 && warmFace ? WINDOW_LIT : rng.chance(0.3) ? WINDOW_LIT : WINDOW_COOL) : WINDOW_DARK;
+          let x = 0, z = 0, rot = 0;
+          if (face === 0) { x = u; z = thd + 0.02; } else if (face === 1) { x = -u; z = -thd - 0.02; rot = Math.PI; } else if (face === 2) { x = thw + 0.02; z = -u; rot = Math.PI / 2; } else { x = -thw - 0.02; z = u; rot = -Math.PI / 2; }
+          pane(parts, rng, bw - 0.12, fh * 0.72, col, x, wy, z, rot, 1, 1);
+        }
+      }
       parts.solid.push(box(thw * 2 + 0.2, 0.25, thd * 2 + 0.2, mullion, 0, y + k * fh, 0));
     }
     for (let x = -thw; x <= thw + 0.01; x += Math.max(2.4, thw / 3)) parts.solid.push(box(0.25, h, 0.25, mullion, x, y + h / 2, thd + 0.05), box(0.25, h, 0.25, mullion, x, y + h / 2, -thd - 0.05));
@@ -483,7 +568,7 @@ function genIndustrial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   for (let x = -hw + 1.2; x < hw - 0.6; x += 2.4) { parts.solid.push(box(0.9, h - 0.6, 0.08, stripe, x, h / 2, hd + 0.04), box(0.9, h - 0.6, 0.08, stripe, x, h / 2, -hd - 0.04)); }
   for (let z = -hd + 1.2; z < hd - 0.6; z += 2.4) { parts.solid.push(box(0.08, h - 0.6, 0.9, stripe, hw + 0.04, h / 2, z), box(0.08, h - 0.6, 0.9, stripe, -hw - 0.04, h / 2, z)); }
   // high window band
-  parts.emissive.push(quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, hd + 0.06), quad(hw * 2 - 2, 0.9, WINDOW_COOL, 0, h - 1.2, -hd - 0.06, Math.PI));
+  pane(parts, rng, hw * 2 - 2, 0.9, rng.chance(0.6) ? WINDOW_COOL : WINDOW_DARK, 0, h - 1.2, hd + 0.06, 0, Math.max(1, Math.round((hw * 2 - 2) / 1.5)), 1); pane(parts, rng, hw * 2 - 2, 0.9, rng.chance(0.6) ? WINDOW_COOL : WINDOW_DARK, 0, h - 1.2, -hd - 0.06, Math.PI, Math.max(1, Math.round((hw * 2 - 2) / 1.5)), 1);
   // roller doors (visual) flanking main door on big sheds
   if (id === 'warehouse' || id === 'hangar') { parts.solid.push(box(5, 4.2, 0.1, accent, -hw * 0.5, 2.1, hd + 0.08), box(5, 4.2, 0.1, accent, hw * 0.5, 2.1, hd + 0.08)); }
   if (id === 'firehouse') { // red appliance bays either side of the door, a red band and the hose tower
@@ -529,7 +614,7 @@ function genSpecial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPa
     case 'terminal': {
       parts.door = { ...parts.door, halfWidth: 3, height: 3.6, color: '#3b4a5a' };
       wallsWithDoor(parts, hw, hd, 0, 6, '#d7dbe0', 3, 3.6, 0.4);
-      parts.emissive.push(quad(hw * 2 - 8, 4, LOBBY_GLASS, 0, 3.2, hd + 0.04), quad(hw * 2 - 4, 4, LOBBY_GLASS, 0, 3.2, -hd - 0.04, Math.PI));
+      pane(parts, rng, hw * 2 - 8, 4, LOBBY_GLASS, 0, 3.2, hd + 0.04, 0, Math.max(1, Math.round((hw * 2 - 8) / 3)), 1); pane(parts, rng, hw * 2 - 4, 4, LOBBY_GLASS, 0, 3.2, -hd - 0.04, Math.PI, Math.max(1, Math.round((hw * 2 - 4) / 3)), 1);
       block(parts, hw, hd, 6, 6, '#c3c8cf');
       // angular roof segments
       for (let i = 0; i < 6; i++) { const g = withColor(new THREE.BoxGeometry(hw * 2 / 6 + 0.2, 0.6, hd * 2 + 6), '#8a8f96'); place(g, -hw + (i + 0.5) * (hw * 2 / 6), 12.4 + Math.sin(i / 5 * Math.PI) * 2.5, 0, 0, 1, 1, 1, 0, (i < 3 ? 1 : -1) * 0.18); parts.solid.push(g); }

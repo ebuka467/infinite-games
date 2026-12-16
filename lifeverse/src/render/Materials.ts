@@ -11,26 +11,34 @@ function shared<T extends THREE.Material>(m: T): T { m.userData.shared = true; r
  * Everything fades out with distance so the detail never shimmers, and the far world keeps its clean flat colours. */
 const DETAIL_VERT = (s: THREE.WebGLProgramParametersWithUniforms) => {
   s.vertexShader = s.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;')
-    .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP; varying vec2 vLvUv; varying vec3 vLvN; varying float vLvW;')
+    .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz; vLvUv = uv; vLvN = normalize(mat3(modelMatrix) * objectNormal); vLvW = length(objectNormal);');
 };
+/* shared uniforms for the surface shaders: the night factor (0 by day, 1 at night) drives lit windows and the city glow */
+export const SURFACE_UNIFORMS = { uNight: { value: 0 } };
 const DETAIL_PRELUDE = `#include <common>
-varying vec3 vWorldP;
+varying vec3 vWorldP; varying vec2 vLvUv; varying vec3 vLvN; varying float vLvW;
+float lvRoughMul = 1.0; float lvRoughSet = -1.0;
 float lvHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float lvNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(lvHash(i), lvHash(i + vec2(1.0, 0.0)), f.x), mix(lvHash(i + vec2(0.0, 1.0)), lvHash(i + vec2(1.0, 1.0)), f.x), f.y); }
 /* the face's own plane: project the world position onto the axis plane the face mostly lies in */
 vec2 lvPlane(vec3 p, vec3 n) { vec3 a = abs(n); return a.y > max(a.x, a.z) ? p.xz : (a.x > a.z ? p.zy : p.xy); }`;
+/* the colour block may steer the roughness too (polished wheel paths, cast-iron covers, window frames) */
+const ROUGH_HOOK = '#include <roughnessmap_fragment>\nif (lvRoughSet >= 0.0) roughnessFactor = lvRoughSet; roughnessFactor = clamp(roughnessFactor * lvRoughMul, 0.03, 1.0);';
 function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
   m.onBeforeCompile = (s) => {
-    DETAIL_VERT(s);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', DETAIL_PRELUDE).replace('#include <color_fragment>', `#include <color_fragment>\n{\n float lvDist = distance(cameraPosition, vWorldP);\n${body}\n}`);
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight;').replace('#include <color_fragment>', `#include <color_fragment>\n{\n float lvDist = distance(cameraPosition, vWorldP);\n${body}\n}`).replace('#include <roughnessmap_fragment>', ROUGH_HOOK);
   };
   m.customProgramCacheKey = () => key;
   return m;
 }
-/** streets: light vertex colours (pavements) become staggered interlocking pavers, dark colours (asphalt) get patchy wear */
+/** streets: light vertex colours (pavements) become staggered interlocking pavers, dark colours (asphalt) get patchy wear,
+ *  and the carriageway ribbons — which carry their own coordinates in the uv (see Geo.ribbon) — get what traffic leaves on
+ *  a real road: two polished wheel paths per lane, a dirty gutter along the kerb, repair patches sealed with tar, and cast-iron
+ *  manhole covers off the centre line. Those read from a long way off; the fine grain fades out within 50 m. */
 function streetSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-street-v3', `
+  return detail(m, 'lv-street-v6', `
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
     float fade = 1.0 - smoothstep(22.0, 48.0, lvDist);
     vec2 wp = vWorldP.xz;
@@ -41,24 +49,160 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
     float h = lvHash(cell);
     vec3 stone = mix(vec3(0.96, 0.98, 1.0), vec3(1.1, 0.9, 0.82), step(0.58, h)) * (0.9 + 0.2 * lvHash(cell + 7.0));
     vec3 paver = mix(vec3(0.72), stone, grout);
-    // asphalt: broad patches of repair and dust, a fine grain, and the odd dark oil stain
-    float wear = 0.9 + 0.22 * lvHash(floor(wp * 0.45)) * lvHash(floor(wp * 0.45 + 31.0)) + 0.06 * (lvHash(floor(wp * 2.5)) - 0.5);
+    // asphalt: aggregate grain up close, broad drifts of dust and old repairs, and hairline cracks in a few places
+    float nearFade = 1.0 - smoothstep(8.0, 28.0, lvDist);
+    float grain = lvNoise(wp * 9.0) * 0.5 + lvNoise(wp * 23.0) * 0.5;
+    float wear = 0.92 + 0.2 * lvNoise(wp * 0.45) * lvNoise(wp * 0.45 + 31.0) + 0.14 * (grain - 0.5) * nearFade;
     wear *= 1.0 - 0.18 * smoothstep(0.62, 0.9, lvNoise(wp * 0.7)) * smoothstep(0.5, 0.8, lvNoise(wp * 0.13 + 9.0));
-    vec3 det = mix(vec3(wear), paver, smoothstep(0.1, 0.22, lum));
-    diffuseColor.rgb *= mix(vec3(1.0), det, fade);`);
+    float cn = lvNoise(wp * 0.9 + 3.0); float crack = (1.0 - smoothstep(0.0, 0.016, abs(cn - 0.5))) * smoothstep(0.52, 0.62, lvNoise(wp * 0.33 + 17.0)) * smoothstep(0.45, 0.6, lvNoise(wp * 0.06 + 5.0)) * fade;
+    wear *= 1.0 - 0.38 * crack;
+    float asph = 1.0 - smoothstep(0.1, 0.22, lum);
+    vec3 det = mix(vec3(wear), paver, 1.0 - asph);
+    // ── the carriageway's own frame (Geo.ribbon): u = half width × 1000 + metres from the centre line, v = metres along ──
+    float hw10 = floor(vLvUv.x / 100.0 + 0.5); float hwR = hw10 * 0.1; float latR = vLvUv.x - hw10 * 100.0; float sR = vLvUv.y;
+    // ... faded out towards junctions (Geo.ribbon weights), where two roads' decks overlap and must agree
+    float farFade = (1.0 - smoothstep(70.0, 190.0, lvDist)) * smoothstep(0.45, 0.95, vLvW);
+    float shade = 1.0, cover = 0.0, gloss = 0.0; vec3 iron = vec3(0.05); vec3 tintC = vec3(1.0);
+    if (hwR >= 2.0 && asph > 0.5 && farFade > 0.001) {
+      float al = abs(latR); float lane = clamp(hwR * 0.5, 1.4, 3.8);
+      // wheel paths: the tyres polish two dark tracks either side of each lane's centre, fading in and out along the road
+      float dtk = min(abs(al - (lane - 0.8)), abs(al - (lane + 0.8)));
+      float track = (1.0 - smoothstep(0.12, 0.5, dtk)) * (0.45 + 0.55 * lvNoise(vec2(sR * 0.04, latR * 0.3 + 5.0)));
+      // oil and rubber darken the lane centres here and there
+      float oil = smoothstep(0.74, 0.9, lvNoise(wp * 1.3 + 41.0)) * (1.0 - smoothstep(0.5, 1.1, abs(al - lane)));
+      // a concrete gutter along the kerb, with the dirt gathered against it
+      float gutterW = mix(0.3, 0.45, step(5.0, hwR)); float gutter = step(hwR - gutterW, al); float dirt = smoothstep(0.8, 0.97, al / hwR) * (1.0 - gutter);
+      shade = (1.0 - 0.24 * track - 0.28 * oil - 0.16 * dirt);
+      tintC = mix(vec3(1.0), vec3(1.6, 1.56, 1.48) * (0.88 + 0.24 * lvNoise(vec2(sR * 2.0, al * 4.0))), gutter);
+      // repair patches: a rectangle of fresher (or older) asphalt sealed with a dark tar line
+      float pc = floor(sR / 23.0); float ph = lvHash(vec2(pc, hwR + 0.5));
+      if (ph > 0.74) {
+        float pcs = (pc + 0.5) * 23.0; float pcl = (lvHash(vec2(pc, 9.0)) - 0.5) * 1.6 * (hwR - 1.6);
+        vec2 dp = abs(vec2(sR - pcs, latR - pcl)) - vec2(2.2 + 2.0 * lvHash(vec2(pc, 4.0)), 1.1); float edge = max(dp.x, dp.y);
+        shade *= mix(1.0, 0.84 + 0.3 * step(0.5, lvHash(vec2(pc, 2.0))), step(edge, 0.0)); shade *= 1.0 - 0.5 * step(abs(edge), 0.06);
+      }
+      // manhole covers: a cast-iron disc with a raised rim every forty-odd metres, off the centre line
+      float mc = floor(sR / 41.0); float mh = lvHash(vec2(mc + 0.5, hwR));
+      if (mh > 0.42) {
+        float mcs = (mc + 0.25 + 0.5 * lvHash(vec2(mc, 3.0))) * 41.0; float mcl = (lvHash(vec2(mc, 7.0)) - 0.5) * 2.0 * max(hwR - 1.6, 0.0);
+        float r = length(vec2(sR - mcs, latR - mcl)); cover = 1.0 - smoothstep(0.33, 0.37, r); float rim = cover * smoothstep(0.24, 0.27, r);
+        iron = vec3(0.04, 0.04, 0.045) * (1.0 + 0.6 * rim) * (0.85 + 0.3 * lvNoise(vec2(sR, latR) * 9.0));
+      }
+      gloss = max(track * 0.35, oil * 0.6) * farFade; if (cover > 0.5) lvRoughSet = 0.55;
+    }
+    lvRoughMul = 1.0 - gloss;
+    diffuseColor.rgb *= mix(vec3(1.0), det, fade) * mix(vec3(1.0), tintC * shade, farFade);
+    diffuseColor.rgb = mix(diffuseColor.rgb, iron, cover * farFade);`);
 }
-/** buildings: rendered-plaster grain, broad bleached / damp patches, and corrugation across pitched roofs */
+/** buildings: rendered-plaster grain, broad bleached / damp patches, rain streaks running down the walls, and corrugation
+ *  across pitched roofs */
 function plasterSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-plaster-v1', `
+  return detail(m, 'lv-plaster-v2', `
     vec3 n = normalize(cross(dFdx(vWorldP), dFdy(vWorldP)));
     vec2 uv = lvPlane(vWorldP, n);
     float near = 1.0 - smoothstep(30.0, 80.0, lvDist), mid = 1.0 - smoothstep(80.0, 220.0, lvDist);
     float g1 = lvNoise(uv * 3.1) * 0.6 + lvNoise(uv * 9.0) * 0.4, g2 = lvNoise(uv * 0.33);
     float d = 1.0 + 0.10 * (g1 - 0.5) * near + 0.12 * (g2 - 0.5) * mid;
+    // walls: weathering runs downwards — long faint streaks where the rain washes the render
+    float wall = 1.0 - step(0.3, abs(n.y));
+    float streak = smoothstep(0.55, 0.95, 0.6 * lvNoise(vec2(uv.x * 2.3, uv.y * 0.35)) + 0.4 * lvNoise(vec2(uv.x * 7.0, uv.y * 0.9)));
+    d *= 1.0 - 0.13 * streak * wall * mid;
     // pitched roofs (sloping faces): corrugated sheet, ridges running down the slope
     float slope = step(0.25, abs(n.y)) * step(abs(n.y), 0.93);
     if (slope > 0.5) { vec2 nh = normalize(n.xz + 1e-5); float across = dot(vWorldP.xz, vec2(-nh.y, nh.x)); d *= 1.0 + 0.09 * sin(across * 82.7) * (1.0 - smoothstep(14.0, 34.0, lvDist)); d *= 0.94 + 0.12 * lvNoise(uv * 0.8) * mid; }
     diffuseColor.rgb *= d;`);
+}
+/** far massing boxes: a window grid on every wall (dark panes by day, a scatter of lit rooms after dark) so the skyline reads
+ *  as buildings rather than blocks; the grid fades to its average once the cells get near pixel size, so nothing shimmers */
+function massingSurface(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (s) => {
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; vec3 lvGlow = vec3(0.0);')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec3 n = normalize(vLvN);
+  if (abs(n.y) < 0.5) {
+    vec2 uv = lvPlane(vWorldP, n);
+    vec2 cell = vec2(uv.x / 2.7, uv.y / 3.4); vec2 fc = fract(cell); vec2 id = floor(cell) + floor(n.xz * 3.0) * 131.0;
+    float win = step(0.2, fc.x) * step(fc.x, 0.76) * step(0.3, fc.y) * step(fc.y, 0.82);
+    float fw = max(fwidth(cell.x), fwidth(cell.y)); float vis = 1.0 - smoothstep(0.18, 0.5, fw);
+    float lit = step(0.66, lvHash(id)); vec3 warm = mix(vec3(1.0, 0.8, 0.5), vec3(0.8, 0.9, 1.0), step(0.8, lvHash(id + 7.0)));
+    diffuseColor.rgb *= mix(0.86, mix(1.0, 0.5, win), vis);
+    lvGlow = warm * mix(0.14, win, vis) * lit * uNight * 1.5;
+  }
+}`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += lvGlow;');
+  };
+  m.customProgramCacheKey = () => 'lv-massing-v1';
+  return m;
+}
+/**
+ * Window glass for the buildings. Each pane is a quad whose uv runs over one or more unit cells (see Buildings.pane): the cell
+ * index seeds the pane's look, the fraction is the position on it, and the 64-cell block the ids sit in carries the building's
+ * style (odd u block = light frames, odd v block = a home rather than an office). The glass itself is a dark, very smooth
+ * dielectric that reflects the sky environment and the sun; what shows through it is a shoebox room traced along the view
+ * ray (parallax interior mapping — back wall, side walls, floor and ceiling with a light fitting), some panes behind slatted
+ * blinds or a curtain, in a frame with the odd mullion. The vertex colour is the room's light: dark panes are unlit rooms,
+ * warm or cool ones are lit — faint by day against the reflection, glowing (into the bloom) at night. Everything finer than a
+ * few pixels blends to its average, so distant façades never shimmer.
+ */
+function windowGlass(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (s) => {
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; float lvFrame = 0.0; vec3 lvInterior = vec3(0.0);')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec2 id = floor(vLvUv); vec2 f = fract(vLvUv);
+  float lightFrame = mod(floor(vLvUv.x / 64.0), 2.0), home = mod(floor(vLvUv.y / 64.0), 2.0);
+  float px = max(fwidth(vLvUv.x), fwidth(vLvUv.y)); float vis = 1.0 - smoothstep(0.05, 0.22, px);
+  vec3 lc = vColor; float ll = dot(lc, vec3(0.3, 0.59, 0.11)); float lit = smoothstep(0.06, 0.18, ll);
+  vec3 tint = mix(vec3(1.0), lc / max(max(lc.r, lc.g), max(lc.b, 1e-3)), lit);
+  float h1 = lvHash(id + 1.0), h2 = lvHash(id + 2.0), h3 = lvHash(id + 3.0), h4 = lvHash(id + 4.0), h5 = lvHash(id + 5.0);
+  // frame, plus a mullion / transom on some panes; at a distance the frame is its average share of the pane
+  float fr = 0.05;
+  float frame = max(max(step(f.x, fr), step(1.0 - fr, f.x)), max(step(f.y, fr), step(1.0 - fr, f.y)));
+  frame = max(frame, step(0.55, h1) * step(abs(f.x - 0.5), 0.018));
+  frame = max(frame, step(0.7, h2) * step(abs(f.y - 0.66), 0.016));
+  frame = mix(0.22, frame, vis);
+  vec3 frameC = mix(vec3(0.05, 0.05, 0.055), vec3(0.62, 0.6, 0.56), lightFrame);
+  // the room behind the pane, seen along the view ray: x,y over the pane, z into the building
+  vec3 n = normalize(vLvN); vec3 up = vec3(0.0, 1.0, 0.0); vec3 tg = normalize(cross(up, n) + vec3(1e-4, 0.0, 0.0));
+  vec3 V = normalize(vWorldP - cameraPosition);
+  vec3 d = vec3(dot(V, tg), dot(V, up), min(dot(V, n), -0.03));
+  d.x = abs(d.x) < 1e-4 ? 1e-4 : d.x; d.y = abs(d.y) < 1e-4 ? 1e-4 : d.y;
+  float depth = 1.3;
+  float tX = ((d.x > 0.0 ? 1.0 : 0.0) - f.x) / d.x, tY = ((d.y > 0.0 ? 1.0 : 0.0) - f.y) / d.y, tZ = -depth / d.z;
+  float tm = min(min(tX, tY), tZ); vec3 hit = vec3(f, 0.0) + d * tm;
+  vec3 wallC = mix(mix(vec3(0.62, 0.58, 0.52), vec3(0.5, 0.56, 0.6), step(0.5, h4)), mix(vec3(0.7, 0.62, 0.5), vec3(0.62, 0.66, 0.56), step(0.5, h4)), home) * (0.8 + 0.4 * h5);
+  vec3 room; float lamp = 0.0;
+  if (tm == tZ) { // back wall: lighter towards the ceiling, furniture along the bottom, a picture or a screen on some
+    room = wallC * (0.55 + 0.45 * hit.y);
+    room = mix(room, room * 0.4, step(hit.y, 0.3 + 0.12 * h1));
+    room = mix(room, mix(vec3(0.3, 0.25, 0.2), vec3(0.2, 0.3, 0.45), step(0.6, h5)), step(abs(hit.x - 0.5 - 0.2 * (h2 - 0.5)), 0.12) * step(abs(hit.y - 0.62), 0.09) * step(0.5, h3));
+  } else if (tm == tY) {
+    if (d.y > 0.0) { float dl = length(hit.xz - vec2(0.5, -0.6)); lamp = smoothstep(0.16, 0.08, dl) * vis; room = vec3(0.78) * (0.8 + 0.5 * exp(-8.0 * dl)); }
+    else room = mix(vec3(0.3, 0.25, 0.2), vec3(0.45, 0.36, 0.3), home) * (0.7 + 0.6 * h4);
+  } else room = wallC * 0.75 * (0.6 + 0.4 * (-hit.z / depth));
+  // blinds across some office panes, curtains at the homes
+  float bl = lvHash(id + 6.0); float coverB = bl < mix(0.42, 0.55, home) ? 0.0 : (bl < 0.72 ? 0.35 + 0.5 * lvHash(id + 7.0) : 1.0);
+  float blind = step(1.0 - coverB, f.y);
+  vec3 slatC = mix(vec3(0.6, 0.58, 0.52), vec3(0.42, 0.44, 0.4), step(0.5, lvHash(id + 8.0))) * (0.93 + 0.07 * mix(1.0, 2.0 * step(0.5, fract(f.y * 22.0)), vis));
+  vec3 curtainC = mix(vec3(0.55, 0.42, 0.36), vec3(0.72, 0.7, 0.62), step(0.5, lvHash(id + 9.0))) * (0.9 + 0.1 * mix(1.0, sin(f.x * 40.0), vis));
+  vec3 blindC = mix(slatC, curtainC, max(home, step(0.85, lvHash(id + 9.0))));
+  // what comes through the glass: dim by day against the sky's reflection, glowing at night when the room is lit
+  float I = mix(mix(0.06, 0.14, lit), mix(0.006, 1.8, lit), uNight);
+  lvInterior = mix(room * (1.0 + 2.5 * lamp), blindC * 0.9, blind) * tint * I * (1.0 - frame);
+  diffuseColor.rgb = mix(vec3(0.02, 0.024, 0.03), frameC, frame);
+  lvFrame = frame;
+}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.62, lvFrame);')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor = mix(vec3(0.085), vec3(0.04), lvFrame);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += lvInterior;');
+  };
+  m.customProgramCacheKey = () => 'lv-glass-v2';
+  return m;
 }
 /** terrain: photographic grass / meadow / sand / dirt / rock / concrete laid under the vertex tint (see GroundDetail.ts),
  *  picked per pixel from the two strongest layer weights, triplanar on slopes, plus the old soft patchiness to hide tiling */
@@ -175,6 +319,10 @@ export const MAT = {
   eye: shared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.0 })),
   /** buildings and interiors: flat shading plus plaster grain and corrugated roofs */
   building: shared(plasterSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
+  /** building windows: reflective panes with a parallax room behind each (Buildings.pane lays out the cells) */
+  windowGlass: shared(windowGlass(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.07, metalness: 0.0, envMapIntensity: 1.6 }))),
+  /** the far massing boxes: window grids and night lights painted on in the shader */
+  massing: shared(massingSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
   /** terrain chunks: smooth shading plus patchy ground grain */
   ground: shared(groundSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 }))),
   terrazzo: shared(terrazzoSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.0 }))),
@@ -188,7 +336,15 @@ export const MAT = {
 export function setNightFactor(f: number) {
   (MAT.emissive as THREE.MeshBasicMaterial).color.setScalar(0.25 + 1.2 * f);
   (MAT.pool as THREE.MeshBasicMaterial).opacity = Math.max(0, f - 0.15) * 0.75;
+  SURFACE_UNIFORMS.uNight.value = f;
 }
+
+/** The sky's pre-filtered reflection environment (Sky.buildEnvironment) for the surfaces that mirror it: window glass most
+ *  of all, the polished wheel paths on the asphalt a little. `setSurfaceEnvIntensity` follows the daylight each frame. */
+const ENV_SCALE: [THREE.MeshStandardMaterial, number][] = [[MAT.windowGlass, 1.6], [MAT.road, 0.5]];
+export function setSurfaceEnvironment(tex: THREE.Texture | null) { for (const [m] of ENV_SCALE) { m.envMap = tex; m.needsUpdate = true; } }
+let surfaceEnv = -1;
+export function setSurfaceEnvIntensity(v: number) { if (Math.abs(v - surfaceEnv) < 0.02) return; surfaceEnv = v; for (const [m, k] of ENV_SCALE) m.envMapIntensity = v * k; }
 
 export function applyColorMode(mode: string) {
   document.documentElement.dataset.colorMode = mode;

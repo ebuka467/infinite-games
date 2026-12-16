@@ -90,6 +90,7 @@ export class RoadNetwork {
       // the named squares already have their monument (Founders' Fountain, the Skyline Obelisk): only the planting is added there
       const monument = this.terrain.plan.buildings.some((b) => b.type.id === 'monument' && Math.hypot(b.x - cx, b.z - cz) < 14);
       const tree = (x: number, z: number, canopy: string, trunk: string, size: number, tall: number) => this.defer(x, z, (f) => {
+        const rd = this.terrain.roadAt(x, z); if (rd && rd.dist < rd.profile.halfWidth + 1.5) return; // never in a carriageway that crosses the square
         const y = hAt(x, z); const H = 3.0 * size; f.props.push(cylinder(0.12 * size, 0.18 * size, H, 5, trunk, x, y + H / 2, z, true));
         f.foliage.push(sphere(1.7 * size, 1, canopy, x, y + H + 1.3 * size, z, 1, tall, 1));
       });
@@ -516,13 +517,22 @@ export class RoadNetwork {
         if (cls !== 'lane') this.crossings(p, bucket);
       }
     }
-    // split into runs of ~8 nodes per bucket so cells stay local
-    const RUN = 8;
+    // split into runs of ~8 nodes per bucket so cells stay local; the carriageway ribbon's along-coordinate (its uv.y, read by
+    // the street shader for patches and manholes) keeps counting across the runs, so nothing repeats at a run boundary
+    const RUN = 8; const along: number[] = [0];
+    for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(p.nodes[i].x - p.nodes[i - 1].x, p.nodes[i].z - p.nodes[i - 1].z));
+    // the shader's wheel paths, gutters and patches stop short of every junction: two decks overlap there and must look alike
+    const detailW = p.nodes.map((nd, i) => {
+      const a = p.nodes[Math.max(0, i - 1)], c = p.nodes[Math.min(n - 1, i + 1)]; let tx = c.x - a.x, tz = c.z - a.z; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+      const r = p.halfWidth + 4, hw = p.halfWidth;
+      for (const [dx, dz] of [[0, 0], [tx * r, tz * r], [-tx * r, -tz * r], [-tz * hw, tx * hw], [tz * hw, -tx * hw]]) if (this.terrain.onOtherRoad(p, nd.x + dx, nd.z + dz)) return 0;
+      return 1;
+    });
     for (let s = 0; s < n - 1; s += RUN) {
       const e = Math.min(n - 1, s + RUN);
       const mid = p.nodes[Math.floor((s + e) / 2)]; const b = bucket(mid.x, mid.z);
       const centre = this.pts(p, s, e, lift);
-      b.solid.push(ribbon(centre, width, color, 0));
+      b.solid.push(ribbon(centre, width, color, 0, along[s], detailW.slice(s, e + 1)));
       // skirts: the ground is ditched a few centimetres under the asphalt and banks away beside pavements, so each edge gets a
       // short vertical strip (both faces) — no daylight under the deck edge, no terrain wedge visible through it
       for (const side of [-1, 1]) {

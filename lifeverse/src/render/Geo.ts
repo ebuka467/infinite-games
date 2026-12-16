@@ -116,24 +116,31 @@ export function merge(list: THREE.BufferGeometry[]): THREE.BufferGeometry | null
   return merged;
 }
 
-/** Ribbon along a polyline of [x,y,z] with constant width (used for roads, sidewalks, rails). */
-export function ribbon(points: [number, number, number][], width: number, color: string | number, lift = 0, uvScale = 0.1): THREE.BufferGeometry {
+/**
+ * Ribbon along a polyline of [x,y,z] with constant width (used for roads, sidewalks, rails). The uv carries the ribbon's own
+ * frame for the street shader (Materials.streetSurface): u = round(half width × 10) × 100 + metres from the centre line
+ * (signed), v = metres along the ribbon — so the shader knows how wide the carriageway is as well as where on it it is.
+ */
+export function ribbon(points: [number, number, number][], width: number, color: string | number, lift = 0, along0 = 0, weights?: number[]): THREE.BufferGeometry {
   const n = points.length; if (n < 2) return new THREE.BufferGeometry();
   const pos = new Float32Array(n * 2 * 3), uv = new Float32Array(n * 2 * 2);
-  let s = 0;
+  let s = along0; const hw = width / 2, base = Math.round(hw * 10) * 100;
   for (let i = 0; i < n; i++) {
     const p = points[i]; const prev = points[Math.max(0, i - 1)], next = points[Math.min(n - 1, i + 1)];
     let dx = next[0] - prev[0], dz = next[2] - prev[2]; const len = Math.hypot(dx, dz) || 1; dx /= len; dz /= len;
-    const nx = -dz * width / 2, nz = dx * width / 2;
+    const nx = -dz * hw, nz = dx * hw;
     if (i > 0) s += Math.hypot(p[0] - prev[0], p[2] - prev[2]);
     pos.set([p[0] + nx, p[1] + lift, p[2] + nz, p[0] - nx, p[1] + lift, p[2] - nz], i * 6);
-    uv.set([0, s * uvScale, 1, s * uvScale], i * 4);
+    uv.set([base - hw, s, base + hw, s], i * 4);
   }
   const idx: number[] = [];
   for (let i = 0; i + 1 < n; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
   g.computeVertexNormals();
+  // per-point detail weight (0 = none, 1 = full) rides in the normal's length — unit normals everywhere else, and the lighting
+  // normalises, so only the street shader reads it: it fades the lane markings of wear out where two roads' decks overlap
+  if (weights) { const nm = g.attributes.normal as THREE.BufferAttribute; for (let i = 0; i < n; i++) { const k = 0.4 + 0.6 * Math.max(0, Math.min(1, weights[i] ?? 1)); for (const j of [i * 2, i * 2 + 1]) nm.setXYZ(j, nm.getX(j) * k, nm.getY(j) * k, nm.getZ(j) * k); } }
   return withColor(g, color);
 }
 

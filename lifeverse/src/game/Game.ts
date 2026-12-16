@@ -20,7 +20,7 @@ import { Water } from '../render/Water';
 import { Beacons } from '../render/Beacons';
 import { PostFX } from '../render/PostFX';
 import { groundDetail } from '../render/GroundDetail';
-import { setNightFactor, applyColorMode } from '../render/Materials';
+import { setNightFactor, applyColorMode, setSurfaceEnvironment, setSurfaceEnvIntensity } from '../render/Materials';
 import { Player } from '../player/Player';
 import { GameCamera } from '../player/Camera';
 import { Hud, type HudState } from '../ui/Hud';
@@ -138,7 +138,7 @@ export class Game {
     this.terrainStreamer = new TerrainStreamer(this.terrain, this.physics, Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)));
     this.scene.add(this.terrainStreamer.group);
     this.sky = new Sky(this.scene);
-    if (!(navigator.userAgent ?? '').includes('jsdom')) setMintEnvironment(this.sky.buildEnvironment(this.renderer)); // reflections for car paint (not in the headless harness)
+    if (!(navigator.userAgent ?? '').includes('jsdom')) { const env = this.sky.buildEnvironment(this.renderer); setMintEnvironment(env); setSurfaceEnvironment(env); } // reflections for car paint and window glass (not in the headless harness)
     this.water = new Water(); this.scene.add(this.water.group);
     this.beacons = new Beacons(); this.scene.add(this.beacons.group);
     this.input.attach(this.canvas);
@@ -230,7 +230,7 @@ export class Game {
       this.roads.updateFurniture(this.focus.x, this.focus.z);
       const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
       this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
-      setMintEnvIntensity(this.sky.environmentIntensity);
+      setMintEnvIntensity(this.sky.environmentIntensity); setSurfaceEnvIntensity(this.sky.environmentIntensity);
       this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
       this.beacons.update(dt, this.hudState, (x, z) => this.terrain.groundAt(x, z));
       setNightFactor(this.sky.nightFactor);

@@ -74,10 +74,15 @@ function patch(m: THREE.MeshStandardMaterial) {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       vec2 lvDH = vec2(dFdx(lvRelief), dFdy(lvRelief)) * lvK.x * lvFade;
       if (lvFade > 0.001) normal = lvPerturb(-vViewPosition, normal, lvDH, faceDirection);`)
-      // a touch of light wrap keeps skin from falling to pitch black in shadow (reads as soft scattering, not plastic)
-      .replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * 0.06 * (1.0 - metalnessFactor);');
+      // a touch of light wrap keeps skin from falling to pitch black in shadow (reads as soft scattering, not plastic), and
+      // the woven classes get a soft sheen at grazing angles — the fuzz on cotton, knit and denim that lifts a figure off its
+      // background the way cloth does in a photo
+      .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * 0.06 * (1.0 - metalnessFactor);
+      { float lvRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0); float lvCloth = step(1.5, vMat.z) * step(vMat.z, 4.5);
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.5 + 0.06) * lvRim * 0.45 * lvCloth; }`);
   };
-  m.customProgramCacheKey = () => 'lifeverse-character-v4';
+  m.customProgramCacheKey = () => 'lifeverse-character-v5';
   m.userData.shared = true;
   return m;
 }

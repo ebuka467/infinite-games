@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { Rng } from '../core/Random';
 import type { PlacedBuilding } from '../world/CityPlan';
 import type { DistrictId } from '../world/WorldMap';
-import { box, quad, cylinder, cone, sphere, gableRoof, hipRoof, taperedBox, place, withColor, facet } from './Geo';
+import { box, quad, cylinder, cone, sphere, gableRoof, hipRoof, taperedBox, place, withColor, facet, tagStyle, STYLE } from './Geo';
 import { signQuad, signHeight, signCellFor, adCell, brandSeed } from './Signs';
 
 export interface BuildingParts {
@@ -54,6 +54,13 @@ export function buildBuilding(b: PlacedBuilding): BuildingParts {
   const look = b.type.look, fam = b.type.interior;
   PANE_STYLE.home = fam === 'house' || fam === 'apartment' || fam === 'farmhouse' || fam === 'villa' || fam === 'hacienda' || fam === 'inn' || fam === 'cabin' || fam === 'hotel' ? 1 : 0;
   PANE_STYLE.lightFrame = look === 'tower' ? (rng.chance(0.35) ? 1 : 0) : look === 'industrial' ? 0 : rng.chance(b.district === 'ny-quarter' ? 0.4 : 0.75) ? 1 : 0;
+  const tid = b.type.id;
+  WALL.style = (look === 'civic' && tid !== 'hospital' && tid !== 'clinic' && tid !== 'school' && tid !== 'studio') || tid === 'village-cottage' ? STYLE.stone
+    : tid === 'cabin' || tid === 'cabin-large' || tid === 'barn' || tid === 'dock' || (b.district === 'pine-wilderness' && look === 'house') ? STYLE.timber
+    : b.district === 'ny-quarter' && (look === 'commercial' || look === 'house') && tid !== 'dealer' && tid !== 'fuel' ? STYLE.brick
+    : b.district === 'rail-yard' && look === 'industrial' && tid !== 'substation' ? STYLE.brick
+    : tid === 'townhouse' || tid === 'canal-house' ? STYLE.brick
+    : (b.district === 'village-farm' && tid === 'farmhouse' && rng.chance(0.5)) ? STYLE.brick : STYLE.plaster;
   FACADE.sill = look === 'house' || look === 'commercial' ? rng.pick(pal.trims) : null;
   FACADE.ac = look === 'tower' || look === 'industrial' || look === 'special' ? 0 : b.district === 'sunset-bay' ? 0.4 : b.district === 'ny-quarter' ? 0.28 : b.district === 'tokyo-street' ? 0.35 : b.district === 'venice-canals' || b.district === 'village-farm' || b.district === 'pine-wilderness' ? 0.03 : 0.1;
   FACADE.balcony = look === 'commercial' && (fam === 'apartment' || fam === 'hotel') ? 0.45 : look === 'commercial' && PANE_STYLE.home ? 0.2 : 0;
@@ -77,20 +84,20 @@ export function buildBuilding(b: PlacedBuilding): BuildingParts {
 function wallsWithDoor(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string, doorGap: number, doorH: number, thickness = 0.35) {
   const t = thickness;
   // back
-  parts.solid.push(box(hw * 2, h, t, color, 0, y0 + h / 2, -hd + t / 2));
+  parts.solid.push(wallBox(hw * 2, h, t, color, 0, y0 + h / 2, -hd + t / 2));
   // sides
-  parts.solid.push(box(t, h, hd * 2, color, -hw + t / 2, y0 + h / 2, 0), box(t, h, hd * 2, color, hw - t / 2, y0 + h / 2, 0));
+  parts.solid.push(wallBox(t, h, hd * 2, color, -hw + t / 2, y0 + h / 2, 0), wallBox(t, h, hd * 2, color, hw - t / 2, y0 + h / 2, 0));
   parts.colliders.push({ x: 0, y: y0 + h / 2, z: -hd + t / 2, hx: hw, hy: h / 2, hz: t / 2 }, { x: -hw + t / 2, y: y0 + h / 2, z: 0, hx: t / 2, hy: h / 2, hz: hd }, { x: hw - t / 2, y: y0 + h / 2, z: 0, hx: t / 2, hy: h / 2, hz: hd });
   if (doorGap > 0) {
     if (!parts.door.leaf) parts.door = { halfWidth: doorGap, height: doorH, sill: y0, z: hd - t / 2, color: parts.door.color, leaf: true };
     const sideW = hw - doorGap;
-    parts.solid.push(box(sideW, h, t, color, -doorGap - sideW / 2, y0 + h / 2, hd - t / 2), box(sideW, h, t, color, doorGap + sideW / 2, y0 + h / 2, hd - t / 2));
+    parts.solid.push(wallBox(sideW, h, t, color, -doorGap - sideW / 2, y0 + h / 2, hd - t / 2), wallBox(sideW, h, t, color, doorGap + sideW / 2, y0 + h / 2, hd - t / 2));
     parts.colliders.push({ x: -doorGap - sideW / 2, y: y0 + h / 2, z: hd - t / 2, hx: sideW / 2, hy: h / 2, hz: t / 2 }, { x: doorGap + sideW / 2, y: y0 + h / 2, z: hd - t / 2, hx: sideW / 2, hy: h / 2, hz: t / 2 });
-    const lintelH = h - doorH; if (lintelH > 0.05) { parts.solid.push(box(doorGap * 2, lintelH, t, color, 0, y0 + doorH + lintelH / 2, hd - t / 2)); parts.colliders.push({ x: 0, y: y0 + doorH + lintelH / 2, z: hd - t / 2, hx: doorGap, hy: lintelH / 2, hz: t / 2 }); }
+    const lintelH = h - doorH; if (lintelH > 0.05) { parts.solid.push(wallBox(doorGap * 2, lintelH, t, color, 0, y0 + doorH + lintelH / 2, hd - t / 2)); parts.colliders.push({ x: 0, y: y0 + doorH + lintelH / 2, z: hd - t / 2, hx: doorGap, hy: lintelH / 2, hz: t / 2 }); }
     // frame
     parts.solid.push(box(doorGap * 2 + 0.3, 0.15, t + 0.1, '#3b2f26', 0, y0 + doorH + 0.07, hd - t / 2), box(0.15, doorH, t + 0.1, '#3b2f26', -doorGap - 0.07, y0 + doorH / 2, hd - t / 2), box(0.15, doorH, t + 0.1, '#3b2f26', doorGap + 0.07, y0 + doorH / 2, hd - t / 2));
   } else {
-    parts.solid.push(box(hw * 2, h, t, color, 0, y0 + h / 2, hd - t / 2));
+    parts.solid.push(wallBox(hw * 2, h, t, color, 0, y0 + h / 2, hd - t / 2));
     parts.colliders.push({ x: 0, y: y0 + h / 2, z: hd - t / 2, hx: hw, hy: h / 2, hz: t / 2 });
   }
 }
@@ -102,7 +109,7 @@ export function hasUpperInterior(b: PlacedBuilding): boolean {
 }
 /** Solid block for upper floors (single collider). */
 function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string) {
-  parts.solid.push(box(hw * 2, h, hd * 2, color, 0, y0 + h / 2, 0));
+  parts.solid.push(wallBox(hw * 2, h, hd * 2, color, 0, y0 + h / 2, 0));
   parts.colliders.push({ x: 0, y: y0 + h / 2, z: 0, hx: hw, hy: h / 2, hz: hd });
 }
 
@@ -121,6 +128,10 @@ function pane(parts: BuildingParts, rng: Rng, w: number, h: number, color: strin
 }
 /** the window style of the building being built: light or dark frames, homes (curtains, warm rooms) or offices (blinds) */
 const PANE_STYLE = { lightFrame: 1, home: 1 };
+/** the wall surface of the building being built (Geo.STYLE): rendered plaster, brick courses, ashlar stone or timber boards */
+const WALL = { style: 0 };
+/** a wall box carrying the building's surface style */
+function wallBox(w: number, h: number, d: number, color: string, x = 0, y = 0, z = 0, rotY = 0) { const g = box(w, h, d, color, x, y, z, rotY); return WALL.style ? tagStyle(g, WALL.style) : g; }
 /** the façade dressing drawn with each window of the building being built: a sill colour (null = none), the chance of an air
  *  conditioner under the window, the chance of a balcony in front of it (street face, upper floors) */
 const FACADE = { sill: null as string | null, ac: 0, balcony: 0, rail: '#d9d4cc' };

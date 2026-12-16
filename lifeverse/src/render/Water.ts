@@ -1,6 +1,7 @@
 /** Sea + lake surfaces: faceted animated near plane and a flat far plane. */
 import * as THREE from 'three';
 import { LAKES, SEA_LEVEL } from '../world/WorldMap';
+import { guardFlat } from './Materials';
 
 export class Water {
   readonly group = new THREE.Group();
@@ -20,6 +21,7 @@ export class Water {
           float w = sin(wp.x * 0.11 + uTime * 1.1) * 0.5 + sin(wp.z * 0.09 - uTime * 0.9) * 0.4 + sin((wp.x + wp.z) * 0.05 + uTime * 0.6) * 0.6;
           transformed.y += w * uAmp;`);
     };
+    guardFlat(this.material);
     const nearGeo = new THREE.PlaneGeometry(1400, 1400, 110, 110); nearGeo.rotateX(-Math.PI / 2);
     this.near = new THREE.Mesh(nearGeo, this.material); this.near.receiveShadow = true; this.near.renderOrder = 2;
     const farGeo = new THREE.PlaneGeometry(26000, 26000, 1, 1); farGeo.rotateX(-Math.PI / 2);
@@ -28,7 +30,7 @@ export class Water {
     this.group.add(this.near, this.far);
     for (const lake of LAKES) {
       const g = new THREE.CircleGeometry(lake.r + 24, 40); g.rotateX(-Math.PI / 2);
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3a8ab8, flatShading: true, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.85 }));
+      const m = new THREE.Mesh(g, guardFlat(new THREE.MeshStandardMaterial({ color: 0x3a8ab8, flatShading: true, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.85 })));
       m.position.set(lake.x, lake.level - 0.05, lake.z); m.renderOrder = 2;
       this.group.add(m);
     }

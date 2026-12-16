@@ -12,13 +12,25 @@
  * `setMood` lets the day/night cycle breathe into the grade (more glow after dark, a touch more vignette).
  */
 import * as THREE from 'three';
-import { EffectComposer, RenderPass, EffectPass, BloomEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, SMAAEffect, SMAAPreset, BlendFunction } from 'postprocessing';
+import { EffectComposer, RenderPass, EffectPass, ShaderPass, BloomEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, SMAAEffect, SMAAPreset, BlendFunction } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import type { Quality } from '../core/Settings';
+
+/** A NaN / Inf guard between the scene and the bloom. One bad fragment — a degenerate sliver of far geometry whose
+ *  derivative normal comes out NaN, a specular spike past the half-float range — would otherwise be smeared by the bloom's
+ *  mip chain into a black rectangle a third of the screen wide. Bad texels become black; anything brighter than 64 is clamped. */
+function nanGuard() {
+  return new ShaderPass(new THREE.ShaderMaterial({
+    uniforms: { inputBuffer: { value: null } }, depthWrite: false, depthTest: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D inputBuffer; varying vec2 vUv; void main() { vec4 c = texture2D(inputBuffer, vUv); gl_FragColor = (any(isnan(c)) || any(isinf(c))) ? vec4(0.0, 0.0, 0.0, 1.0) : clamp(c, vec4(0.0), vec4(64.0)); }',
+  }), 'inputBuffer');
+}
 
 export class PostFX {
   readonly composer: EffectComposer;
   private renderPass: RenderPass;
+  private guard: ShaderPass | null = null;
   private ao: N8AOPostPass | null = null;
   private bloom: BloomEffect | null = null;
   private vignette: VignetteEffect | null = null;
@@ -41,6 +53,7 @@ export class PostFX {
     for (const p of this.passes) { this.composer.removePass(p); p.dispose(); }
     this.passes = [];
     if (this.ao) { this.composer.removePass(this.ao); this.ao.dispose(); this.ao = null; }
+    if (this.guard) { this.composer.removePass(this.guard); this.guard.dispose(); this.guard = null; }
     this.bloom = null; this.vignette = null; this.tone = null;
     if (q === 'low') { // back to drawing straight on the canvas: the renderer's own curve, full viewport, no scissor left behind by a pass
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.setRenderTarget(null); const s = this.renderer.getSize(new THREE.Vector2()); this.renderer.setViewport(0, 0, s.x, s.y); this.renderer.setScissorTest(false); return;
@@ -53,6 +66,7 @@ export class PostFX {
     ao.configuration.color = new THREE.Color(0.02, 0.02, 0.04); ao.configuration.halfRes = q !== 'high'; ao.configuration.screenSpaceRadius = false;
     ao.setQualityMode(q === 'high' ? 'High' : 'Medium');
     this.composer.addPass(ao); this.ao = ao;
+    this.guard = nanGuard(); this.composer.addPass(this.guard);
     // bloom: only HDR values (lit emissives, specular sun hits) glow; mipmap blur keeps it soft and cheap
     this.bloom = new BloomEffect({ blendFunction: BlendFunction.ADD, luminanceThreshold: 1.0, luminanceSmoothing: 0.15, mipmapBlur: true, intensity: 0.55, radius: 0.72, levels: q === 'high' ? 8 : 6 });
     this.vignette = new VignetteEffect({ offset: 0.32, darkness: 0.38 });

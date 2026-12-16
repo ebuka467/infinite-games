@@ -4,6 +4,28 @@ import { groundDetail } from './GroundDetail';
 /** Shared materials (marked `shared` so chunk disposal keeps them alive). */
 function shared<T extends THREE.Material>(m: T): T { m.userData.shared = true; return m; }
 
+/* three's flat shading takes the face normal from screen-space derivatives — normalize(cross(dFdx, dFdy)) — which is NaN
+ * wherever a face is thinner than a pixel (a far cornice seen edge-on, a cable). A NaN fragment is harmless on its own, but
+ * the bloom's mip chain smears it into a black rectangle a third of the screen wide, so the derivative normal is guarded
+ * here: a degenerate face just faces the camera. (Materials with normal maps keep three's own chunk; none of ours have one.) */
+const FLAT_NORMAL = `float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
+#ifdef FLAT_SHADED
+  vec3 fdx = dFdx( vViewPosition ); vec3 fdy = dFdy( vViewPosition ); vec3 lvCr = cross( fdx, fdy ); float lvCl = length( lvCr );
+  vec3 normal = lvCl > 1e-20 ? lvCr / lvCl : vec3( 0.0, 0.0, 1.0 );
+#else
+  vec3 normal = normalize( vNormal );
+  #ifdef DOUBLE_SIDED
+    normal *= faceDirection;
+  #endif
+#endif
+vec3 nonPerturbedNormal = normal;`;
+export function guardFlat<T extends THREE.Material>(m: T): T {
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey, custom = prevKey !== THREE.Material.prototype.customProgramCacheKey;
+  m.onBeforeCompile = (sh, renderer) => { prev.call(m, sh, renderer); sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', FLAT_NORMAL); };
+  m.customProgramCacheKey = () => `${custom ? prevKey.call(m) : m.uuid}-fn1`;
+  return m;
+}
+
 /* ───────────────────────── procedural surface detail ─────────────────────────
  * The world is vertex-coloured with no UVs, so surface texture comes from a small fragment-shader pass keyed on the
  * world position: plaster grain and sun-bleached patches on walls, corrugation on pitched roofs, patchy dusty ground,
@@ -38,7 +60,7 @@ function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
  *  a real road: two polished wheel paths per lane, a dirty gutter along the kerb, repair patches sealed with tar, and cast-iron
  *  manhole covers off the centre line. Those read from a long way off; the fine grain fades out within 50 m. */
 function streetSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-street-v7', `
+  return detail(m, 'lv-street-v8', `
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
     float fade = 1.0 - smoothstep(22.0, 48.0, lvDist);
     vec2 wp = vWorldP.xz;
@@ -49,6 +71,16 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
     float h = lvHash(cell);
     vec3 stone = mix(vec3(0.96, 0.98, 1.0), vec3(1.1, 0.9, 0.82), step(0.58, h)) * (0.9 + 0.2 * lvHash(cell + 7.0));
     vec3 paver = mix(vec3(0.72), stone, grout);
+    // grey pavements are poured concrete: 1.2 m bays between saw-cut joints, each bay its own tone, trowel swirls and grime up close
+    float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+    float grey = (1.0 - smoothstep(0.09, 0.17, sat)) * smoothstep(0.26, 0.32, lum); // (not the darker greys: rail ballast, bridge decks)
+    vec2 bay = floor(wp / 1.2); vec2 bf = fract(wp / 1.2);
+    float cut = 1.0 - smoothstep(0.0, 0.025, bf.x) * smoothstep(1.0, 0.975, bf.x) * smoothstep(0.0, 0.025, bf.y) * smoothstep(1.0, 0.975, bf.y);
+    float hb = lvHash(bay + 11.0);
+    vec3 slab = vec3(0.94 + 0.12 * hb) * (1.0 + 0.05 * (lvNoise(wp * 6.0) - 0.5) + 0.04 * (lvNoise(wp * 1.7 + 3.0) - 0.5));
+    slab *= 1.0 - 0.12 * smoothstep(0.6, 0.9, lvNoise(wp * 0.5 + 23.0)) - 0.14 * step(0.93, hb); // damp patches, the odd replaced bay
+    slab = mix(slab, vec3(0.7), cut);
+    paver = mix(paver, slab, grey);
     // asphalt: aggregate grain up close, broad drifts of dust and old repairs, and hairline cracks in a few places
     float nearFade = 1.0 - smoothstep(8.0, 28.0, lvDist);
     float grain = lvNoise(wp * 9.0) * 0.5 + lvNoise(wp * 23.0) * 0.5;
@@ -88,29 +120,78 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
         float r = length(vec2(sR - mcs, latR - mcl)); cover = 1.0 - smoothstep(0.33, 0.37, r); float rim = cover * smoothstep(0.24, 0.27, r);
         iron = vec3(0.11, 0.11, 0.115) * (1.0 + 0.5 * rim) * (0.8 + 0.4 * lvNoise(vec2(sR, latR) * 9.0));
       }
-      gloss = max(track * 0.35, oil * 0.6) * farFade; if (cover > 0.5) lvRoughSet = 0.55;
+      // storm drains: a cast grating in the gutter every thirty-odd metres, slots across the flow
+      float dc = floor((sR + 11.0) / 31.0); float dh = lvHash(vec2(dc, hwR + 3.0));
+      if (dh > 0.3) {
+        float dcs = (dc + 0.5) * 31.0 - 11.0 + (dh - 0.5) * 8.0; vec2 dd = abs(vec2(sR - dcs, al - (hwR - 0.42))) - vec2(0.42, 0.26);
+        float grate = step(max(dd.x, dd.y), 0.0); float slot = step(0.5, fract((sR - dcs) * 9.0)) * step(abs(al - (hwR - 0.42)), 0.2);
+        cover = max(cover, grate); iron = mix(iron, vec3(0.10, 0.10, 0.105) * (0.9 + 0.25 * lvNoise(vec2(sR, al) * 7.0)) * mix(1.0, 0.35, slot), grate);
+        if (grate > 0.5) lvRoughSet = 0.6;
+      }
+      gloss = max(track * 0.35, oil * 0.6) * farFade; if (cover > 0.5) lvRoughSet = max(lvRoughSet, 0.55);
+    }
+    // kerbs (narrow ribbons): granite stones 90 cm long with a joint between, a lighter worn arris along the top edge
+    if (hwR > 0.05 && hwR < 0.5 && asph < 0.5) {
+      float ks = fract(vLvUv.y / 0.9); float kj = 1.0 - smoothstep(0.0, 0.03, ks) * smoothstep(1.0, 0.97, ks);
+      float kh = lvHash(vec2(floor(vLvUv.y / 0.9), hwR));
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.94 + 0.14 * kh) * mix(vec3(1.0), vec3(0.6), kj) * (1.0 + 0.08 * (1.0 - smoothstep(0.0, 0.5, abs(latR) / hwR))), fade);
     }
     lvRoughMul = 1.0 - gloss;
     diffuseColor.rgb *= mix(vec3(1.0), det, fade) * mix(vec3(1.0), tintC * shade, farFade);
     diffuseColor.rgb = mix(diffuseColor.rgb, iron, cover * farFade);`);
 }
-/** buildings: rendered-plaster grain, broad bleached / damp patches, rain streaks running down the walls, and corrugation
- *  across pitched roofs */
+/** buildings: rendered-plaster grain, broad bleached / damp patches, rain streaks running down the walls, corrugation across
+ *  pitched roofs — and, where the geometry's colour tag asks for it (Geo.STYLE), brick courses, ashlar stone or timber boards */
 function plasterSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-plaster-v2', `
+  return detail(m, 'lv-plaster-v3', `
     vec3 n = normalize(cross(dFdx(vWorldP), dFdy(vWorldP)));
     vec2 uv = lvPlane(vWorldP, n);
-    float near = 1.0 - smoothstep(30.0, 80.0, lvDist), mid = 1.0 - smoothstep(80.0, 220.0, lvDist);
+    float near = 1.0 - smoothstep(30.0, 80.0, lvDist), mid = 1.0 - smoothstep(80.0, 220.0, lvDist), close = 1.0 - smoothstep(14.0, 45.0, lvDist);
     float g1 = lvNoise(uv * 3.1) * 0.6 + lvNoise(uv * 9.0) * 0.4, g2 = lvNoise(uv * 0.33);
     float d = 1.0 + 0.10 * (g1 - 0.5) * near + 0.12 * (g2 - 0.5) * mid;
-    // walls: weathering runs downwards — long faint streaks where the rain washes the render
     float wall = 1.0 - step(0.3, abs(n.y));
+    float tag = mod(floor(vColor.b * 4096.0), 4.0);
+    // (derivatives must be taken in uniform control flow — outside the style branches — or they are undefined, and a NaN
+    //  here would bleed through the bloom into a black block on the screen)
+    float px = max(fwidth(uv.x), fwidth(uv.y)); float fine = 1.0 - smoothstep(0.012, 0.05, px); float coarse = 1.0 - smoothstep(0.08, 0.3, px);
+    if (wall > 0.5 && tag > 0.5 && lvDist < 120.0) {
+      if (tag < 1.5) { // brick: running bond, 65 mm courses, 215 mm stretchers, pale mortar, every brick its own shade
+        float course = floor(uv.y / 0.0725); float ox = mod(course, 2.0) * 0.1175;
+        vec2 cell = vec2(floor((uv.x + ox) / 0.235), course); vec2 f = vec2(fract((uv.x + ox) / 0.235), fract(uv.y / 0.0725));
+        float mortar = 1.0 - step(0.055, f.x) * step(f.x, 0.985) * step(0.14, f.y) * step(f.y, 0.95);
+        float hb = lvHash(cell); float hb2 = lvHash(cell + 3.0);
+        vec3 brick = vec3(1.0) * (0.86 + 0.28 * hb) * mix(vec3(1.0), vec3(0.72, 0.62, 0.6), step(0.86, hb2)) * mix(vec3(1.0), vec3(1.08, 1.0, 0.92), step(0.7, hb2) * step(hb2, 0.86));
+        vec3 mortarC = vec3(1.22, 1.18, 1.1) * (0.9 + 0.2 * lvNoise(uv * 30.0));
+        vec3 bk = mix(brick, mortarC, mortar * fine);
+        diffuseColor.rgb *= mix(vec3(1.0), bk, coarse);
+        lvRoughMul *= 1.0 + 0.06 * mortar * fine;
+      } else if (tag < 2.5) { // ashlar: 45 cm courses of long dressed blocks, thin dark joints, a slightly different stone each
+        float course = floor(uv.y / 0.46); float ox = mod(course, 2.0) * 0.55;
+        vec2 cell = vec2(floor((uv.x + ox) / 1.1), course); vec2 f = vec2(fract((uv.x + ox) / 1.1), fract(uv.y / 0.46));
+        float joint = 1.0 - step(0.012, f.x) * step(f.x, 0.988) * step(0.028, f.y) * step(f.y, 0.972);
+        float hs = lvHash(cell);
+        vec3 stone = vec3(0.92 + 0.16 * hs) * mix(vec3(1.0), vec3(1.0, 0.97, 0.9), step(0.6, lvHash(cell + 5.0))) * (1.0 + 0.05 * (lvNoise(uv * 14.0) - 0.5));
+        vec3 sk = mix(stone, vec3(0.62), joint * fine);
+        diffuseColor.rgb *= mix(vec3(1.0), sk, coarse);
+      } else { // timber: 18 cm horizontal boards, a dark shadow line under each, grain running along the board
+        float board = floor(uv.y / 0.18); float f = fract(uv.y / 0.18);
+        float gap = 1.0 - smoothstep(0.0, 0.08, f);
+        float hb = lvHash(vec2(board, floor(uv.x / 3.6)));
+        float grain = lvNoise(vec2(uv.x * 18.0, uv.y * 140.0)) * 0.5 + lvNoise(vec2(uv.x * 5.0, board * 7.0)) * 0.5;
+        vec3 tk = vec3(0.86 + 0.26 * hb) * (0.9 + 0.2 * grain) * vec3(1.0, 0.97, 0.92);
+        tk = mix(tk, tk * 0.45, gap * fine);
+        float knot = step(0.965, lvNoise(uv * vec2(3.0, 9.0) + board)) * fine; tk = mix(tk, tk * 0.55, knot);
+        diffuseColor.rgb *= mix(vec3(1.0), tk, coarse);
+      }
+    }
+    // walls: weathering runs downwards — long faint streaks where the rain washes the render
     float streak = smoothstep(0.55, 0.95, 0.6 * lvNoise(vec2(uv.x * 2.3, uv.y * 0.35)) + 0.4 * lvNoise(vec2(uv.x * 7.0, uv.y * 0.9)));
     d *= 1.0 - 0.13 * streak * wall * mid;
     // pitched roofs (sloping faces): corrugated sheet, ridges running down the slope
     float slope = step(0.25, abs(n.y)) * step(abs(n.y), 0.93);
     if (slope > 0.5) { vec2 nh = normalize(n.xz + 1e-5); float across = dot(vWorldP.xz, vec2(-nh.y, nh.x)); d *= 1.0 + 0.09 * sin(across * 82.7) * (1.0 - smoothstep(14.0, 34.0, lvDist)); d *= 0.94 + 0.12 * lvNoise(uv * 0.8) * mid; }
-    diffuseColor.rgb *= d;`);
+    diffuseColor.rgb *= d;
+    if (any(isnan(diffuseColor.rgb)) || isnan(lvRoughMul)) { diffuseColor.rgb = vColor; lvRoughMul = 1.0; }`);
 }
 /** far massing boxes: a window grid on every wall (dark panes by day, a scatter of lit rooms after dark) so the skyline reads
  *  as buildings rather than blocks; the grid fades to its average once the cells get near pixel size, so nothing shimmers */
@@ -305,29 +386,29 @@ function tileSurface(m: THREE.MeshStandardMaterial) {
 
 export const MAT = {
   /** vertex-coloured, faceted — used for terrain, buildings, props, vehicles */
-  flat: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 })),
+  flat: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
   flatSmooth: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 })),
   /** emissive vertex-coloured surfaces (windows at night, neon, lamp heads). Intensity is driven per frame. */
   emissive: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })),
   /** additive light pools under street lamps: invisible by day, opacity follows the night factor */
   pool: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 })),
-  glass: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.15, metalness: 0.6, transparent: true, opacity: 0.55 })),
+  glass: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.15, metalness: 0.6, transparent: true, opacity: 0.55 }))),
   /** opaque tinted panes for imported vehicle artwork that has no interior behind its windows */
-  window: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.22, metalness: 0.45 })),
-  foliage: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0, side: THREE.DoubleSide })),
-  character: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0.02 })),
+  window: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.22, metalness: 0.45 }))),
+  foliage: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }))),
+  character: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0.02 }))),
   characterSmooth: shared(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.8, metalness: 0.02 })),
   eye: shared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.0 })),
   /** buildings and interiors: flat shading plus plaster grain and corrugated roofs */
-  building: shared(plasterSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
+  building: shared(guardFlat(plasterSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 })))),
   /** building windows: reflective panes with a parallax room behind each (Buildings.pane lays out the cells) */
-  windowGlass: shared(windowGlass(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.07, metalness: 0.0, envMapIntensity: 1.6 }))),
+  windowGlass: shared(guardFlat(windowGlass(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.07, metalness: 0.0, envMapIntensity: 1.6 })))),
   /** the far massing boxes: window grids and night lights painted on in the shader */
-  massing: shared(massingSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
+  massing: shared(guardFlat(massingSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 })))),
   /** terrain chunks: smooth shading plus patchy ground grain */
   ground: shared(groundSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 }))),
-  terrazzo: shared(terrazzoSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.0 }))),
-  tile: shared(tileSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.0 }))),
+  terrazzo: shared(guardFlat(terrazzoSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.0 })))),
+  tile: shared(guardFlat(tileSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.0 })))),
   road: shared(streetSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))),
   marking: shared(new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })),
   line: shared(new THREE.LineBasicMaterial({ color: 0x4cc9f0, linewidth: 2, transparent: true, opacity: 0.9 }))

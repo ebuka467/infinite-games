@@ -301,6 +301,24 @@ export class PropSystem implements GameSystem {
       else if (id === 'bank') { const [dx, dz] = rotateLocal(b.rot, b.hw - 1.2, b.hd + 1.0); add('atm', b.x + dx, b.z + dz, b.rot, 0.8); }
       else if (id === 'cafe' || id === 'restaurant') { for (let i = 0; i < 2; i++) { const [dx, dz] = rotateLocal(b.rot, (i ? 1 : -1) * (b.hw - 2.2), b.hd + 2.4); add(i ? 'patio-table' : 'umbrella', b.x + dx, b.z + dz, b.rot, 1.2); } }
       else if (id === 'club') { for (let i = 0; i < 2; i++) { const [dx, dz] = rotateLocal(b.rot, (i ? 1 : -1) * 2.4, b.hd + 1.6); add('bollard', b.x + dx, b.z + dz, b.rot, 0.5); } }
+      // small shops: a pair of terracotta pots either side of the door (most of them), a bike leaning by the bakery
+      else if ((id === 'bakery' || id === 'shop' || id === 'shop-corner' || id === 'clothing' || id === 'furniture' || id === 'pharmacy' || id === 'neon-shop' || id === 'deco-shop' || id === 'inn') && b.seed % 5 < 3) {
+        for (const sx of [-1, 1]) { const [dx, dz] = rotateLocal(b.rot, sx * 1.5, b.hd + 0.55); add('flower-pot', b.x + dx, b.z + dz, b.rot, 0.4, 1, b.y); }
+        if (id === 'bakery' && b.seed % 2 === 0) { const [dx, dz] = rotateLocal(b.rot, b.hw - 1.6, b.hd + 0.6); add('bike', b.x + dx, b.z + dz, b.rot + Math.PI / 2, 0.8, 1, b.y); }
+      }
+    }
+    // ── service alleys: a dumpster, and the odd pallet or wheelie bin, behind the shops and apartment blocks of the city districts ──
+    for (const b of plan.buildings) {
+      const look = b.type.look; if (look !== 'commercial' && look !== 'tower') continue;
+      if (b.district !== 'ny-quarter' && b.district !== 'capital' && b.district !== 'tokyo-street' && b.district !== 'flamingo-strip' && b.district !== 'rail-yard') continue;
+      const arng = new Rng(`alley:${b.id}`); if (arng.chance(0.4)) continue;
+      const kit = arng.chance(0.4) ? ['dumpster', 'bin-wheeled'] : arng.chance(0.5) ? ['dumpster', 'pallet'] : ['dumpster'];
+      let lx = arng.range(-b.hw + 1.5, b.hw - 1.5);
+      for (const kind of kit) {
+        const [dx, dz] = rotateLocal(b.rot, lx, -b.hd - 1.1); const x = b.x + dx, z = b.z + dz;
+        if (!terrain.roadAt(x, z) && clearOfBuildings(x, z, 0.5) && Math.abs(terrain.groundAt(x, z) - b.y) < 1.2) add(kind, x, z, b.rot + (kind === 'pallet' ? arng.range(0, Math.PI * 2) : Math.PI + arng.range(-0.1, 0.1)), 0.9, 1, b.y);
+        lx += 2.3 * (lx > 0 ? -1 : 1);
+      }
     }
     const site = LOCATIONS.find((l) => l.id === 'works-depot'); if (site) for (let i = 0; i < 14; i++) { const x = site.x + rng.range(-40, 40), z = site.z + rng.range(-40, 40); if (!terrain.roadAt(x, z) && clearOfBuildings(x, z, 1)) add(['scaffold', 'mixer', 'cone', 'cone', 'barricade', 'jersey-barrier', 'pallet', 'wheelbarrow', 'dumpster'][i % 9], x, z, rng.range(0, Math.PI * 2), 1.4); }
     // ── back yards: Sunset Bay and the village keep their gardens busy ──

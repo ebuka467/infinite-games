@@ -14,7 +14,8 @@ import { WARDROBE } from '../src/characters/Wardrobe';
 import { vegetationPrototypes } from '../src/render/Vegetation';
 import { RoadNetwork } from '../src/render/Roads';
 import { Rng } from '../src/core/Random';
-import { ribbon } from '../src/render/Geo';
+import { ribbon, tagBlue, STYLE } from '../src/render/Geo';
+import { MAT } from '../src/render/Materials';
 
 let plan: CityPlanData; let terrain: Terrain;
 beforeAll(() => { plan = buildCityPlan(); terrain = new Terrain(plan); });
@@ -75,6 +76,27 @@ describe('buildings', () => {
       expect(parts.colliders.length).toBeGreaterThan(0);
     }
     expect(seen.size).toBe(BUILDING_TYPES.length);
+  });
+  it('tags wall surfaces in the blue channel without visibly moving the colour', () => {
+    // the tag survives float32 storage and decodes exactly; the colour shift is below 1/1024
+    for (let i = 0; i < 400; i++) { const b = (i * 0.7919) % 1; for (const tag of [0, 1, 2, 3]) { const v = Math.fround(tagBlue(b, tag)); expect(Math.floor(v * 4096) % 4).toBe(tag); expect(Math.abs(v - b)).toBeLessThan(1 / 1024); } }
+    const tagsOf = (b: typeof plan.buildings[0]) => { const seen = new Set<number>(); for (const g of buildBuilding(b).solid) { const c = g.attributes.color; for (let i = 0; i < c.count; i++) seen.add(Math.floor(c.getZ(i) * 4096) % 4); } return seen; };
+    const brick = plan.buildings.find((b) => b.district === 'ny-quarter' && b.type.look === 'commercial' && b.type.id !== 'dealer' && b.type.id !== 'fuel')!;
+    const stone = plan.buildings.find((b) => b.type.id === 'courthouse')!;
+    const plaster = plan.buildings.find((b) => b.district === 'sunset-bay' && b.type.id === 'house-a')!;
+    expect(tagsOf(brick).has(STYLE.brick)).toBe(true); expect(tagsOf(stone).has(STYLE.stone)).toBe(true);
+    expect([...tagsOf(plaster)]).toEqual([STYLE.plaster]);
+  });
+  it('guards the flat-shading normal in the shared materials and keeps their shader keys distinct', () => {
+    const fake = () => ({ uniforms: {} as Record<string, { value: unknown }>, vertexShader: '#include <common>\n#include <worldpos_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_begin>' });
+    const keys = new Set<string>();
+    for (const m of [MAT.flat, MAT.building, MAT.massing, MAT.windowGlass, MAT.foliage, MAT.terrazzo, MAT.tile, MAT.glass] as THREE.MeshStandardMaterial[]) {
+      const sh = fake(); (m.onBeforeCompile as (s: unknown, r: unknown) => void)(sh, null);
+      expect(sh.fragmentShader).toContain('lvCl > 1e-20'); expect(sh.fragmentShader).not.toContain('#include <normal_fragment_begin>');
+      const key = m.customProgramCacheKey(); expect(key.endsWith('-fn1')).toBe(true); keys.add(key);
+    }
+    expect(keys.size).toBe(8);
+    const b = fake(); (MAT.building.onBeforeCompile as (s: unknown, r: unknown) => void)(b, null); expect(b.fragmentShader).toContain('vColor.b * 4096.0'); // the wall-style decode rides along
   });
   it('is deterministic per seed', () => {
     const b = plan.buildings[100]; const a1 = buildBuilding(b), a2 = buildBuilding(b);

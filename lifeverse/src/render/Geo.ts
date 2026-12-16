@@ -9,13 +9,25 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 const _c = new THREE.Color();
 
+/**
+ * The blue channel's lowest bits carry a surface-style tag for the building shader (Materials.plasterSurface): every colour is
+ * snapped to the centre of a 1/4096 bin whose index mod 4 is the tag — 0 plaster, 1 brick, 2 ashlar stone, 3 timber boards.
+ * The snap moves a colour by less than 1/1024, far below anything the eye can see, and sitting on a bin centre keeps the tag
+ * exact through vertex interpolation and the float pipeline.
+ */
+export const STYLE = { plaster: 0, brick: 1, stone: 2, timber: 3 } as const;
+export function tagBlue(b: number, tag: number) { return (Math.floor(Math.min(0.9999, Math.max(0, b)) * 1024) * 4 + tag + 0.5) / 4096; }
 export function withColor(g: THREE.BufferGeometry, color: string | number | THREE.Color, shade = 1): THREE.BufferGeometry {
   _c.set(color as any); if (shade !== 1) _c.multiplyScalar(shade);
-  const n = g.attributes.position.count; const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = _c.r; arr[i * 3 + 1] = _c.g; arr[i * 3 + 2] = _c.b; }
+  const n = g.attributes.position.count; const arr = new Float32Array(n * 3); const b = tagBlue(_c.b, 0);
+  for (let i = 0; i < n; i++) { arr[i * 3] = _c.r; arr[i * 3 + 1] = _c.g; arr[i * 3 + 2] = b; }
   g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
   if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   return g;
+}
+/** re-tag a coloured geometry with a surface style (see STYLE) */
+export function tagStyle(g: THREE.BufferGeometry, tag: number): THREE.BufferGeometry {
+  const c = g.attributes.color as THREE.BufferAttribute; for (let i = 0; i < c.count; i++) c.setZ(i, tagBlue(c.getZ(i), tag)); return g;
 }
 
 /** Converts to non-indexed with per-face normals (true facets). */

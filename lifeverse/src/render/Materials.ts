@@ -38,7 +38,7 @@ function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
  *  a real road: two polished wheel paths per lane, a dirty gutter along the kerb, repair patches sealed with tar, and cast-iron
  *  manhole covers off the centre line. Those read from a long way off; the fine grain fades out within 50 m. */
 function streetSurface(m: THREE.MeshStandardMaterial) {
-  return detail(m, 'lv-street-v6', `
+  return detail(m, 'lv-street-v7', `
     float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
     float fade = 1.0 - smoothstep(22.0, 48.0, lvDist);
     vec2 wp = vWorldP.xz;
@@ -86,7 +86,7 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
       if (mh > 0.42) {
         float mcs = (mc + 0.25 + 0.5 * lvHash(vec2(mc, 3.0))) * 41.0; float mcl = (lvHash(vec2(mc, 7.0)) - 0.5) * 2.0 * max(hwR - 1.6, 0.0);
         float r = length(vec2(sR - mcs, latR - mcl)); cover = 1.0 - smoothstep(0.33, 0.37, r); float rim = cover * smoothstep(0.24, 0.27, r);
-        iron = vec3(0.04, 0.04, 0.045) * (1.0 + 0.6 * rim) * (0.85 + 0.3 * lvNoise(vec2(sR, latR) * 9.0));
+        iron = vec3(0.11, 0.11, 0.115) * (1.0 + 0.5 * rim) * (0.8 + 0.4 * lvNoise(vec2(sR, latR) * 9.0));
       }
       gloss = max(track * 0.35, oil * 0.6) * farFade; if (cover > 0.5) lvRoughSet = 0.55;
     }
@@ -122,11 +122,12 @@ function massingSurface(m: THREE.MeshStandardMaterial) {
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
   vec3 n = normalize(vLvN);
+  vec2 uv = lvPlane(vWorldP, n);
+  vec2 cell = vec2(uv.x / 2.7, uv.y / 3.4); float fw = max(fwidth(cell.x), fwidth(cell.y)); // derivatives outside the branch
   if (abs(n.y) < 0.5) {
-    vec2 uv = lvPlane(vWorldP, n);
-    vec2 cell = vec2(uv.x / 2.7, uv.y / 3.4); vec2 fc = fract(cell); vec2 id = floor(cell) + floor(n.xz * 3.0) * 131.0;
+    vec2 fc = fract(cell); vec2 id = floor(cell) + floor(n.xz * 3.0) * 131.0;
     float win = step(0.2, fc.x) * step(fc.x, 0.76) * step(0.3, fc.y) * step(fc.y, 0.82);
-    float fw = max(fwidth(cell.x), fwidth(cell.y)); float vis = 1.0 - smoothstep(0.18, 0.5, fw);
+    float vis = 1.0 - smoothstep(0.18, 0.5, fw);
     float lit = step(0.66, lvHash(id)); vec3 warm = mix(vec3(1.0, 0.8, 0.5), vec3(0.8, 0.9, 1.0), step(0.8, lvHash(id + 7.0)));
     diffuseColor.rgb *= mix(0.86, mix(1.0, 0.5, win), vis);
     lvGlow = warm * mix(0.14, win, vis) * lit * uNight * 1.5;
@@ -134,7 +135,7 @@ function massingSurface(m: THREE.MeshStandardMaterial) {
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += lvGlow;');
   };
-  m.customProgramCacheKey = () => 'lv-massing-v1';
+  m.customProgramCacheKey = () => 'lv-massing-v2';
   return m;
 }
 /**

@@ -9,6 +9,7 @@ import { Activities } from './Activities';
 import { NpcManager } from '../npc/NpcManager';
 import { VehicleManager } from '../vehicles/VehicleManager';
 import { TrafficSystem } from '../transit/Traffic';
+import { SignalSystem } from '../transit/Signals';
 import { RailSystem } from '../transit/Rail';
 import { FerrySystem } from '../transit/Ferry';
 import { AirTraffic } from '../transit/AirTraffic';
@@ -34,6 +35,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new NpcManager(game, registry));
   game.addSystem(new VehicleManager(game, registry));
   game.addSystem(new TrafficSystem(game));
+  game.addSystem(new SignalSystem(game));
   game.addSystem(new RailSystem(game));
   game.addSystem(new FerrySystem(game));
   game.addSystem(new AirTraffic(game));

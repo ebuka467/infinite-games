@@ -9,6 +9,7 @@ import type { Game, GameSystem } from '../game/Game';
 import type { Interactables, InteractSystem } from '../game/Interact';
 import type { InteriorStreamer } from '../world/InteriorStreamer';
 import type { VehicleManager } from '../vehicles/VehicleManager';
+import type { SignalSystem } from '../transit/Signals';
 import { InteriorStreamer as IS } from '../world/InteriorStreamer';
 import type { RoadProfile } from '../world/Terrain';
 import type { PlacedBuilding } from '../world/CityPlan';
@@ -20,6 +21,9 @@ import type { PropSystem } from '../world/Props';
 import { events } from '../core/Events';
 import { el } from '../ui/dom';
 import { Rng, hashString, wrapAngle, dampAngle, clamp } from '../core/Random';
+import { LOCATIONS, districtAt } from '../world/WorldMap';
+import { cone, cylinder, merge } from '../render/Geo';
+import { MAT } from '../render/Materials';
 import { FURNITURE_BY_ID } from '../world/Furniture';
 
 const CELL = 24;
@@ -30,6 +34,35 @@ const GREET_LINES = ['How far?', 'Good afternoon o!', 'Morning!', 'Well done!', 
 const FOOD_CALLS = ['Hot suya here! Come and buy!', 'Puff-puff! Fresh puff-puff!', 'Cold pure water! Cold!', 'Boli and groundnut — hot hot!', 'Jollof, fried rice, come chop!', 'Gala! Gala! Gala!'];
 const STALL_CALLS = ['Fine ankara, come and see!', 'Best price in the whole street!', 'Customer! Come and look, looking is free.', 'Tomatoes, pepper, onions — fresh from the farm!', 'Phone charger, earpiece, cover!'];
 const REPLY_LINES = ['I dey.', 'Fine, fine.', 'We thank God.', 'Body dey inside cloth!', 'Not bad at all.', 'We move.', 'Hello!'];
+
+
+const UMBRELLA_COLOURS = ['#1b1f2a', '#1b1f2a', '#8c1d2a', '#1f4a8a', '#d9a21b', '#2b6b3a', '#e4e4e4', '#6a2d8a'];
+/**
+ * A folding umbrella held up in the left hand: a shaft along the hand's +Y (up, with a relaxed arm), the canopy a shallow
+ * eight-panel cone well above the head. Shared geometry per colour; every mesh is its own object so it can be dropped.
+ */
+const umbrellaGeo = new Map<string, THREE.BufferGeometry>();
+function umbrellaMesh(seed: number): THREE.Mesh {
+  const c = UMBRELLA_COLOURS[seed % UMBRELLA_COLOURS.length];
+  let g = umbrellaGeo.get(c);
+  if (!g) {
+    const canopy = cone(0.52, 0.17, 8, c, 0, 1.06, 0); const rim = cylinder(0.53, 0.5, 0.02, 8, c, 0, 0.975, 0);
+    const shaft = cylinder(0.009, 0.009, 1.1, 5, '#3a3a3a', 0, 0.5, 0); const tip = cylinder(0.006, 0.012, 0.08, 5, '#3a3a3a', 0, 1.17, 0);
+    const handle = cylinder(0.014, 0.014, 0.1, 5, '#5a3a22', 0, -0.07, 0);
+    g = merge([canopy, rim, shaft, tip, handle])!; umbrellaGeo.set(c, g);
+  }
+  const m = new THREE.Mesh(g, MAT.flat); m.castShadow = true; m.position.set(0, -0.02, 0.02); m.rotation.set(-0.18, 0, 0.12); return m;
+}
+
+const pick = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
+/** the point on the nearest wall of a building to (x, z), in world space */
+function nearestWall(b: PlacedBuilding, x: number, z: number): [number, number] {
+  const c = Math.cos(b.rot), si = Math.sin(b.rot); const dx = x - b.x, dz = z - b.z;
+  const lx = dx * c - dz * si, lz = dx * si + dz * c; // into the building's frame
+  const px = Math.abs(lx) / b.hw, pz = Math.abs(lz) / b.hd;
+  const wx = px > pz ? Math.sign(lx) * b.hw : clamp(lx, -b.hw, b.hw), wz = px > pz ? clamp(lz, -b.hd, b.hd) : Math.sign(lz) * b.hd;
+  return [b.x + wx * c + wz * si, b.z - wx * si + wz * c];
+}
 
 export class NpcManager implements GameSystem {
   readonly name = 'npcs';
@@ -47,7 +80,7 @@ export class NpcManager implements GameSystem {
   /** extra people expected inside a building right now (dates at a café, a wedding at the chapel…) */
   presence: ((b: PlacedBuilding, hour: number, weekend: boolean) => { person: Person; where: Whereabouts }[])[] = [];
   maxStreet = 20; maxInterior = 14;
-  stats = { spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0, frights: 0 };
+  stats = { moments: 0, spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0, frights: 0 };
   /** bench seats currently claimed (key = bench position + seat index) */
   private seatsTaken = new Set<string>();
   /** street vendors by stall key (a food cart / market stall near the focus always has somebody behind it) */
@@ -251,7 +284,14 @@ export class NpcManager implements GameSystem {
         n.animator.play('cashier', 0, true); n.animator.params.phase = Math.random(); this.vendors.set(key, n);
       }
     }
-    if (street.length > this.maxStreet) { street.sort((a, b) => b.position.distanceToSquared(f) - a.position.distanceToSquared(f)); for (let i = 0; i < street.length - this.maxStreet; i++) if (street[i] !== this.talking && street[i].position.distanceToSquared(f) > 40 * 40) this.despawn(street[i]); }
+    const cap = this.crowdCap(); if (street.length > cap) { street.sort((a, b) => b.position.distanceToSquared(f) - a.position.distanceToSquared(f)); for (let i = 0; i < street.length - cap; i++) if (street[i] !== this.talking && street[i].position.distanceToSquared(f) > 40 * 40) this.despawn(street[i]); }
+    // 5. the weather: umbrellas come out in the rain (most grown-ups carry one; teenagers and joggers get wet), and go away after
+    const wet = g.sky.weather === 'rain' || g.sky.weather === 'storm';
+    for (const n of this.npcs) {
+      const wants = wet && !n.interior && !n.jogger && (n.person.age === 'adult' || n.person.age === 'elder') && hashString(n.person.id + 'u') % 10 < 7 && (n.state === 'wander' || n.state === 'stand');
+      if (wants && !n.umbrella) { n.umbrella = umbrellaMesh(hashString(n.person.id)); n.model.bones.handL.add(n.umbrella); }
+      else if (!wants && n.umbrella && (!wet || n.state === 'sit' || n.interior)) { n.umbrella.removeFromParent(); n.umbrella = null; }
+    }
   }
 
   /** Residents/staff/customers expected inside a building right now. */
@@ -304,7 +344,7 @@ export class NpcManager implements GameSystem {
 
   private spawnStreet() {
     const g = this.game; const f = g.focus;
-    const street = this.npcs.filter((n) => !n.interior).length; if (street >= this.maxStreet) return;
+    const street = this.npcs.filter((n) => !n.interior).length; if (street >= this.crowdCap()) return;
     const pool = this.walkers(); if (!pool.length) return;
     // candidate node near the focus but out of the immediate area
     const cx = Math.floor(f.x / CELL), cz = Math.floor(f.z / CELL); const R = 5;
@@ -320,7 +360,7 @@ export class NpcManager implements GameSystem {
       if (y < 0.5) continue; // not in the sea
       const n = this.spawn(person, pos.x, y, pos.z, Math.random() * Math.PI * 2); n.route = route; n.state = 'wander'; n.targetSpeed = n.jogger ? 2.5 + Math.random() * 0.6 : person.age === 'elder' ? 0.9 : person.age === 'child' ? 1.5 : 1.25 + Math.random() * 0.4; n.stateTimer = 4 + Math.random() * 6;
       // every third walker brings somebody from home along: the pair keep step and stop together
-      if (Math.random() < 0.34 && street + 1 < this.maxStreet) {
+      if (Math.random() < 0.34 && street + 1 < this.crowdCap()) {
         const mates = pool.filter((q) => q !== person && !this.byPerson.has(q.id) && q.homeId === person.homeId && q.age !== 'toddler');
         const mate = mates.length ? mates[Math.floor(Math.random() * mates.length)] : null;
         if (mate) {
@@ -398,6 +438,9 @@ export class NpcManager implements GameSystem {
         const tx = pt.x + Math.cos(n.heading) * n.sideShift * 0.6, tz = pt.z - Math.sin(n.heading) * n.sideShift * 0.6;
         const mx = tx - n.position.x, mz = tz - n.position.z; const md = Math.hypot(mx, mz);
         n.crossing = md > 2.5;
+        // a signalised crossing: wait on the kerb for the green man (children and the elderly always do; most adults do — a few
+        // jaywalk when nothing is coming, which is what kerbWait above already judges)
+        if (n.crossing && md > 0.5 && this.signals && (n.person.age !== 'adult' || hashString(n.person.id) % 10 < 8) && this.signals.pedestrianHold(n.position.x, n.position.z, mx / md, mz / md)) kerbWait = true;
         if (kerbWait) { slow = 0; if (n.crossWait <= 0) { n.crossWait = 3; n.animator.play('look-around', 0.3); } }
         n.speed += (n.targetSpeed * slow * (n.crossing ? 1.35 : 1) - n.speed) * Math.min(1, dt * 4);
         if (md < 1.2 && !n.leader) { // on the line: advance along the road
@@ -415,11 +458,14 @@ export class NpcManager implements GameSystem {
           const roll = Math.random();
           if (roll < 0.3) this.switchRoad(n, 0.4);
           else if (roll < 0.4) { r.side = -r.side as 1 | -1; } // cross over to the other pavement
-          else if (roll < 0.48 && !n.jogger) { n.state = 'stand'; n.stateTimer = 3 + Math.random() * 6; n.animator.play(Math.random() < 0.5 ? 'phone-call' : 'look-around', 0.3); n.speed = 0; }
+          else if (roll < 0.5 && !n.jogger) this.streetMoment(n);
           else if (roll < 0.66 && !n.jogger) this.trySit(n);
+          else if (roll < 0.78 && !n.jogger && n.phoneWalk <= 0 && n.person.age !== 'child' && n.person.age !== 'toddler' && (n.person.age === 'teen' || Math.random() < 0.5)) { n.phoneWalk = 8 + Math.random() * 10; n.animator.playUpper('texting'); }
         }
+        if (n.phoneWalk > 0) { n.phoneWalk -= dt; slow = Math.min(slow, 0.7); if (n.phoneWalk <= 0) n.animator.playUpper(null); }
       } else if (n.state === 'stand') {
-        n.stateTimer -= dt; if (n.stateTimer <= 0) { if (n.posed) { n.posed = false; n.animator.play('idle', 0.3); if (n.threat) { this.runFrom(n, n.threat.x, n.threat.z, 5 + Math.random() * 3); continue; } } n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+        n.stateTimer -= dt; if (n.stateTimer <= 0) { if (n.posed) { n.posed = false; n.animator.play('idle', 0.3); if (n.threat) { this.runFrom(n, n.threat.x, n.threat.z, 5 + Math.random() * 3); continue; } } if (n.moment) { n.moment = null; n.animator.playUpper(null); n.animator.play('idle', 0.3); } n.state = n.route ? 'wander' : 'stand'; n.stateTimer = 6 + Math.random() * 6; }
+        if (n.moment && n.moment.faceX !== undefined) { const dx = n.moment.faceX - n.position.x, dz = n.moment.faceZ! - n.position.z; if (Math.hypot(dx, dz) > 0.3) n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 3, dt); }
         if (n.posed && n.threat) { const dx = n.threat.x - n.position.x, dz = n.threat.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 4, dt); }
         // somebody has stopped right in front of them: turn to face them
         if (n.playerNear > 0.4) { const dx = p.position.x - n.position.x, dz = p.position.z - n.position.z; n.heading = dampAngle(n.heading, Math.atan2(dx, dz), 3, dt); }
@@ -473,7 +519,43 @@ export class NpcManager implements GameSystem {
       n.syncBody();
     }
   }
+  /**
+   * A moment on the pavement, chosen for where they are and who they are: a window-shopper outside a shop front, a photo
+   * of a landmark, a stretch for a runner, somebody checking their phone, a street musician in the evening crowd of the
+   * neon and deco districts, a shopkeeper sweeping the step, two people in an argument. Standing clips only — nothing
+   * here moves them, and the stand state hands them back to the pavement when the timer runs out.
+   */
+  private streetMoment(n: Npc) {
+    const p = n.person; const g = this.game; const x = n.position.x, z = n.position.z; const hour = g.clock.hour;
+    const district = districtAt(x, z); const style = district.style;
+    const evening = hour >= 18 || hour < 1; const working = hour >= 8 && hour < 19;
+    const stand = (clip: string, secs: number, moment: NonNullable<Npc['moment']>) => { n.state = 'stand'; n.stateTimer = secs; n.speed = 0; n.moment = moment; n.animator.play(clip, 0.3); this.stats.moments++; };
+    // a shop front within reach: the walker turns to the window
+    const shop = g.plan.buildings.find((b) => (b.type.look === 'commercial' || b.type.id === 'bakery' || b.type.id === 'clothing' || b.type.id === 'furniture') && Math.abs(b.x - x) < b.hw + 8 && Math.abs(b.z - z) < b.hd + 8);
+    const landmark = LOCATIONS.find((l) => (l.kind === 'landmark' || l.kind === 'civic') && Math.hypot(l.x - x, l.z - z) < 45);
+    const roll = Math.random();
+    if (shop && roll < 0.42 && p.age !== 'toddler') { const [fx, fz] = nearestWall(shop, x, z); stand('look-around', 5 + Math.random() * 7, { kind: 'window-shop', faceX: fx, faceZ: fz }); if (Math.random() < 0.3) this.bubble(n, pick(['Ooh, that’s nice.', 'How much?!', 'Maybe on payday.', 'That would suit you.']), 3); return; }
+    if (landmark && roll < 0.7 && (p.age === 'adult' || p.age === 'teen')) { stand('take-photo', 4 + Math.random() * 4, { kind: 'photo', faceX: landmark.x, faceZ: landmark.z }); return; }
+    if ((style === 'neon' || style === 'deco' || style === 'towers') && evening && p.age === 'adult' && roll < 0.82 && !this.npcs.some((o) => o !== n && o.moment?.kind === 'busk' && o.position.distanceTo(n.position) < 60)) { stand('play-guitar', 40 + Math.random() * 40, { kind: 'busk' }); return; }
+    if (p.job && working && (p.job.family === 'shop' || p.job.family === 'cafe' || p.job.family === 'restaurant' || p.job.family === 'bakery') && roll < 0.9) { stand('sweep', 8 + Math.random() * 8, { kind: 'sweep' }); return; }
+    if (p.age === 'adult' && n.targetSpeed > 1.5 && roll < 0.92) { stand('stretch', 5 + Math.random() * 4, { kind: 'stretch' }); return; }
+    // the default: a phone call or a look around, and now and then an exasperated phone argument
+    const call = Math.random() < 0.5; stand(call ? 'phone-call' : 'look-around', 3 + Math.random() * 6, { kind: call ? 'call' : 'look' });
+    if (call && Math.random() < 0.2) { n.animator.setExpression('angry', 0.8, 6); this.bubble(n, pick(['No. No, I said Tuesday.', 'Then who signed for it?', 'I’m outside. Where are YOU?', 'Put her on. Put her on!']), 3.5); }
+  }
+  /**
+   * How many people the pavements around the focus can hold right now: the quality cap scaled by the hour and the district —
+   * a trickle in the small hours, full by day, and the nightlife quarters (neon, deco, towers) busier after dark than at noon.
+   */
+  crowdCap(): number {
+    const hour = this.game.clock.hour; const f = this.game.focus; const style = districtAt(f.x, f.z).style;
+    const nightlife = style === 'neon' || style === 'deco' || style === 'towers';
+    let k: number;
+    if (hour < 5) k = nightlife ? 0.45 : 0.2; else if (hour < 7) k = 0.5; else if (hour < 9) k = 0.95; else if (hour < 18) k = 1; else if (hour < 23) k = nightlife ? 1.2 : 0.75; else k = nightlife ? 0.9 : 0.4;
+    return Math.max(4, Math.round(this.maxStreet * k));
+  }
   private vehicles(): VehicleManager | null { return this.game.getSystem<VehicleManager>('vehicles') ?? null; }
+  private get signals(): SignalSystem | null { return this.game.getSystem<SignalSystem>('signals') ?? null; }
   private props(): PropSystem | null { return this.game.getSystem<PropSystem>('props') ?? null; }
   /** two seats per bench: the model's front (+Z after `rot`) faces the road; feet land just past the seat's front edge */
   private benchSeats(b: { kind: string; x: number; y: number; z: number; rot: number }): Seat[] {

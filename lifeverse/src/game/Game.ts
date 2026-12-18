@@ -20,7 +20,7 @@ import { Water } from '../render/Water';
 import { Beacons } from '../render/Beacons';
 import { PostFX } from '../render/PostFX';
 import { groundDetail } from '../render/GroundDetail';
-import { setNightFactor, applyColorMode, setSurfaceEnvironment, setSurfaceEnvIntensity } from '../render/Materials';
+import { setNightFactor, setWetFactor, applyColorMode, setSurfaceEnvironment, setSurfaceEnvIntensity } from '../render/Materials';
 import { Player } from '../player/Player';
 import { GameCamera } from '../player/Camera';
 import { Hud, type HudState } from '../ui/Hud';
@@ -233,7 +233,7 @@ export class Game {
       setMintEnvIntensity(this.sky.environmentIntensity); setSurfaceEnvIntensity(this.sky.environmentIntensity);
       this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
       this.beacons.update(dt, this.hudState, (x, z) => this.terrain.groundAt(x, z));
-      setNightFactor(this.sky.nightFactor);
+      setNightFactor(this.sky.nightFactor); setWetFactor(this.sky.wetness);
     });
     this.guarded('camera', () => this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize));
     this.guarded('render', () => { if (this.post?.active) { this.post.setMood(this.sky.nightFactor, this.sky.weather === 'clear' ? 0 : this.sky.weather === 'cloudy' ? 0.5 : 1); this.post.render(dt); } else this.renderer.render(this.scene, this.camera.camera); });

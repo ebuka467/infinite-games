@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Physics, GROUP_VEHICLE, GROUP_WORLD, GROUP_PROP, GROUP_PLAYER, GROUP_NPC, groups } from '../core/Physics';
 import { clamp, wrapAngle } from '../core/Random';
+import { MAT } from '../render/Materials';
 import type { Terrain } from '../world/Terrain';
 import type { VehicleSpec } from './Fleet';
 import type { VehicleVisual } from './VehicleModel';
@@ -358,11 +359,39 @@ export class Vehicle {
     for (const d of vis.doors) { const target = this.doorOpen; d.open += (target - d.open) * Math.min(1, dt * 6); d.pivot.rotation.y = d.side * -d.open * 1.1; }
     this.beaconPhase = this.beacon ? (this.beaconPhase < 0 ? 0 : this.beaconPhase + dt) : -1;
     const braking = this.controls.brake > 0.05 || (this.controls.throttle < -0.05 && this.forwardSpeed > 0.5);
-    vis.setLights((this.lightsOn || (night && this.engineOn)) && this.driveable, braking && this.engineOn, this.beaconPhase);
+    const headOn = (this.lightsOn || (night && this.engineOn)) && this.driveable;
+    vis.setLights(headOn, braking && this.engineOn, this.beaconPhase);
+    this.updateBeams(g, headOn && night && this.spec.kind !== 'boat' && this.spec.kind !== 'plane' && this.spec.kind !== 'helicopter');
     if (vis.sign) vis.sign.color.setScalar(night ? 1.6 : 1);
     if (this.hornTimer > 0) this.hornTimer -= dt;
   }
 
+  private beams: THREE.Mesh | null = null;
+  /**
+   * The headlights on the road: a pair of long additive fans flat on the asphalt ahead of the bumper, bright at the lamps and
+   * fading out over twenty metres, only ever at night (the lamps themselves glow via setLights). A single shared geometry per
+   * width class; attached to the body so it steers with the car.
+   */
+  private updateBeams(body: THREE.Object3D, on: boolean) {
+    if (!on) { if (this.beams) this.beams.visible = false; return; }
+    if (!this.beams) {
+      const W = this.spec.width; const front = this.centreZ + this.spec.length * 0.5 - 0.1; const hw = clamp(W * 0.42, 0.5, 1.2);
+      const pos: number[] = [], col: number[] = [];
+      const lamp = (x: number) => {
+        // a fan from the lamp (narrow, bright) to a wide, dim far end, three strips of quads so the brightness falls off smoothly
+        const steps: [number, number, number][] = [[0, 0.45, 1.0], [5, 1.6, 0.55], [12, 2.6, 0.2], [22, 3.4, 0.0]];
+        for (let i = 0; i < steps.length - 1; i++) {
+          const [z0, w0, b0] = steps[i], [z1, w1, b1] = steps[i + 1];
+          const q = [[x - w0, z0, b0], [x + w0, z0, b0], [x + w1, z1, b1], [x - w1, z1, b1]];
+          for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(q[k][0], 0.06, front + q[k][1]); const b = q[k][2]; col.push(0.95 * b, 0.93 * b, 0.8 * b); }
+        }
+      };
+      lamp(-hw); lamp(hw);
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      const m = new THREE.Mesh(geo, MAT.beam); m.frustumCulled = false; m.renderOrder = 5; this.beams = m; body.add(m);
+    }
+    this.beams.visible = true;
+  }
   /** world-space centre of the body (the origin sits at the rear axle; cameras orbit the middle of the car) */
   centreWorld(out = new THREE.Vector3()): THREE.Vector3 { return out.set(0, 0, this.centreZ).applyQuaternion(this.quaternion).add(this.position); }
   /** body-space z of the middle of the car (forward of the origin at the rear axle) */
@@ -391,7 +420,7 @@ export class Vehicle {
     this.syncFromBody(true);
   }
   setPose(x: number, y: number, z: number, heading: number) { this.body.setTranslation({ x, y: y + this.spec.chassisY, z }, true); this.body.setRotation(yQuat(heading), true); this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); this.syncFromBody(true); }
-  dispose() { if (this.controller) this.physics.world.removeVehicleController(this.controller); this.physics.removeCollider(this.collider); this.physics.world.removeRigidBody(this.body); this.visual.dispose(); }
+  dispose() { if (this.beams) { this.beams.removeFromParent(); this.beams.geometry.dispose(); this.beams = null; } if (this.controller) this.physics.world.removeVehicleController(this.controller); this.physics.removeCollider(this.collider); this.physics.world.removeRigidBody(this.body); this.visual.dispose(); }
   /**
    * Replace the visual in place — used when a vehicle that was spawned with the procedural stand-in gets its artwork
    * later (scripted spawns, a slow or briefly unreachable CDN). Physics, seats, passengers and every reference to this

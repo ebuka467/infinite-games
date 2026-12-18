@@ -38,6 +38,9 @@ export class Npc {
   crossWait = 0;
   /** currently off the pavement line, heading for the other side / another road */
   crossing = false;
+  /** the umbrella in the left hand while it rains */ umbrella: THREE.Mesh | null = null;
+  /** seconds left walking with the phone out (upper-body texting clip, a slower step) */ phoneWalk = 0;
+  /** the pavement moment they are standing in, if any */ moment: { kind: 'window-shop' | 'photo' | 'busk' | 'sweep' | 'stretch' | 'call' | 'look' | 'argue'; faceX?: number; faceZ?: number } | null = null;
   /** bench seat this walker is heading for / sitting on */
   seat: Seat | null = null;
   /** what the eyes and head follow this frame (the player, a passer-by, a car); null = the clip's own look */

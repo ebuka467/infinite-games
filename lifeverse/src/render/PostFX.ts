@@ -12,7 +12,7 @@
  * `setMood` lets the day/night cycle breathe into the grade (more glow after dark, a touch more vignette).
  */
 import * as THREE from 'three';
-import { EffectComposer, RenderPass, EffectPass, ShaderPass, BloomEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, SMAAEffect, SMAAPreset, BlendFunction } from 'postprocessing';
+import { EffectComposer, RenderPass, EffectPass, ShaderPass, BloomEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, SMAAEffect, SMAAPreset, BlendFunction, HueSaturationEffect, BrightnessContrastEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import type { Quality } from '../core/Settings';
 
@@ -71,7 +71,9 @@ export class PostFX {
     this.bloom = new BloomEffect({ blendFunction: BlendFunction.ADD, luminanceThreshold: 1.0, luminanceSmoothing: 0.15, mipmapBlur: true, intensity: 0.55, radius: 0.72, levels: q === 'high' ? 8 : 6 });
     this.vignette = new VignetteEffect({ offset: 0.32, darkness: 0.38 });
     this.tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }); // matches the low-quality renderer path; AgX read washed-out on the pastel city
-    const grade = new EffectPass(this.camera, this.bloom, this.vignette, this.tone);
+    // a film grade after the tone curve: a touch more contrast and saturation so the city reads punchy rather than pastel
+    const punch = new BrightnessContrastEffect({ brightness: 0.0, contrast: 0.07 }); const colour = new HueSaturationEffect({ saturation: 0.09 });
+    const grade = new EffectPass(this.camera, this.bloom, this.vignette, this.tone, punch, colour);
     const aa = new EffectPass(this.camera, new SMAAEffect({ preset: q === 'high' ? SMAAPreset.ULTRA : SMAAPreset.MEDIUM }));
     this.composer.addPass(grade); this.composer.addPass(aa); this.passes.push(grade, aa);
     this.resize();

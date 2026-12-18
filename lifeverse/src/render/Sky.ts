@@ -93,6 +93,7 @@ export class Sky {
   private rain: THREE.Points; private rainPositions: Float32Array; private rainMat: THREE.PointsMaterial;
   private tmp = new THREE.Object3D();
   weather: WeatherKind = 'clear';
+  /** how soaked the ground is, 0..1: climbs over a minute of rain, dries over a few minutes after */ wetness = 0;
   private weatherBlend = 0; // 0 clear .. 1 fully overcast
   wind = 0.6;
   lightning = 0;
@@ -231,6 +232,7 @@ export class Sky {
     for (const m of this.cloudMats) { m.color.copy(cloudTint); m.opacity = 0.92 - over * 0.1; }
     // precipitation
     const precip = this.weather === 'rain' ? 0.75 : this.weather === 'storm' ? 1 : this.weather === 'snow' ? 0.6 : 0;
+    { const target = this.weather === 'rain' ? 0.85 : this.weather === 'storm' ? 1 : 0; this.wetness = lerp(this.wetness, target, 1 - Math.exp(-dt * (target > this.wetness ? 1 / 40 : 1 / 150))); }
     this.rainMat.opacity = lerp(this.rainMat.opacity, precip * 0.7, 1 - Math.exp(-dt * 2));
     this.rainMat.size = this.weather === 'snow' ? 0.22 : 0.1; this.rainMat.color.set(this.weather === 'snow' ? 0xffffff : 0xcfe3ff);
     if (this.rainMat.opacity > 0.01) {

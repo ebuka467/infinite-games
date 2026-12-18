@@ -37,7 +37,7 @@ const DETAIL_VERT = (s: THREE.WebGLProgramParametersWithUniforms) => {
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz; vLvUv = uv; vLvN = normalize(mat3(modelMatrix) * objectNormal); vLvW = length(objectNormal);');
 };
 /* shared uniforms for the surface shaders: the night factor (0 by day, 1 at night) drives lit windows and the city glow */
-export const SURFACE_UNIFORMS = { uNight: { value: 0 } };
+export const SURFACE_UNIFORMS = { uNight: { value: 0 }, /** 0 dry .. 1 soaked (rain): the asphalt darkens and turns to a mirror */ uWet: { value: 0 } };
 const DETAIL_PRELUDE = `#include <common>
 varying vec3 vWorldP; varying vec2 vLvUv; varying vec3 vLvN; varying float vLvW;
 float lvRoughMul = 1.0; float lvRoughSet = -1.0;
@@ -49,8 +49,8 @@ vec2 lvPlane(vec3 p, vec3 n) { vec3 a = abs(n); return a.y > max(a.x, a.z) ? p.x
 const ROUGH_HOOK = '#include <roughnessmap_fragment>\nif (lvRoughSet >= 0.0) roughnessFactor = lvRoughSet; roughnessFactor = clamp(roughnessFactor * lvRoughMul, 0.03, 1.0);';
 function detail(m: THREE.MeshStandardMaterial, key: string, body: string) {
   m.onBeforeCompile = (s) => {
-    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight;').replace('#include <color_fragment>', `#include <color_fragment>\n{\n float lvDist = distance(cameraPosition, vWorldP);\n${body}\n}`).replace('#include <roughnessmap_fragment>', ROUGH_HOOK);
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight; s.uniforms.uWet = SURFACE_UNIFORMS.uWet;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; uniform float uWet;').replace('#include <color_fragment>', `#include <color_fragment>\n{\n float lvDist = distance(cameraPosition, vWorldP);\n${body}\n}`).replace('#include <roughnessmap_fragment>', ROUGH_HOOK);
   };
   m.customProgramCacheKey = () => key;
   return m;
@@ -140,6 +140,14 @@ function streetSurface(m: THREE.MeshStandardMaterial) {
       float kh = lvHash(vec2(floor(vLvUv.y / 0.9), hwR));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.94 + 0.14 * kh) * mix(vec3(1.0), vec3(0.6), kj) * (1.0 + 0.08 * (1.0 - smoothstep(0.0, 0.5, abs(latR) / hwR))), fade);
     }
+    // rain: the whole surface darkens and tightens; puddles stand in the gutter and wherever the asphalt dips (a slow noise), mirror-flat
+    if (uWet > 0.001 && asph > 0.5) {
+      float dip = smoothstep(0.55, 0.8, lvNoise(vec2(sR * 0.09, latR * 0.35) + vec2(3.1, 7.7))) * smoothstep(0.1, 0.5, uWet);
+      float gutterW = smoothstep(hwR - 0.9, hwR - 0.3, abs(latR)) * smoothstep(0.3, 0.7, uWet);
+      float puddle = clamp(max(dip, gutterW), 0.0, 1.0) * farFade;
+      gloss = max(gloss, mix(0.45 * uWet, 0.97, puddle));
+      shade *= mix(1.0, 0.62, uWet * farFade) * mix(1.0, 0.8, puddle);
+    }
     lvRoughMul = 1.0 - gloss;
     diffuseColor.rgb *= mix(vec3(1.0), det, fade) * mix(vec3(1.0), tintC * shade, farFade);
     diffuseColor.rgb = mix(diffuseColor.rgb, iron, cover * farFade);`);
@@ -201,9 +209,9 @@ function plasterSurface(m: THREE.MeshStandardMaterial) {
  *  as buildings rather than blocks; the grid fades to its average once the cells get near pixel size, so nothing shimmers */
 function massingSurface(m: THREE.MeshStandardMaterial) {
   m.onBeforeCompile = (s) => {
-    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight; s.uniforms.uWet = SURFACE_UNIFORMS.uWet;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; vec3 lvGlow = vec3(0.0);')
+      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; uniform float uWet; vec3 lvGlow = vec3(0.0);')
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
   vec3 n = normalize(vLvN);
@@ -235,9 +243,9 @@ function massingSurface(m: THREE.MeshStandardMaterial) {
  */
 function windowGlass(m: THREE.MeshStandardMaterial) {
   m.onBeforeCompile = (s) => {
-    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight;
+    DETAIL_VERT(s); s.uniforms.uNight = SURFACE_UNIFORMS.uNight; s.uniforms.uWet = SURFACE_UNIFORMS.uWet;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; float lvFrame = 0.0; vec3 lvInterior = vec3(0.0);')
+      .replace('#include <common>', DETAIL_PRELUDE + '\nuniform float uNight; uniform float uWet; float lvFrame = 0.0; vec3 lvInterior = vec3(0.0);')
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
   vec2 id = floor(vLvUv); vec2 f = fract(vLvUv);
@@ -396,6 +404,8 @@ export const MAT = {
   emissive: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })),
   /** additive light pools under street lamps: invisible by day, opacity follows the night factor */
   pool: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 })),
+  /** headlight fans on the road (additive, vertex-coloured, flat on the asphalt; raised a little above it with an offset) */
+  beam: shared(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })),
   glass: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.15, metalness: 0.6, transparent: true, opacity: 0.55 }))),
   /** opaque tinted panes for imported vehicle artwork that has no interior behind its windows */
   window: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.22, metalness: 0.45 }))),
@@ -418,6 +428,8 @@ export const MAT = {
   line: shared(new THREE.LineBasicMaterial({ color: 0x4cc9f0, linewidth: 2, transparent: true, opacity: 0.9 }))
 };
 
+/** Wetness 0..1 (the sky's rain state, eased): wet asphalt. */
+export function setWetFactor(f: number) { SURFACE_UNIFORMS.uWet.value = f; }
 /** Night factor 0..1 scales emissive window brightness. */
 export function setNightFactor(f: number) {
   (MAT.emissive as THREE.MeshBasicMaterial).color.setScalar(0.25 + 1.2 * f);

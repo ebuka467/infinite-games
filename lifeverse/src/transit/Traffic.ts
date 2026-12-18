@@ -18,6 +18,7 @@ import { FLEET_BY_ID, SERVICE_POOL, TAXI_POOL, trafficPaint, trafficPick } from 
 import type { NpcManager } from '../npc/NpcManager';
 import type { Economy } from '../game/Economy';
 import type { Activities } from '../game/Activities';
+import type { SignalSystem } from './Signals';
 import { Panel } from '../ui/Panel';
 import { fmtMoney } from '../ui/dom';
 
@@ -52,7 +53,9 @@ export class Driver {
 
   /** the vehicle this driver is currently waiting behind (read by the other drivers to break a mutual stand-off) */
   blockedBy: Vehicle | null = null;
-  update(dt: number, vehicles: Vehicle[], npcs: NpcManager | null, playerPos: THREE.Vector3, playerOnFoot: boolean, ghost: boolean, drivers: Map<Vehicle, Driver> | null = null) {
+  /** held at a red light this step (read by the horn/idle logic and the tests) */
+  atSignal = false;
+  update(dt: number, vehicles: Vehicle[], npcs: NpcManager | null, playerPos: THREE.Vector3, playerOnFoot: boolean, ghost: boolean, drivers: Map<Vehicle, Driver> | null = null, signals: SignalSystem | null = null) {
     const v = this.v, c = v.controls;
     // shunted by another vehicle (kerbs and potholes jolt the body too, so the impact only counts with a car alongside): stop,
     // lean on the horn, give it a moment, then carry on — the ambient world should not simply drive off as if nothing happened
@@ -131,6 +134,12 @@ export class Driver {
     if (npcs) for (const n of npcs.npcs) { if (n.interior) continue; const d2 = (n.position.x - v.position.x) ** 2 + (n.position.z - v.position.z) ** 2; if (d2 > (reach + 3) ** 2) continue; const before = blockDist; ahead(n.position.x, n.position.z, v.spec.width / 2 + 1.0, true); if (blockDist !== before) npcBlock = n; }
     if (npcBlock && blockDist < 10 && v.speed < 1) { this.passTimer += dt * 0.5; if (this.passTimer > 0.8 && v.hornTimer <= 0) { v.hornTimer = 1.5; events.emit('vehicle:horn', { vehicleId: v.id }); npcs?.bump(npcBlock, 3); } }
     if (playerOnFoot && !(this.kind === 'police' && this.chaseTarget)) ahead(playerPos.x, playerPos.z, v.spec.width / 2 + 1.2);
+    // traffic lights: hold at the stop line on red (and on amber when there is room to stop); a chase or a getaway ignores them
+    this.atSignal = false;
+    if (signals && !this.chaseTarget && !this.aggressive) {
+      const sd = signals.stopDistance(v.position.x, v.position.z, v.heading, v.speed, v.spec.length * 0.5);
+      if (sd < Infinity) { this.atSignal = true; const bd = sd + 1.7; if (bd < blockDist) { blockDist = bd; blockStill = false; } } // gap() leaves the bonnet 0.8 m short of the line
+    }
     if (blockDist < Infinity) { const gap = Math.max(0, blockDist - v.spec.length * 0.5 - 2.5); targetSpeed = Math.min(targetSpeed, gap * (this.aggressive ? 1.2 : 0.8)); }
     const bonnet = v.spec.length * 0.5;
     if (this.passFor > 0 && blockStill && blockDist > bonnet + 1.6) targetSpeed = Math.max(targetSpeed, 2.2); // creep around the obstacle
@@ -193,6 +202,8 @@ export class TrafficSystem implements GameSystem {
   readonly name = 'traffic';
   graph!: RoadGraph;
   drivers = new Map<Vehicle, Driver>();
+  /** the traffic-light controller, once it has started (SignalSystem registers itself) */
+  signals: SignalSystem | null = null;
   private spawnTimer = 0; maxTraffic = 8;
   // taxi state
   taxi: { cab: Vehicle; driver: Driver; phase: 'coming' | 'waiting' | 'riding' | 'done'; dest: { name: string; x: number; z: number } | null; meterStart: number; waitTimer: number } | null = null;
@@ -390,7 +401,7 @@ export class TrafficSystem implements GameSystem {
     for (const [v, d] of this.drivers) {
       if (!live.has(v)) { this.drivers.delete(v); continue; }
       const far = !v.playerInside && ((v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2 > 300 * 300 || !g.terrainStreamer.hasPhysicsAt(v.position.x, v.position.z));
-      d.update(dt, vm.vehicles, this.npcs, pl, onFoot, far, this.drivers);
+      d.update(dt, vm.vehicles, this.npcs, pl, onFoot, far, this.drivers, this.signals);
     }
   }
   update(dt: number) {

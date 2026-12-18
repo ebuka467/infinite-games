@@ -11,6 +11,27 @@ import { FEMININE, MASCULINE, SURNAMES } from './Names';
 import { castSlot, type NamedRole } from './Cast';
 
 export type Role = 'worker' | 'student' | 'child' | 'toddler' | 'retiree' | 'shift' | 'homemaker' | 'staff' | 'officer' | 'medic' | 'teacher' | 'clerk';
+/**
+ * How a district dresses. The capital is suits and smart coats, the tower quarter a mix of office and street, the neon
+ * streets street fashion, the bay casual and sporty, the canals and the strip a touch dressier, the village workwear.
+ * Each weight list is [casual, smart, formal, work, sport, street]; the elderly lean smart, teenagers lean street.
+ */
+const DISTRICT_DRESS: Record<string, [number, number, number, number, number, number]> = {
+  capital: [28, 36, 14, 4, 8, 10], 'ny-quarter': [22, 30, 6, 4, 10, 28], 'tokyo-street': [22, 14, 2, 4, 10, 48], 'sunset-bay': [40, 14, 2, 6, 26, 12],
+  'sunset-port': [34, 8, 0, 30, 14, 14], 'venice-canals': [36, 32, 10, 4, 8, 10], 'village-farm': [38, 12, 2, 40, 4, 4], 'flamingo-strip': [28, 32, 12, 2, 10, 16],
+  'rail-yard': [30, 6, 0, 48, 8, 8], 'sunset-airport': [34, 30, 6, 16, 8, 6]
+};
+const DRESS_NAMES = ['casual', 'smart', 'formal', 'work', 'sport', 'street'] as const;
+export function styleFor(district: string, age: AgeStage, rng: Rng): (typeof DRESS_NAMES)[number] {
+  const w = (DISTRICT_DRESS[district] ?? [40, 20, 4, 8, 14, 14]).slice() as number[];
+  if (age === 'elder') { w[1] *= 2.2; w[5] *= 0.15; w[4] *= 0.3; w[3] *= 0.6; }
+  else if (age === 'teen') { w[5] *= 2.5; w[4] *= 1.6; w[1] *= 0.3; w[2] = 0; w[3] *= 0.3; }
+  else if (age === 'child' || age === 'toddler') { w[5] *= 0.3; w[1] *= 0.2; w[2] = 0; w[3] = 0; w[4] *= 1.5; }
+  let total = 0; for (const x of w) total += x; let r = rng.next() * total;
+  for (let i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return DRESS_NAMES[i]; }
+  return 'casual';
+}
+
 export interface Personality { warmth: number; chatty: number; patience: number; humour: number }
 export interface Job { buildingId: string; family: InteriorFamily; title: string; start: number; end: number; days: 'weekdays' | 'all' | 'weekends' }
 export interface Person {
@@ -83,7 +104,7 @@ export class Census {
       const named = castSlot(b.locationId, 'member', i);
       if (named) { m.age = named.age; m.role = named.role ?? m.role; }
       const feminine = named ? named.feminine : m.fem ?? rng.chance(0.5);
-      const style = named ? named.style : m.role === 'student' ? 'school' : m.role === 'retiree' ? 'smart' : rng.pick(['casual', 'casual', 'smart', 'street', 'sport'] as const);
+      const style = named ? named.style : m.role === 'student' ? 'school' : styleFor(b.district, m.age, rng);
       const app = randomAppearance(rng, m.age, style as never, feminine);
       app.skin = SKIN_TONES[Math.max(0, Math.min(SKIN_TONES.length - 1, skinBase + rng.int(-1, 1)))];
       const years = named ? named.years : m.age === 'toddler' ? rng.int(1, 3) : m.age === 'child' ? rng.int(4, 11) : m.age === 'teen' ? rng.int(12, 17) : m.age === 'elder' ? rng.int(66, 88) : rng.int(22, 62);

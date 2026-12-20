@@ -7,18 +7,30 @@ import { Rng } from '../core/Random';
 import type { PlacedBuilding } from './CityPlan';
 import type { InteriorFamily } from './BuildingTypes';
 import { FURNITURE_BY_ID, type InteriorPalette } from './Furniture';
-import { hasUpperInterior } from '../render/Buildings';
+import { interiorFloorCount, storeyOf } from '../render/Buildings';
 
 export interface Room { id: string; name: string; x0: number; z0: number; x1: number; z1: number; floor: number; kind: string }
-export interface WallSeg { x0: number; z0: number; x1: number; z1: number; floor: number; /** door gap centre along the wall (0..1) or null */ door: number | null; doorWidth: number }
+export interface WallSeg { x0: number; z0: number; x1: number; z1: number; floor: number; /** door gap centre along the wall (0..1) or null */ door: number | null; doorWidth: number; /** a number plate beside the door (hotel rooms, flats) */ plate?: string; /** a swinging door leaf in the opening; the point is inside the room it opens into */ leaf?: { x: number; z: number } }
+/** one straight flight of stairs from storey `floor` to the next: bottom step at (x, z), climbing along local −Z rotated by `rot` */
+export interface Flight { x: number; z: number; rot: number; width: number; length: number; floor: number; /** the flight starts this high above its storey floor (0) and climbs `rise` (the storey height) */ y0?: number; rise?: number }
 export interface PlacedFurniture { id: string; x: number; z: number; rot: number; floor: number; room: string }
 export interface Spawn { role: 'resident' | 'staff' | 'customer' | 'patient' | 'pupil' | 'guard' | 'guest'; x: number; z: number; rot: number; floor: number; anim?: string }
 export interface InteriorLayout {
   buildingId: string; family: InteriorFamily; palette: InteriorPalette; floorY: number; floorHeight: number; floors: number;
   hw: number; hd: number; rooms: Room[]; walls: WallSeg[]; furniture: PlacedFurniture[]; lights: { x: number; z: number; floor: number }[];
   stairs: { x: number; z: number; rot: number; width: number; length: number } | null; spawns: Spawn[];
+  /** every flight of stairs (the two-storey homes' single stair included) */ flights: Flight[];
+  /** openings cut out of upper slabs (stair wells); `floor` is the slab */ holes: { x0: number; z0: number; x1: number; z1: number; floor: number }[];
+  /** balustrades (0.9 m) along open slab edges */ rails: { x0: number; z0: number; x1: number; z1: number; floor: number }[];
+  /** half landings of switchback stairs: a slab piece `y` above storey `floor` */ landings: { x: number; z: number; w: number; d: number; floor: number; y: number }[];
+  /** windows drawn on the inside of the shell: centre, facing direction (rot, the pane faces +Z rotated), size */ windows: { x: number; z: number; rot: number; w: number; h: number; floor: number }[];
+  /** base height and storey height of each interior floor, straight from the shell (a ground floor is often taller) */ storeys: { y: number; h: number }[];
   /** stable content hash for distinctness accounting */ hash: number;
 }
+/** base height (above the building origin) of interior storey `f` */
+export function storeyY(L: Pick<InteriorLayout, 'storeys' | 'floorY' | 'floorHeight'>, f: number): number { const st = L.storeys?.[f]; return st ? st.y : L.floorY + f * L.floorHeight; }
+/** height of interior storey `f` */
+export function storeyH(L: Pick<InteriorLayout, 'storeys' | 'floorHeight'>, f: number): number { return L.storeys?.[f]?.h ?? L.floorHeight; }
 
 const PALETTES: InteriorPalette[] = [
   { floor: '#b58b5a', wall: '#f1e9d8', trim: '#ffffff', accent: '#e76f51', wood: '#8a5a3a', fabric: '#4a6d8c', metal: '#9ea4ab' },
@@ -73,18 +85,37 @@ export function buildInterior(b: PlacedBuilding): InteriorLayout {
     palette.floorStyle = tiled ? (rng.chance(0.5) ? 'tile' : 'terrazzo') : 'plain';
   }
   const hw = b.hw - 0.4, hd = b.hd - 0.4; // inside the shell walls
-  const floorY = FLOOR_Y[look] ?? 0; const floorHeight = FLOOR_H[look] ?? 3.4;
-  const L: InteriorLayout = { buildingId: b.id, family, palette, floorY, floorHeight, floors: 1, hw, hd, rooms: [], walls: [], furniture: [], lights: [], stairs: null, spawns: [], hash: 0 };
-  if (hasUpperInterior(b)) L.floors = 2;
+  const floors = Math.max(1, interiorFloorCount(b));
+  const storeys = Array.from({ length: floors }, (_, f) => storeyOf(b, f));
+  const floorY = floors > 1 || look === 'commercial' || look === 'tower' ? storeys[0].y : FLOOR_Y[look] ?? 0; const floorHeight = floors > 1 ? storeys[Math.min(1, floors - 1)].h : FLOOR_H[look] ?? 3.4;
+  if (floors === 1) storeys[0] = { y: floorY, h: floorHeight };
+  const L: InteriorLayout = { buildingId: b.id, family, palette, floorY, floorHeight, floors, hw, hd, rooms: [], walls: [], furniture: [], lights: [], stairs: null, spawns: [], flights: [], holes: [], rails: [], landings: [], windows: [], storeys, hash: 0 };
   switch (family) {
     case 'house': case 'farmhouse': case 'cabin': case 'villa': case 'hacienda': homeLayout(L, rng, family); break;
-    case 'apartment': apartmentLayout(L, rng); break;
+    case 'apartment': if (floors > 1) blockLayout(L, rng, 'apartment'); else apartmentLayout(L, rng); break;
+    case 'hotel': if (floors > 1) { blockLayout(L, rng, 'hotel'); break; } civicLayout(L, rng, family); break;
     case 'shop': case 'pharmacy': case 'pawn': case 'bakery': case 'clothing': case 'furniture': case 'supermarket': case 'dealer': case 'fuel': shopLayout(L, rng, family); break;
     case 'cafe': case 'restaurant': case 'ramen': case 'izakaya': case 'club': case 'arcade': case 'inn': venueLayout(L, rng, family); break;
     case 'office': case 'office-tower': case 'studio': case 'tower-control': officeLayout(L, rng, family); break;
-    case 'hospital': case 'clinic': case 'school': case 'police': case 'courthouse': case 'capitol': case 'hall': case 'bank': case 'hotel': case 'terminal': case 'station': civicLayout(L, rng, family); break;
+    case 'hospital': case 'clinic': case 'school': case 'police': case 'courthouse': case 'capitol': case 'hall': case 'bank': case 'terminal': case 'station': civicLayout(L, rng, family); break;
     case 'church': churchLayout(L, rng); break;
     case 'garage': case 'warehouse': case 'hangar': case 'barn': case 'parking': case 'dock': case 'lighthouse': industrialLayout(L, rng, family); break;
+  }
+  // private rooms get a door leaf that swings open as you walk up (homes, offices, the back rooms of shops)
+  const leafKinds = new Set(['bedroom', 'bathroom', 'study', 'nursery', 'kidroom', 'office', 'stock']);
+  for (const w of L.walls) {
+    if (w.door === null || w.leaf) continue;
+    const ang = Math.atan2(w.x1 - w.x0, w.z1 - w.z0); const nx = Math.cos(ang), nz = -Math.sin(ang); const mx = w.x0 + (w.x1 - w.x0) * w.door, mz = w.z0 + (w.z1 - w.z0) * w.door;
+    const sideRoom = (sg: number) => L.rooms.find((r) => r.floor === w.floor && mx + nx * sg * 0.4 > r.x0 && mx + nx * sg * 0.4 < r.x1 && mz + nz * sg * 0.4 > r.z0 && mz + nz * sg * 0.4 < r.z1);
+    const a = sideRoom(1), c = sideRoom(-1);
+    const into = a && leafKinds.has(a.kind) ? a : c && leafKinds.has(c.kind) ? c : null;
+    if (into && w.doorWidth <= 1.1) w.leaf = { x: (into.x0 + into.x1) / 2, z: (into.z0 + into.z1) / 2 };
+  }
+  if (L.stairs && !L.flights.length) {
+    const st = L.stairs; L.flights.push({ ...st, floor: 0 });
+    const x0 = st.x - st.width / 2 - 0.1, x1 = st.x + st.width / 2 + 0.1, z0 = st.z - st.length + 0.02, z1 = st.z + 0.2; // the well ends where the top step meets the slab
+    L.holes.push({ x0, z0, x1, z1, floor: 1 });
+    L.rails.push({ x0: x0 - 0.04, z0, x1: x0, z1, floor: 1 }, { x0: x1, z0, x1: x1 + 0.04, z1, floor: 1 }, { x0, z0: z1, x1, z1: z1 + 0.04, floor: 1 });
   }
   if (!L.spawns.length) { const r = L.rooms[0]; if (r) spawn(L, family === 'parking' || family === 'warehouse' ? 'guard' : 'staff', (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 0, r.floor, 'idle'); }
   // lights: one per room centre
@@ -98,10 +129,10 @@ export function buildInterior(b: PlacedBuilding): InteriorLayout {
 /* ── helpers ── */
 function room(L: InteriorLayout, id: string, name: string, kind: string, x0: number, z0: number, x1: number, z1: number, floor = 0): Room { const r = { id, name, kind, x0: Math.min(x0, x1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), z1: Math.max(z0, z1), floor }; L.rooms.push(r); return r; }
 /** Partition wall between two points with an optional door at fraction t. */
-function wall(L: InteriorLayout, x0: number, z0: number, x1: number, z1: number, door: number | null = 0.5, floor = 0, doorWidth = 1.0) { L.walls.push({ x0, z0, x1, z1, door, doorWidth, floor }); }
+function wall(L: InteriorLayout, x0: number, z0: number, x1: number, z1: number, door: number | null = 0.5, floor = 0, doorWidth = 1.0, o: { plate?: string; leaf?: { x: number; z: number } } = {}) { L.walls.push({ x0, z0, x1, z1, door, doorWidth, floor, plate: o.plate, leaf: o.leaf }); }
 
 /* ── keep-clear zones: door swings, the front door and the stairs must never be furnished over ── */
-interface Zone { x0: number; z0: number; x1: number; z1: number }
+export interface Zone { x0: number; z0: number; x1: number; z1: number }
 function keepClear(L: InteriorLayout, floor: number): Zone[] {
   const zones: Zone[] = [];
   for (const w of L.walls) {
@@ -111,13 +142,18 @@ function keepClear(L: InteriorLayout, floor: number): Zone[] {
     else zones.push({ x0: dx - swing, z0: dz - half, x1: dx + swing, z1: dz + half });
   }
   if (floor === 0) zones.push({ x0: -1.2, z0: L.hd - 1.4, x1: 1.2, z1: L.hd + 0.5 }); // front door (local +Z, centre)
-  const s = L.stairs;
-  if (s) {
-    const hw = s.width / 2;
-    if (floor === 0) zones.push({ x0: s.x - hw - 0.3, z0: s.z - s.length - 0.9, x1: s.x + hw + 0.3, z1: s.z + 1.1 }); // the flight plus room to step on and off
-    else zones.push({ x0: s.x - hw - 0.4, z0: s.z - s.length - 1.3, x1: s.x + hw + 0.4, z1: s.z + 0.5 }); // the stair well and the walk-off at the top
+  for (const s of L.flights) {
+    // the flight plus room to step on at the bottom (its own floor) and off at the top (the floor above)
+    if (s.floor === floor) zones.push(flightRect(s, 0.3, 1.1, 0.9));
+    else if (s.floor + 1 === floor) zones.push(flightRect(s, 0.4, 0.5, 1.3));
   }
   return zones;
+}
+/** the axis-aligned footprint of a flight (local −Z rotated by rot), padded sideways, at the bottom and at the top */
+export function flightRect(s: Flight, side: number, bottom: number, top: number): Zone {
+  const c = Math.cos(s.rot), si = Math.sin(s.rot); const hw = s.width / 2 + side;
+  const pts = [[-hw, bottom], [hw, bottom], [-hw, -s.length - top], [hw, -s.length - top]].map(([lx, lz]) => [s.x + lx * c + lz * si, s.z - lx * si + lz * c]);
+  return { x0: Math.min(...pts.map((p) => p[0])), z0: Math.min(...pts.map((p) => p[1])), x1: Math.max(...pts.map((p) => p[0])), z1: Math.max(...pts.map((p) => p[1])) };
 }
 /** true when a piece of footprint w×d (rotated by rot) centred at (x, z) would sit in a keep-clear zone */
 function inZones(zones: Zone[], x: number, z: number, w: number, d: number, rot: number) {
@@ -432,6 +468,214 @@ function civicLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
   }
   scatter(L, lobby, ['plant', 'wall-art', 'clock', 'vending', 'bench-row', 'water-cooler'], rng, rng.int(1, 3));
   void corridor;
+}
+
+/**
+ * Hotels and apartment blocks with real upper floors. Ground floor: a lobby across the front, a corridor to the lift
+ * hall at the back with the switchback stair core, the lift shaft and a store room, and (when deep enough) a room
+ * either side of the corridor. Every upper floor: the same core and hall, then a central corridor with numbered
+ * rooms (hotel) or flats (apartments) on both sides, each with an entrance passage, en-suite bathroom and a window.
+ */
+function blockLayout(L: InteriorLayout, rng: Rng, kind: 'hotel' | 'apartment') {
+  const { hw, hd, floors } = L; const W = hw * 2, D = hd * 2;
+  const cw = Math.max(2.4, Math.min(3.0, W * 0.2));               // corridor width
+  const fw = (cw - 0.2) / 2;                                       // flight width: two flights side by side fill the corridor width
+  const riser = 0.185, tread = 0.26;
+  const flightLen = (h: number) => Math.ceil(h / 2 / riser) * tread;
+  const arriveD = 1.3, landMin = 1.25;
+  const coreL = flightLen(storeyH(L, 0)) + landMin + arriveD;     // the ground flight is the longest; upper landings are deeper
+  const hallD = 2.2;
+  const coreZ1 = -hd + coreL, hallZ1 = coreZ1 + hallD;             // core: z ∈ [−hd, coreZ1]; hall: z ∈ [coreZ1, hallZ1]
+  const liftW = 1.9, liftD = Math.min(2.0, coreL);
+  const lobbyD = Math.min(7, Math.max(4.4, hd - hallZ1 >= 8.2 ? hd - hallZ1 - 3.8 : hd - hallZ1)); // leave ≥ 3.8 m for ground rooms when it fits
+  const lz = hd - lobbyD;
+  const roomsZ0 = hallZ1;                                          // rooms run from the hall forward
+  const plateFor = (f: number, i: number) => kind === 'hotel' ? `${f}${String(i + 1).padStart(2, '0')}` : `${f}${String.fromCharCode(65 + i)}`;
+  const outerLeft = -hw, outerRight = hw;
+
+  for (let f = 0; f < floors; f++) {
+    const h = storeyH(L, f); const top = f === floors - 1;
+    // ── the lift hall + core (every floor) ──
+    room(L, `hall${f}`, f === 0 ? 'Lift hall' : `Floor ${f} landing`, 'corridor', -hw, coreZ1, hw, hallZ1, f);
+    const coreRoom = room(L, `core${f}`, 'Stairs', 'stairs', -cw / 2, -hd, cw / 2, coreZ1, f);
+    wall(L, -cw / 2, -hd, -cw / 2, coreZ1, null, f); wall(L, cw / 2, -hd, cw / 2, coreZ1, null, f);
+    wall(L, -cw / 2, coreZ1, cw / 2, coreZ1, 0.5, f, cw - 0.5);  // wide opening from the hall into the stair core
+    if (!top) {
+      const fl = flightLen(h); const landD = coreL - arriveD - fl;
+      // flight A climbs from the arrival strip toward the back wall (left column), B comes back up the right column
+      L.flights.push({ x: -cw / 2 + 0.1 + fw / 2, z: coreZ1 - arriveD, rot: 0, width: fw, length: fl, floor: f, y0: 0, rise: h / 2 });
+      L.flights.push({ x: cw / 2 - 0.1 - fw / 2, z: -hd + landD, rot: Math.PI, width: fw, length: fl, floor: f, y0: h / 2, rise: h / 2 });
+      L.landings.push({ x: 0, z: -hd + landD / 2, w: cw - 0.2, d: landD, floor: f, y: h / 2 });
+    }
+    if (f > 0) {
+      L.holes.push({ x0: -cw / 2 + 0.02, z0: -hd + 0.02, x1: cw / 2 - 0.02, z1: coreZ1 - arriveD + 0.02, floor: f });
+      if (top) L.rails.push({ x0: -cw / 2 + 0.02, z0: coreZ1 - arriveD - 0.02, x1: 0.0, z1: coreZ1 - arriveD + 0.02, floor: f }); // the open well of the last flight
+    }
+    L.lights.push({ x: 0, z: -hd + coreL / 2, floor: f }, { x: 0, z: (coreZ1 + hallZ1) / 2, floor: f });
+    // lift shaft right of the core, doors onto the hall; a store room left of the core
+    const lift = room(L, `lift${f}`, 'Lift', 'service', cw / 2, coreZ1 - liftD, cw / 2 + liftW, coreZ1, f);
+    wall(L, lift.x1, lift.z0, lift.x1, lift.z1, null, f); wall(L, lift.x0, lift.z0, lift.x1, lift.z0, null, f);
+    wall(L, lift.x0, lift.z1, lift.x1, lift.z1, null, f);
+    L.furniture.push({ id: 'lift-doors', x: (lift.x0 + lift.x1) / 2, z: lift.z1 - 0.16, rot: 0, floor: f, room: lift.id });
+    const store = room(L, `store${f}`, kind === 'hotel' ? (f === 0 ? 'Luggage room' : 'Housekeeping') : (f === 0 ? 'Bike store' : 'Bin store'), 'service', -hw, -hd, -cw / 2, coreZ1, f);
+    wall(L, -hw, coreZ1, -cw / 2, coreZ1, 0.5, f, 0.95, { leaf: { x: (store.x0 + store.x1) / 2, z: (store.z0 + store.z1) / 2 } });
+    furnish(L, store, kind === 'hotel' ? ['locker-row', 'shelf', 'washing-machine', 'shelf'] : ['shelf', 'shelf', 'bin'], rng, { avoidZ1: true });
+    L.lights.push({ x: (store.x0 + store.x1) / 2, z: (store.z0 + store.z1) / 2, floor: f });
+    // the plant room right of the lift
+    if (hw - lift.x1 >= 2.2) { const plant = room(L, `plant${f}`, f === 0 ? 'Plant room' : 'Linen store', 'service', lift.x1, -hd, hw, coreZ1, f); wall(L, lift.x1, coreZ1, hw, coreZ1, 0.5, f, 0.95, { leaf: { x: (plant.x0 + plant.x1) / 2, z: (plant.z0 + plant.z1) / 2 } }); furnish(L, plant, f === 0 ? ['boiler', 'locker-row', 'crate'] : ['shelf', 'locker-row', 'shelf'], rng, { avoidZ1: true }); L.lights.push({ x: (plant.x0 + plant.x1) / 2, z: (plant.z0 + plant.z1) / 2, floor: f }); }
+    else { wall(L, lift.x1, coreZ1, hw, coreZ1, null, f); }
+    // hall windows on both side walls, a bench and a plant
+    L.windows.push({ x: outerLeft + 0.02, z: (coreZ1 + hallZ1) / 2, rot: Math.PI / 2, w: 1.4, h: 1.5, floor: f }, { x: outerRight - 0.02, z: (coreZ1 + hallZ1) / 2, rot: -Math.PI / 2, w: 1.4, h: 1.5, floor: f });
+    if (hw - lift.x1 >= 1.4) L.furniture.push({ id: 'plant', x: hw - 0.5, z: hallZ1 - 0.5, rot: 0, floor: f, room: `hall${f}` });
+    L.furniture.push({ id: 'bench-row', x: -hw + 1.5, z: hallZ1 - 0.42, rot: Math.PI, floor: f, room: `hall${f}` });
+    void coreRoom;
+    // ── the floor's own rooms ──
+    if (f === 0) {
+      const lobby = room(L, 'lobby', kind === 'hotel' ? 'Hotel lobby' : 'Entrance lobby', 'lobby', -hw, lz, hw, hd, 0);
+      wall(L, -hw, lz, hw, lz, 0.5, 0, 1.6);
+      const corridor = room(L, 'corridor0', 'Corridor', 'corridor', -cw / 2, hallZ1, cw / 2, lz, 0);
+      // reception desk left of the door line, seating on the right, the lift signposted straight ahead
+      if (kind === 'hotel') {
+        L.furniture.push({ id: 'hotel-desk', x: -2.6, z: lz + 1.5, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'bookshelf', x: -2.6, z: lz + 0.25, rot: 0, floor: 0, room: 'lobby' },
+          { id: 'sofa', x: hw - 2.6, z: hd - 1.0, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'armchair', x: hw - 0.9, z: hd - 2.6, rot: -Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'coffee-table', x: hw - 2.6, z: hd - 2.4, rot: 0, floor: 0, room: 'lobby' },
+          { id: 'plant', x: -hw + 0.6, z: hd - 0.7, rot: 0, floor: 0, room: 'lobby' }, { id: 'plant', x: hw - 1.7, z: lz + 0.5, rot: 0, floor: 0, room: 'lobby' }, { id: 'rug', x: 0, z: lz + lobbyD / 2, rot: 0, floor: 0, room: 'lobby' }, { id: 'clock', x: 0, z: lz + 0.05, rot: 0, floor: 0, room: 'lobby' });
+        if (lobbyD >= 6) L.furniture.push({ id: 'column', x: -hw / 2, z: lz + lobbyD / 2, rot: 0, floor: 0, room: 'lobby' }, { id: 'column', x: hw / 2, z: lz + lobbyD / 2, rot: 0, floor: 0, room: 'lobby' });
+        // a second seating group on the left, art on the back wall, a water cooler and a rack of leaflets by the desk
+        L.furniture.push({ id: 'sofa', x: -hw + 2.6, z: hd - 1.0, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'armchair', x: -hw + 0.9, z: hd - 2.6, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'coffee-table', x: -hw + 2.6, z: hd - 2.4, rot: 0, floor: 0, room: 'lobby' },
+          { id: 'wall-art', x: -hw / 2 - 1.5, z: lz + 0.05, rot: 0, floor: 0, room: 'lobby' }, { id: 'wall-art', x: hw / 2 + 1.5, z: lz + 0.05, rot: 0, floor: 0, room: 'lobby' }, { id: 'water-cooler', x: -5.0, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'coat-rack', x: 3.2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' },
+          { id: 'lamp-floor', x: hw - 0.5, z: hd - 0.5, rot: 0, floor: 0, room: 'lobby' }, { id: 'lamp-floor', x: -hw + 0.5, z: hd - 0.5, rot: 0, floor: 0, room: 'lobby' });
+        if (hw >= 9) L.furniture.push({ id: 'cafe-table', x: hw - 2.0, z: lz + 2.0, rot: 0, floor: 0, room: 'lobby' }, { id: 'chair', x: hw - 2.0, z: lz + 1.3, rot: 0, floor: 0, room: 'lobby' }, { id: 'chair', x: hw - 2.0, z: lz + 2.7, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 0.6, rot: 0, floor: 0, room: 'lobby' });
+        spawn(L, 'staff', -2.6, lz + 0.7, 0, 0, 'type'); spawn(L, 'guest', hw - 2.6, hd - 1.0, Math.PI, 0, 'sit'); spawn(L, 'guest', -hw + 2.6, hd - 1.0, Math.PI, 0, 'phone-call');
+      } else {
+        L.furniture.push({ id: 'mailboxes', x: -hw + 1.3, z: lz + 0.3, rot: 0, floor: 0, room: 'lobby' }, { id: 'noticeboard', x: hw - 1.2, z: lz + 0.06, rot: 0, floor: 0, room: 'lobby' }, { id: 'bench-row', x: hw - 1.6, z: hd - 0.4, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'plant', x: -hw + 0.6, z: hd - 0.7, rot: 0, floor: 0, room: 'lobby' }, { id: 'rug', x: 0, z: lz + lobbyD / 2, rot: 0, floor: 0, room: 'lobby' });
+        spawn(L, 'resident', hw - 1.6, hd - 0.6, Math.PI, 0, 'sit');
+      }
+      L.lights.push({ x: -hw / 2, z: lz + lobbyD / 2, floor: 0 }, { x: hw / 2, z: lz + lobbyD / 2, floor: 0 }, { x: 0, z: (hallZ1 + lz) / 2, floor: 0 });
+      // the lobby's front windows either side of the door
+      for (const sx of [-1, 1]) L.windows.push({ x: sx * (hw / 2 + 0.6), z: hd - 0.02, rot: Math.PI, w: Math.min(3.2, hw - 2.6), h: 2.2, floor: 0 });
+      // ground rooms either side of the corridor when the plan is deep enough
+      const gd = lz - roomsZ0;
+      if (gd >= 3.6) {
+        for (const side of [-1, 1]) {
+          const x0 = side < 0 ? -hw : cw / 2, x1 = side < 0 ? -cw / 2 : hw;
+          const r = room(L, `g${side < 0 ? 'L' : 'R'}`, kind === 'hotel' ? (side < 0 ? 'Breakfast room' : 'Guest lounge') : (side < 0 ? 'Laundry' : 'Residents’ lounge'), kind === 'hotel' && side < 0 ? 'dining' : 'lounge', x0, roomsZ0, x1, lz, 0);
+          const wx = side < 0 ? x1 : x0; wall(L, wx, roomsZ0, wx, lz, 0.5, 0, 1.0, { leaf: { x: (x0 + x1) / 2, z: (roomsZ0 + lz) / 2 } }); wall(L, x0, roomsZ0, x1, roomsZ0, null, 0);
+          if (kind === 'hotel' && side < 0) { grid(L, { ...r, x0: r.x0 + 0.4, x1: r.x1 - 0.6, z0: r.z0 + 0.4, z1: r.z1 - 0.4 }, 'cafe-table', Math.max(1, Math.floor((r.x1 - r.x0 - 1) / 2.2)), Math.max(1, Math.floor((r.z1 - r.z0 - 0.8) / 2.2)), 0, 1.1); L.furniture.push({ id: 'counter', x: (x0 + x1) / 2, z: lz - 0.5, rot: Math.PI, floor: 0, room: r.id }); }
+          else if (kind === 'hotel') furnish(L, r, ['sofa', 'armchair', 'coffee-table', 'bookshelf', 'tv-stand', 'lamp-floor', 'plant', 'rug'], rng, { [side < 0 ? 'avoidX1' : 'avoidX0']: true, centre: ['coffee-table'] });
+          else if (side < 0) furnish(L, r, ['washing-machine', 'washing-machine', 'washing-machine', 'shelf', 'chair'], rng, { avoidX1: true });
+          else furnish(L, r, ['sofa', 'armchair', 'coffee-table', 'tv-stand', 'bookshelf', 'plant', 'rug'], rng, { avoidX0: true, centre: ['coffee-table'] });
+          L.windows.push({ x: side < 0 ? outerLeft + 0.02 : outerRight - 0.02, z: (roomsZ0 + lz) / 2, rot: side < 0 ? Math.PI / 2 : -Math.PI / 2, w: Math.min(2.6, gd - 1.2), h: 1.6, floor: 0 });
+          L.lights.push({ x: (x0 + x1) / 2, z: (roomsZ0 + lz) / 2, floor: 0 });
+        }
+      } else { wall(L, -cw / 2, roomsZ0, -cw / 2, lz, null, 0); wall(L, cw / 2, roomsZ0, cw / 2, lz, null, 0); }
+      void lobby; void corridor;
+    } else {
+      const range = hd - roomsZ0; const want = kind === 'hotel' ? 4.4 : 6.4;
+      const sideDepth = hw - cw / 2; const cw2 = 2.2;
+      const shallow = sideDepth > 8.2 && range - cw2 < 8.0; // wide and shallow: one row of rooms straight off the hall, motel fashion
+      // corridor from the hall to the front wall, rooms both sides
+      const corridor = shallow ? null : room(L, `corridor${f}`, 'Corridor', 'corridor', -cw / 2, roomsZ0, cw / 2, hd, f);
+      if (!shallow) L.windows.push({ x: 0, z: hd - 0.02, rot: Math.PI, w: Math.min(2.0, cw - 0.6), h: 1.6, floor: f });
+      let idx = 0;
+      const mk = (x0: number, z0: number, x1: number, z1: number, side: 'x0' | 'x1' | 'z0' | 'z1') => {
+        const plate = plateFor(f, idx++);
+        const r = room(L, `${kind === 'hotel' ? 'room' : 'flat'}${plate}`, kind === 'hotel' ? `Room ${plate}` : `Flat ${plate}`, kind === 'hotel' ? 'bedroom' : 'flat', x0, z0, x1, z1, f);
+        suite(L, r, side, kind, plate, rng, f);
+      };
+      if (shallow) {
+        const n = Math.max(2, Math.round(W / want)); const len = W / n;
+        for (let i = 0; i < n; i++) { const x0 = -hw + i * len, x1 = x0 + len; if (i > 0) wall(L, x0, roomsZ0, x0, hd, null, f); mk(x0, roomsZ0, x1, hd, 'z0'); }
+      } else if (sideDepth <= 8.2) {
+        // rooms straight off the spine corridor
+        const n = Math.max(1, Math.round(range / want)); const roomD = range / n;
+        for (let i = 0; i < n; i++) {
+          const z0 = roomsZ0 + i * roomD, z1 = Math.min(hd, z0 + roomD);
+          for (const side of [-1, 1]) { const x0 = side < 0 ? -hw : cw / 2, x1 = side < 0 ? -cw / 2 : hw; wall(L, x0, z0, x1, z0, null, f); mk(x0, z0, x1, z1, side < 0 ? 'x1' : 'x0'); }
+          L.lights.push({ x: 0, z: (z0 + z1) / 2, floor: f });
+        }
+      } else {
+        // a wide plan: each side is a wing with its own corridor across it and a row of rooms either side of that
+        const zc = (roomsZ0 + hd) / 2; const rows: [number, number, 'z1' | 'z0'][] = [[roomsZ0, zc - cw2 / 2, 'z1'], [zc + cw2 / 2, hd, 'z0']];
+        const n = Math.max(1, Math.round(sideDepth / want)); const len = sideDepth / n;
+        for (const side of [-1, 1]) {
+          const xa = side * cw / 2, xb = side * hw; const xs = (i: number) => xa + side * len * i;
+          room(L, `wing${f}${side < 0 ? 'L' : 'R'}`, 'Corridor', 'corridor', Math.min(xa, xb), zc - cw2 / 2, Math.max(xa, xb), zc + cw2 / 2, f);
+          wall(L, xa, roomsZ0, xb, roomsZ0, null, f);                                   // hall side
+          for (const [rz0, rz1, rside] of rows) {
+            wall(L, xa, rz0, xa, rz1, null, f);                                          // spine side
+            for (let i = 0; i < n; i++) { const x0 = Math.min(xs(i), xs(i + 1)), x1 = Math.max(xs(i), xs(i + 1)); if (i > 0) wall(L, xs(i), rz0, xs(i), rz1, null, f); mk(x0, rz0, x1, rz1, rside); }
+          }
+          for (let k = 0; k < Math.max(1, Math.round(sideDepth / 4)); k++) L.lights.push({ x: xa + side * (k + 0.5) * sideDepth / Math.max(1, Math.round(sideDepth / 4)), z: zc, floor: f });
+          L.windows.push({ x: xb - side * 0.02, z: zc, rot: side < 0 ? Math.PI / 2 : -Math.PI / 2, w: Math.min(1.8, cw2 - 0.5), h: 1.5, floor: f });
+        }
+        for (let k = 0; k < Math.max(1, Math.round(range / 4)); k++) L.lights.push({ x: 0, z: roomsZ0 + (k + 0.5) * range / Math.max(1, Math.round(range / 4)), floor: f });
+      }
+      void corridor;
+    }
+  }
+}
+
+/**
+ * One hotel room or flat. `side` is the wall the corridor is on. The frame used here: u runs from the corridor wall
+ * into the room, v along the corridor from the room's z0 end; the door is near the z0 end with the entrance passage and
+ * the en-suite behind it, the bed (or living room) beyond, the desk and the window on the outer wall.
+ */
+function suite(L: InteriorLayout, r: Room, side: 'x0' | 'x1' | 'z0' | 'z1', kind: 'hotel' | 'apartment', plate: string, rng: Rng, f: number) {
+  const alongX = side === 'z0' || side === 'z1';                        // the corridor runs along x: u is depth in z, v runs along x
+  const roomW = alongX ? r.z1 - r.z0 : r.x1 - r.x0, roomD = alongX ? r.x1 - r.x0 : r.z1 - r.z0;
+  const P = (u: number, v: number): [number, number] => side === 'x0' ? [r.x0 + u, r.z0 + v] : side === 'x1' ? [r.x1 - u, r.z0 + v] : side === 'z0' ? [r.x0 + v, r.z0 + u] : [r.x0 + v, r.z1 - u];
+  const X = (u: number, v = 0) => P(u, v)[0]; const Z = (v: number, u = 0) => P(u, v)[1];
+  const IN = side === 'x0' ? -Math.PI / 2 : side === 'x1' ? Math.PI / 2 : side === 'z0' ? Math.PI : 0; const OUT = IN + Math.PI;
+  const BACK = alongX ? -Math.PI / 2 : Math.PI, FWD = BACK + Math.PI;    // toward the v = 0 end / away from it
+  const put = (id: string, u: number, v: number, rot: number, force = false) => {
+    const def = FURNITURE_BY_ID.get(id); if (!def) return false; const [x, z] = P(u, v);
+    const along = Math.abs(Math.sin(rot)) > 0.5; const ex = (along ? def.d : def.w) / 2, ez = (along ? def.w : def.d) / 2;
+    if (x - ex < r.x0 - 0.02 || x + ex > r.x1 + 0.02 || z - ez < r.z0 - 0.02 || z + ez > r.z1 + 0.02) return false;
+    if (!force && def.solid && collides(L, f, id, x, z, def.w, def.d, rot)) return false;
+    L.furniture.push({ id, x, z, rot, floor: f, room: r.id }); return true;
+  };
+  const centre = { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 };
+  const wallAt = (u0: number, v0: number, u1: number, v1: number, door: number | null, dw = 1.0, o: { plate?: string; leaf?: { x: number; z: number } } = {}) => { const a = P(u0, v0), b = P(u1, v1); wall(L, a[0], a[1], b[0], b[1], door, f, dw, o); };
+  // door onto the corridor near the v = 0 end, numbered, swinging into the passage
+  wallAt(0, 0, 0, roomD, 0.75 / roomD, 0.95, { plate, leaf: { x: centre.x, z: centre.z } });
+  // the en-suite: u ∈ [0, bw], v ∈ [1.55, bv1]; its door faces the passage
+  const bw = 2.0, bv0 = 1.55, bv1 = kind === 'hotel' ? roomD : Math.min(roomD, bv0 + 2.3);
+  const bc = P(bw / 2, (bv0 + bv1) / 2); const b0 = P(0, bv0), b1 = P(bw, bv1);
+  const bath = room(L, `${r.id}-bath`, 'Bathroom', 'bathroom', b0[0], b0[1], b1[0], b1[1], f);
+  wallAt(bw, bv0, bw, bv1, null);
+  wallAt(0, bv0, bw, bv0, 0.5, 0.8, { leaf: { x: bc[0], z: bc[1] } });
+  if (bv1 < roomD) wallAt(0, bv1, bw, bv1, null);
+  put('toilet', 0.35, bv1 - 0.45, OUT, true); put('washbasin', 0.3, bv0 + 0.75, OUT, true); put('mirror', 0.06, bv0 + 0.75, OUT, true);
+  put(bv1 - bv0 >= 3.0 && roomW >= 5 ? 'bath' : 'shower', bw - 0.5, bv1 - 0.6, IN, true);
+  L.lights.push({ x: bc[0], z: bc[1], floor: f });
+  // window on the outer wall
+  { const [wx, wz] = P(roomW - 0.02, roomD / 2); L.windows.push({ x: wx, z: wz, rot: OUT, w: Math.min(2.4, roomD - 1.4), h: 1.5, floor: f }); }
+  if (kind === 'hotel') {
+    const bedU = bw + 0.25 + 0.85;
+    put('bed-double', bedU, roomD - 1.1, BACK, true);
+    put('nightstand', bedU + 1.15, roomD - 0.28, BACK); if (bedU - 1.15 > bw + 0.3) put('nightstand', bedU - 1.15, roomD - 0.28, BACK);
+    put('wall-art', bedU, roomD - 0.06, BACK, true);
+    put('desk', roomW - 0.4, 1.4, IN); put('office-chair', roomW - 1.05, 1.4, OUT);
+    put('wardrobe', bw + 0.2 + 0.6, 0.33, FWD);
+    if (!put('tv-stand', bw + 0.2 + 1.2 + 0.25 + 0.8, 0.26, FWD)) put('tv-stand', roomW - 0.26, 2.9, IN);
+    put('armchair', roomW - 0.6, roomD - 0.7, IN); put('lamp-floor', roomW - 0.3, roomD - 0.3, 0);
+    put('rug', bw + (roomW - bw) / 2, roomD / 2 - 0.4, BACK);
+    { const [lx, lz] = P(bw + (roomW - bw) / 2, roomD / 2); L.lights.push({ x: lx, z: lz, floor: f }); }
+    if (rng.chance(0.3)) { const [sx, sz] = P(bedU, roomD - 1.1); spawn(L, 'guest', sx, sz, BACK, f, 'sleep'); } else if (rng.chance(0.25)) { const [sx, sz] = P(roomW - 1.05, 1.4); spawn(L, 'guest', sx, sz, OUT, f, 'type'); }
+  } else {
+    // bedroom at the far end, living room with kitchen along the v = 0 wall, the bathroom by the entrance
+    const bedV0 = Math.max(bv1, roomD - 3.2);
+    { const [ix, iz] = P(roomW / 2 + 1, roomD - 1.5); wallAt(bw, bedV0, roomW, bedV0, 0.3, 0.9, { leaf: { x: ix, z: iz } }); }
+    const bed = roomW >= 6 ? 'bed-double' : 'bed-single'; const bedW = bed === 'bed-double' ? 1.7 : 1.0;
+    put(bed, roomW - 0.3 - bedW / 2, roomD - 1.1, BACK, true); put('nightstand', roomW - 0.3 - bedW - 0.35, roomD - 0.28, BACK);
+    put('wardrobe', bw + 0.7, roomD - 0.33, BACK); put('wall-art', roomW - 0.3 - bedW / 2, roomD - 0.06, BACK, true);
+    put('kitchen-counter', bw + 0.3 + 1.2, 0.33, FWD, true); if (roomW - (bw + 0.3 + 2.4) >= 1.0) put('fridge', bw + 0.3 + 2.4 + 0.5, 0.37, FWD); put('stove', roomW - 0.35, 0.33, FWD);
+    put('sofa', roomW - 0.45, bedV0 - 1.6, IN); put('coffee-table', roomW - 1.6, bedV0 - 1.6, 0); put('tv-stand', bw + 0.25, bedV0 - 1.6, OUT);
+    put('bookshelf', bw + 0.2, bedV0 - 0.3, FWD); put('plant', roomW - 0.4, bedV0 - 0.4, 0); put('rug', bw + (roomW - bw) / 2, bedV0 - 1.5, 0);
+    { const a = P(bw + (roomW - bw) / 2, bedV0 / 2 + 0.4), c = P(bw + (roomW - bw) / 2, (bedV0 + roomD) / 2); L.lights.push({ x: a[0], z: a[1], floor: f }, { x: c[0], z: c[1], floor: f }); }
+    if (rng.chance(0.35)) { const [sx, sz] = P(roomW - 0.45, bedV0 - 1.6); spawn(L, 'resident', sx, sz, IN, f, 'sit'); } else if (rng.chance(0.3)) { const [sx, sz] = P(roomW - 0.3 - bedW / 2, roomD - 1.1); spawn(L, 'resident', sx, sz, BACK, f, 'sleep'); }
+  }
+  void X; void Z;
 }
 
 /** Stairs at (sx, sz) going toward -Z and a corridor of guest rooms upstairs. */

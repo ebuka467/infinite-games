@@ -107,6 +107,26 @@ export function hasUpperInterior(b: PlacedBuilding): boolean {
   const fam = b.type.interior;
   return (fam === 'house' || fam === 'farmhouse' || fam === 'villa' || fam === 'hacienda' || fam === 'inn' || fam === 'cabin') && b.floors >= 2 && (b.hw - 0.4) * 2 >= 9;
 }
+/**
+ * How many storeys of a building are real inside: hotels and apartment blocks get their upper floors (up to four — a
+ * corridor of rooms or flats per floor, reached by the stair core and the lift), two-storey homes their one upper floor,
+ * everything else a ground floor only. The shell leaves these storeys hollow so the interior stairs lead somewhere real.
+ */
+export function interiorFloorCount(b: PlacedBuilding): number {
+  const fam = b.type.interior; if (!fam) return 0;
+  if ((fam === 'hotel' || fam === 'apartment') && (b.type.look === 'commercial' || b.type.look === 'tower') && (b.hw - 0.4) * 2 >= 12 && (b.hd - 0.4) * 2 >= 13) return Math.min(b.floors, 4);
+  return hasUpperInterior(b) ? 2 : 1;
+}
+/** the base height of interior storey `f` above the building origin and its height: the shell's own storey heights */
+export function storeyOf(b: PlacedBuilding, f: number): { y: number; h: number } {
+  const look = b.type.look;
+  if (look === 'commercial') return f === 0 ? { y: 0, h: 4.2 } : { y: 4.2 + (f - 1) * 3.5, h: 3.5 };
+  if (look === 'tower') return f === 0 ? { y: 0, h: 5 } : { y: 5 + (f - 1) * 3.5, h: 3.5 };
+  if (look === 'house') return { y: 0.3 + f * 3.0, h: 3.0 };
+  if (look === 'civic') return { y: 0.9 + f * 4.2, h: 4.2 };
+  if (look === 'special') return { y: 0.4 + f * 3.4, h: 3.4 };
+  return { y: f * 5.5, h: 5.5 };
+}
 /** Solid block for upper floors (single collider). */
 function block(parts: BuildingParts, hw: number, hd: number, y0: number, h: number, color: string) {
   parts.solid.push(wallBox(hw * 2, h, hd * 2, color, 0, y0 + h / 2, 0));
@@ -409,7 +429,8 @@ function genCommercial(b: PlacedBuilding, rng: Rng, pal: Palette, parts: Buildin
   const gfh = 4.2, fh = 3.5; const floors = b.floors; const id = b.type.id; const neon = b.district === 'tokyo-street';
   parts.door = { ...parts.door, halfWidth: 1.1, height: 2.6, color: rng.pick(['#2c3138', '#4a5b6a', '#6b4a2e', '#3a3a3a']) };
   wallsWithDoor(parts, hw, hd, 0, gfh, wall, 1.1, 2.6, 0.4);
-  for (let f = 1; f < floors; f++) block(parts, hw, hd, gfh + (f - 1) * fh, fh, wall);
+  const hollow = interiorFloorCount(b); // hotels and apartment blocks: the storeys with rooms inside are walls, not a solid block
+  for (let f = 1; f < floors; f++) { if (f < hollow) wallsWithDoor(parts, hw, hd, gfh + (f - 1) * fh, fh, wall, 0, 0, 0.4); else block(parts, hw, hd, gfh + (f - 1) * fh, fh, wall); }
   const top = gfh + (floors - 1) * fh;
   // shopfront glazing either side of the door
   const glassW = hw - 1.6; const deco = b.district === 'flamingo-strip';
@@ -530,8 +551,10 @@ function genTower(b: PlacedBuilding, rng: Rng, pal: Palette, parts: BuildingPart
   for (let t = 0; t < tiers; t++) {
     const tierFloors = t === tiers - 1 ? floors - f : Math.round((floors - 1) / tiers);
     const h = tierFloors * fh;
-    parts.solid.push(box(thw * 2, h, thd * 2, glassA, 0, y + h / 2, 0));
-    parts.colliders.push({ x: 0, y: y + h / 2, z: 0, hx: thw, hy: h / 2, hz: thd });
+    // a residential tower keeps its first storeys hollow behind the curtain wall (the flats inside are real); the rest is a block
+    const hollowHere = t === 0 ? Math.min(tierFloors, interiorFloorCount(b) - 1) : 0;
+    for (let k = 0; k < hollowHere; k++) wallsWithDoor(parts, thw, thd, y + k * fh, fh, glassA, 0, 0, 0.4);
+    if (tierFloors > hollowHere) { const bh = h - hollowHere * fh; parts.solid.push(box(thw * 2, bh, thd * 2, glassA, 0, y + hollowHere * fh + bh / 2, 0)); parts.colliders.push({ x: 0, y: y + hollowHere * fh + bh / 2, z: 0, hx: thw, hy: bh / 2, hz: thd }); }
     // curtain wall: a continuous band of glass bays per floor on every face (each bay its own room, lit or not), a spandrel
     // of the tier's colour between the floors, and the vertical mullions
     const warmFace = rng.chance(0.5);

@@ -8,6 +8,7 @@ import { onPackReady, warmPacks } from '../characters/Packs';
 import type { Game, GameSystem } from '../game/Game';
 import type { Interactables, InteractSystem } from '../game/Interact';
 import type { InteriorStreamer } from '../world/InteriorStreamer';
+import { storeyY } from '../world/Interiors';
 import type { VehicleManager } from '../vehicles/VehicleManager';
 import type { SignalSystem } from '../transit/Signals';
 import { InteriorStreamer as IS } from '../world/InteriorStreamer';
@@ -310,7 +311,7 @@ export class NpcManager implements GameSystem {
   }
 
   private anchorSpot(b: PlacedBuilding, layout: ReturnType<InteriorStreamer['layout']>, where: Whereabouts, idx: number): { x: number; y: number; z: number; rot: number } | null {
-    const fy = (floor: number) => b.y + layout.floorY + floor * layout.floorHeight;
+    const fy = (floor: number) => b.y + storeyY(layout, floor);
     const used = new Set(this.npcs.filter((n) => n.anchor?.buildingId === b.id).map((n) => `${n.anchor!.x.toFixed(1)},${n.anchor!.z.toFixed(1)}`));
     const free = (x: number, z: number) => !used.has(`${x.toFixed(1)},${z.toFixed(1)}`);
     const toWorld = (lx: number, lz: number, floor: number, rot: number, dy = 0) => { const [wx, wz] = IS.world(b, lx, lz); return { x: wx, y: fy(floor) + dy, z: wz, rot: rot + b.rot }; };

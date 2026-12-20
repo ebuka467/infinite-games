@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { Game, GameSystem } from './Game';
 import { DEFAULT_BINDINGS, type Action } from '../core/Input';
-import type { InteriorUse, InteriorStreamer } from '../world/InteriorStreamer';
+import { InteriorStreamer, type InteriorUse } from '../world/InteriorStreamer';
 import type { Economy } from './Economy';
 import type { InteractSystem } from './Interact';
 import { Panel } from '../ui/Panel';
@@ -15,6 +15,7 @@ import { clamp } from '../core/Random';
 import { itemById, WARDROBE, type Slot } from '../characters/Wardrobe';
 import { fmtMoney, keyLabel } from '../ui/dom';
 import { frontDoor, type PlacedBuilding } from '../world/CityPlan';
+import { storeyY } from '../world/Interiors';
 import { findStartHome } from './Home';
 import { CATEGORY_LABEL, FOOD, MENUS, RECIPES, cookedItem, edible, missingFor, type Consumable, type FoodCat, type Recipe } from './Food';
 
@@ -33,7 +34,7 @@ export class Activities implements GameSystem {
   occupation: Occupation | null = null;
   busy: Busy | null = null;
   homeId: string | null = null;
-  hotelNight: { buildingId: string; day: number } | null = null;
+  hotelNight: { buildingId: string; day: number; room?: string } | null = null;
   fun = 70; hygiene = 80;
   stats = { meals: 0, nightsSlept: 0, showers: 0, minutesWorked: 0 };
   private offs: (() => void)[] = [];
@@ -77,6 +78,7 @@ export class Activities implements GameSystem {
       case 'sleep': case 'nap': {
         const home = this.isHome(b); const hotel = fam === 'hotel' || fam === 'inn'; const rented = this.hotelNight && this.hotelNight.buildingId === b.id && this.hotelNight.day >= this.game.clock.day - 1;
         if (hotel && !rented) { this.toast('Rent a room at reception first.'); return; }
+        if (hotel && rented && this.hotelNight?.room && u.piece.room && u.piece.room.startsWith('room') && u.piece.room !== `room${this.hotelNight.room}`) { this.toast(`Not your room — yours is ${this.hotelNight.room}, on floor ${this.hotelNight.room[0]}.`); return; }
         const opts: Option[] = [];
         if (home || rented || fam === 'hospital' || fam === 'cabin') opts.push({ action: 'interact', label: 'Sleep until morning', run: () => this.sleep(7, 'sleep') });
         opts.push({ action: 'secondary', label: 'Nap (1 h)', run: () => this.sleep(null, 'nap', 60) });
@@ -153,6 +155,9 @@ export class Activities implements GameSystem {
       case 'phone-booth': this.toast('The payphone is out of order. Use your mobile (P).'); return;
       case 'crate': this.toast(`A crate stamped "${['FRAGILE', 'SUNSET PORT', 'THIS WAY UP', 'ISLAND FRESH'][Math.floor(Math.random() * 4)]}".`); return;
       case 'homework': this.timed('Homework', 'type', 3, 40, () => this.toast('Homework done.'), seatPos, u.rot); return;
+      case 'lift': this.openLift(b, u); return;
+      case 'mailboxes': this.toast(this.isHome(b) ? ['Two flyers and an electricity bill. Progress.', 'Nothing but a pizza menu today.', 'A postcard from someone you do not remember meeting.'][this.game.clock.day % 3] : 'The mailboxes are locked. None of them is yours.'); return;
+      case 'noticeboard': this.toast(['“Residents’ meeting Thursday 19:00 — agenda: the bins. Again.”', '“Lost: grey cat, answers to Biscuit. Reward.”', '“Yoga on the roof, Sundays 9:00. Bring your own mat.”', '“Will whoever keeps leaving a bicycle in the lift hall please stop.”'][this.game.clock.day % 4]); return;
       default: this.toast(`${u.label}`);
     }
   }
@@ -351,6 +356,26 @@ export class Activities implements GameSystem {
     };
     render();
   }
+  /** the lift: pick a floor, doors close, a few seconds, and the player steps out in front of the doors on that floor */
+  openLift(b: PlacedBuilding, u: InteriorUse) {
+    const g = this.game; const interiors = g.getSystem<InteriorStreamer>('interiors'); const L = interiors?.layout(b); if (!L || L.floors < 2) { this.toast('Out of order. The stairs are right there.'); return; }
+    const here = u.piece.floor; const panel = new Panel(g.uiRoot, g.input, b.name, `Lift · floor ${here}`);
+    const names = (f: number) => f === 0 ? (L.family === 'hotel' ? 'Ground floor · Lobby' : 'Ground floor · Entrance') : `Floor ${f}${L.family === 'hotel' ? ` · Rooms ${f}01–${f}${String(L.rooms.filter((r) => r.kind === 'bedroom' && r.floor === f).length).padStart(2, '0')}` : ''}`;
+    const doors = L.furniture.filter((pf) => pf.id === 'lift-doors');
+    panel.list(Array.from({ length: L.floors }, (_, f) => f).map((f) => ({ id: `f${f}`, label: names(f), sub: f === here ? 'You are here' : undefined, disabled: f === here, onPick: () => {
+      const target = doors.find((d) => d.floor === f) ?? u.piece; const dist = 1.1;
+      const [wx, wz] = InteriorStreamer.world(b, target.x + Math.sin(target.rot) * dist, target.z + Math.cos(target.rot) * dist);
+      const y = b.y + storeyY(L, f) + 0.06;
+      g.hud.setFade(true);
+      const heading = target.rot + b.rot + Math.PI;
+      this.timed('Taking the lift', 'idle', 2.2, Math.max(1, Math.abs(f - here)), () => {
+        // the stand-up that follows a timed activity returns the player to where it began — make that the other floor
+        if (this.occupation) { this.occupation.exit.set(wx, y, wz); this.occupation.exitHeading = heading; }
+        g.player.teleport(wx, y, wz, heading); setTimeout(() => g.hud.setFade(false), 250); this.toast(f === 0 ? 'Ground floor.' : `Floor ${f}.`);
+      }, new THREE.Vector3(u.x + Math.sin(u.rot) * 0.9, u.y, u.z + Math.cos(u.rot) * 0.9), u.rot + Math.PI);
+    } })));
+  }
+
   openReception(b: PlacedBuilding, fam: string) {
     const eco = this.economy; const p = this.game.player; const g = this.game;
     const panel = new Panel(g.uiRoot, g.input, b.name, 'Reception');
@@ -363,7 +388,11 @@ export class Activities implements GameSystem {
     if (fam === 'hotel' || fam === 'inn') {
       const price = fam === 'inn' ? 45 : 85;
       panel.text(`Rooms are ${fmtMoney(price)} per night, breakfast included. Check-out at 11:00.`);
-      panel.actions([{ label: `Book a room (${fmtMoney(price)})`, primary: true, onClick: () => { if (eco.pay(price, `${b.name} room`, { allowBank: true })) { this.hotelNight = { buildingId: b.id, day: g.clock.day }; this.toast('Room booked — any bed upstairs is yours tonight.', 'good'); } } }, { label: 'Just looking', onClick: () => undefined }]);
+      panel.actions([{ label: `Book a room (${fmtMoney(price)})`, primary: true, onClick: () => { if (eco.pay(price, `${b.name} room`, { allowBank: true })) {
+        const L = g.getSystem<InteriorStreamer>('interiors')?.layout(b); const rooms = L?.rooms.filter((r) => r.kind === 'bedroom' && r.floor > 0) ?? [];
+        const pick = rooms.length ? rooms[(g.clock.day * 7 + rooms.length) % rooms.length] : null;
+        this.hotelNight = { buildingId: b.id, day: g.clock.day, room: pick?.name.replace(/^Room /, '') };
+        this.toast(pick ? `${pick.name} is yours tonight — floor ${pick.floor}, take the lift or the stairs at the back of the lobby.` : 'Room booked — any bed upstairs is yours tonight.', 'good'); } } }, { label: 'Just looking', onClick: () => undefined }]);
     } else if (fam === 'hospital' || fam === 'clinic') {
       const missing = 100 - p.health; const cost = Math.round(20 + missing * 1.2);
       panel.text(missing < 1 ? 'The receptionist smiles: "You look perfectly healthy."' : `Treatment for your injuries costs ${fmtMoney(cost)}.`);

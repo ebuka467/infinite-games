@@ -396,6 +396,14 @@ function tileSurface(m: THREE.MeshStandardMaterial) {
     diffuseColor.rgb *= mix(1.0, mix(0.72, glaze, grout), fade);`);
 }
 
+/** interior ceilings: a surface facing the floor gets almost no sky light, so it lifts itself by part of its own colour
+ *  (bounce light off the floor) — otherwise every room reads as a dark lid over cream walls */
+function ceilingSurface(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.42;'); };
+  m.customProgramCacheKey = () => 'lv-ceiling-v1';
+  return m;
+}
+
 export const MAT = {
   /** vertex-coloured, faceted — used for terrain, buildings, props, vehicles */
   flat: shared(guardFlat(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 }))),
@@ -421,6 +429,7 @@ export const MAT = {
   massing: shared(guardFlat(massingSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.0 })))),
   /** terrain chunks: smooth shading plus patchy ground grain */
   ground: shared(groundSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.9, metalness: 0.0 }))),
+  ceiling: shared(guardFlat(ceilingSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0.0 })))),
   terrazzo: shared(guardFlat(terrazzoSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.0 })))),
   tile: shared(guardFlat(tileSurface(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.0 })))),
   road: shared(streetSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))),

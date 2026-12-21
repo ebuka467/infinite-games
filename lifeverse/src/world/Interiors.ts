@@ -94,7 +94,8 @@ export function buildInterior(b: PlacedBuilding): InteriorLayout {
     case 'house': case 'farmhouse': case 'cabin': case 'villa': case 'hacienda': homeLayout(L, rng, family); break;
     case 'apartment': if (floors > 1) blockLayout(L, rng, 'apartment'); else apartmentLayout(L, rng); break;
     case 'hotel': if (floors > 1) { blockLayout(L, rng, 'hotel'); break; } civicLayout(L, rng, family); break;
-    case 'shop': case 'pharmacy': case 'pawn': case 'bakery': case 'clothing': case 'furniture': case 'supermarket': case 'dealer': case 'fuel': shopLayout(L, rng, family); break;
+    case 'supermarket': supermarketLayout(L, rng); break;
+    case 'shop': case 'pharmacy': case 'pawn': case 'bakery': case 'clothing': case 'furniture': case 'dealer': case 'fuel': shopLayout(L, rng, family, b.type.id); break;
     case 'cafe': case 'restaurant': case 'ramen': case 'izakaya': case 'club': case 'arcade': case 'inn': venueLayout(L, rng, family); break;
     case 'office': case 'office-tower': case 'studio': case 'tower-control': officeLayout(L, rng, family); break;
     case 'hospital': case 'clinic': case 'school': case 'police': case 'courthouse': case 'capitol': case 'hall': case 'bank': case 'terminal': case 'station': civicLayout(L, rng, family); break;
@@ -336,7 +337,14 @@ function apartmentLayout(L: InteriorLayout, rng: Rng) {
   spawn(L, 'resident', flat.x0 + 2, flat.z1 - 2, 0, 0, 'sit'); spawn(L, 'resident', flat2.x1 - 2, flat2.z0 + 2, Math.PI, 0, 'read');
 }
 
-function shopLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
+/** A place (local coords) is free of walls' door gaps and other furniture; used by the hand-placed shop fittings. */
+function put(L: InteriorLayout, id: string, x: number, z: number, rot: number, roomId: string, floor = 0): boolean {
+  const def = FURNITURE_BY_ID.get(id); if (!def) return false;
+  if (def.solid && collides(L, floor, id, x, z, def.w, def.d, rot)) return false;
+  L.furniture.push({ id, x: +x.toFixed(2), z: +z.toFixed(2), rot, floor, room: roomId }); return true;
+}
+
+function shopLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily, variant = '') {
   const { hw, hd } = L; const backD = Math.min(4, hd * 0.6);
   const sales = room(L, 'sales', 'Shop floor', 'shop', -hw, -hd + backD, hw, hd);
   const back = room(L, 'back', 'Stock room', 'stock', -hw, -hd, hw, -hd + backD);
@@ -346,14 +354,64 @@ function shopLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {
   L.furniture.push({ id: counterId, x: counterX - 0.6, z: counterZ, rot: Math.PI / 2, floor: 0, room: 'sales' });
   L.furniture.push({ id: 'register', x: counterX - 0.6, z: counterZ - 1.0, rot: Math.PI / 2, floor: 0, room: 'sales' });
   spawn(L, 'staff', counterX + 0.5, counterZ, -Math.PI / 2, 0, 'cashier');
-  const wallSet: Set = family === 'pharmacy' ? ['pharmacy-shelf', 'pharmacy-shelf', 'fridge-case', 'pharmacy-shelf'] : family === 'clothing' ? ['clothes-rack', 'clothes-rack', 'mirror', 'clothes-rack', 'mannequin'] : family === 'furniture' ? ['sofa', 'bed-double', 'wardrobe', 'bookshelf', 'dining-table', 'armchair'] : family === 'bakery' ? ['oven-bakery', 'display-case', 'shelf-unit', 'cafe-table'] : family === 'supermarket' ? ['fridge-case', 'fridge-case', 'produce-bin', 'shelf-unit', 'shelf-unit', 'fridge-case'] : family === 'pawn' ? ['shelf-unit', 'guitar-stand', 'tv-stand', 'safe', 'shelf-unit'] : family === 'dealer' ? ['office-desk', 'office-chair', 'plant', 'water-cooler'] : family === 'fuel' ? ['fridge-case', 'shelf-unit', 'coffee-machine', 'vending'] : ['shelf-unit', 'shelf-unit', 'fridge-case', 'shelf-unit', 'mannequin'];
+  const phone = variant === 'phone-shop', street = variant === 'streetwear', tailor = variant === 'tailor';
+  const wallSet: Set = family === 'pharmacy' ? ['pharmacy-shelf', 'pharmacy-shelf', 'fridge-case', 'pharmacy-shelf']
+    : phone ? ['accessory-wall', 'accessory-wall', 'phone-table', 'accessory-wall']
+    : street ? ['shoe-wall', 'shoe-wall', 'clothes-rack', 'mirror', 'shoe-wall']
+    : tailor ? ['fabric-shelf', 'fabric-shelf', 'mirror', 'fabric-shelf', 'mannequin', 'sewing-table']
+    : family === 'clothing' ? ['clothes-rack', 'clothes-rack', 'mirror', 'clothes-rack', 'mannequin']
+    : family === 'furniture' ? ['sofa', 'bookshelf', 'wardrobe', 'bed-double', 'tv-stand', 'armchair']
+    : family === 'pawn' ? ['shelf-unit', 'shelf-unit', 'safe', 'shelf-unit'] : family === 'bakery' ? ['display-case', 'shelf', 'shelf'] : family === 'dealer' ? ['desk', 'office-chair', 'plant'] : ['shelf-unit', 'shelf-unit', 'fridge-case', 'shelf-unit'];
   furnish(L, sales, wallSet, rng, { avoidZ1: true, avoidX1: true, centre: ['cafe-table', 'dining-table'] });
-  if (family === 'supermarket' || (family === 'shop' && hw > 5)) grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'shelf-unit', 3, 3, 0);
-  if (family === 'clothing') grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'clothes-rack', 2, 2, 0);
+  if (family === 'shop' && hw > 5 && !phone) grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'shelf-unit', 3, 3, 0);
+  if (phone) grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, 'phone-table', 2, 2, 0);
+  if (family === 'clothing') grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 3.5, z0: sales.z0 + 2, z1: sales.z1 - 3 }, street ? 'clothes-rack' : tailor ? 'mannequin' : 'clothes-rack', 2, 2, 0);
+  if (family === 'furniture') { // a showroom: real pieces on the floor, each one for sale
+    const show = ['sofa', 'armchair', 'coffee-table', 'dining-table', 'bed-single', 'bookshelf', 'desk', 'wardrobe', 'lamp-floor', 'plant', 'rug', 'tv-stand'];
+    const cols = Math.max(2, Math.floor((hw * 2 - 5) / 3.2)), rows = Math.max(2, Math.floor((hd * 2 - backD - 6) / 3.0)); let k = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const id = show[k++ % show.length]; put(L, id, sales.x0 + 2.2 + i * 3.2, sales.z0 + 2.4 + j * 3.0, (i + j) % 2 ? Math.PI / 2 : 0, 'sales'); }
+  }
   if (family === 'dealer') grid(L, { ...sales, x0: sales.x0 + 1.5, x1: sales.x1 - 4, z0: sales.z0 + 2.5, z1: sales.z1 - 3 }, 'showroom-car', 3, 2, 0);
   furnish(L, back, ['shelf-unit', 'crate', 'crate', 'locker-row', 'barrel'], rng, { avoidZ1: true });
   scatter(L, sales, ['plant', 'wall-art', 'clock', 'vending', 'mannequin', 'side-table'], rng, rng.int(1, 3));
   spawn(L, 'customer', 0, 0, rng.next() * 6.28, 0, 'look-around');
+  if (street || tailor || phone) spawn(L, 'customer', -hw + 2.5, 0.5, rng.next() * 6.28, 0, 'look-around');
+}
+
+/**
+ * A supermarket: produce by the doors, aisles of double-sided gondolas by category down the middle, the dairy and
+ * meat chillers along the back wall with chest freezers in front, three checkouts by the exit, trolleys and baskets
+ * inside the door and a promotion stack at the aisle ends. Staff at every till; a few shoppers in the aisles.
+ */
+function supermarketLayout(L: InteriorLayout, rng: Rng) {
+  const { hw, hd } = L; const backD = Math.min(4, hd * 0.3);
+  const sales = room(L, 'sales', 'Shop floor', 'shop', -hw, -hd + backD, hw, hd);
+  const back = room(L, 'back', 'Stock room', 'stock', -hw, -hd, hw, -hd + backD);
+  wall(L, -hw, -hd + backD, hw, -hd + backD, 0.9);
+  // checkouts by the exit (right of the door), tills facing the aisles
+  const lanes = Math.max(2, Math.min(4, Math.floor((hw - 2) / 2.6)));
+  for (let k = 0; k < lanes; k++) { const x = 2.2 + k * 2.6; if (x + 1.3 > hw - 0.5) break; put(L, 'checkout-lane', x, hd - 2.6, 0, 'sales'); spawn(L, 'staff', x + 0.9, hd - 1.6, Math.PI, 0, 'cashier'); }
+  // trolleys and baskets inside the door, left
+  put(L, 'trolley-bay', -2.4, hd - 2.4, 0, 'sales'); put(L, 'basket-stack', -1.4, hd - 1.2, 0, 'sales');
+  // produce along the left wall
+  const produceN = Math.max(1, Math.floor((hd * 2 - backD - 6) / 2.8));
+  for (let i = 0; i < produceN; i++) put(L, 'produce-bins', -hw + 0.8, hd - 5 - i * 2.8, Math.PI / 2, 'sales');
+  // chillers along the back wall, chest freezers a step in front
+  const chillN = Math.floor((hw * 2 - 1.0) / 2.6);
+  for (let i = 0; i < chillN; i++) put(L, 'chiller-wall', -hw + 1.5 + i * 2.6, sales.z0 + 0.5, 0, 'sales');
+  const frzN = Math.min(4, Math.floor((hw * 2 - 4) / 3.0));
+  for (let i = 0; i < frzN; i++) put(L, 'freezer-chest', -hw + 4 + i * 3.0, sales.z0 + 2.2, 0, 'sales');
+  // aisles: columns of gondolas running front to back, 2.6 m aisles between, categories cycling
+  const cats = ['grocery', 'snacks', 'drinks', 'household', 'grocery', 'health'];
+  const x0 = -hw + 3.6, x1 = hw - 1.8, z0 = sales.z0 + 4.2, z1 = hd - 5.0;
+  const cols = Math.max(1, Math.floor((x1 - x0) / 3.4)), runs = Math.max(1, Math.floor((z1 - z0) / 2.7));
+  for (let i = 0; i < cols; i++) { const x = x0 + 1.0 + i * 3.4; const cat = cats[i % cats.length]; for (let j = 0; j < runs; j++) put(L, `aisle-${cat}`, x, z0 + 1.3 + j * 2.7, Math.PI / 2, 'sales'); }
+  // promotion stacks at the front end of every other aisle
+  for (let i = 0; i < cols; i += 2) put(L, 'promo-stack', x0 + 1.0 + i * 3.4, z1 + 1.0, 0, 'sales');
+  furnish(L, back, ['shelf-unit', 'shelf-unit', 'crate', 'crate', 'locker-row', 'barrel', 'pallet-rack'], rng, { avoidZ1: true });
+  scatter(L, sales, ['wall-art', 'clock', 'vending', 'plant'], rng, 2);
+  for (let i = 0; i < Math.min(4, cols); i++) spawn(L, 'customer', x0 + 2.7 + i * 3.4, z0 + 1 + rng.next() * (z1 - z0 - 2), rng.next() * 6.28, 0, 'look-around');
+  spawn(L, 'customer', -hw + 2.6, hd - 6, Math.PI / 2, 0, 'look-around');
 }
 
 function venueLayout(L: InteriorLayout, rng: Rng, family: InteriorFamily) {

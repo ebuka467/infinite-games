@@ -114,6 +114,9 @@ export const LOCATIONS: Location[] = [
   { id: 'hotel-capital', name: 'Grand Capital Hotel', district: 'capital', x: -300, z: -60, kind: 'venue', building: 'hotel' },
   { id: 'furniture-store', name: 'Hearth & Home Furniture', district: 'capital', x: 660, z: 300, kind: 'shop', building: 'furniture' },
   { id: 'clothing-store', name: 'Thread Avenue Clothing', district: 'capital', x: 660, z: 120, kind: 'shop', building: 'clothing' },
+  { id: 'phone-store', name: 'Bell Mobile', district: 'capital', x: 560, z: 20, kind: 'shop', building: 'phone-shop' },
+  { id: 'streetwear-store', name: 'Yaba Streetwear', district: 'ny-quarter', x: 1400, z: -520, kind: 'shop', building: 'streetwear' },
+  { id: 'tailor-shop', name: 'Balogun Tailors', district: 'sunset-bay', x: -1770, z: 1720, kind: 'shop', building: 'tailor' },
   { id: 'car-dealer', name: 'Meridian Motors', district: 'capital', x: 700, z: -220, kind: 'shop', building: 'dealer' },
   // New York Quarter
   { id: 'skyline-square', name: 'Skyline Square', district: 'ny-quarter', x: 1500, z: -760, kind: 'landmark' },

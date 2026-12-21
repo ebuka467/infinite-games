@@ -162,7 +162,7 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .wheel .opt { position: absolute; width: 140px; left: 50%; top: 50%; margin: -22px 0 0 -70px; text-align: center; }
 
 /* phone */
-.phone { position: absolute; right: 24px; bottom: 24px; width: 320px; height: min(600px, calc(100% - 48px)); background: #0d1222; border: 8px solid #222b40; border-radius: 34px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
+.phone { position: absolute; right: 24px; bottom: 24px; width: 320px; height: min(600px, calc(100% - 48px)); background: var(--ph-bg, #0d1222); border: 8px solid transparent; border-radius: var(--ph-radius, 34px); background-origin: border-box; background-clip: padding-box; box-shadow: 0 0 0 8px var(--ph-frame, #222b40) inset; font-family: var(--ph-font, inherit); color: var(--ph-fg, var(--fg));  box-shadow: 0 20px 60px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
 .phone .pbar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px 4px; font-size: 12px; color: var(--muted); }
 .phone .pbar .sig { font-size: 11px; letter-spacing: 1px; }
 .phone .ptitle { padding: 2px 16px 8px; font-size: 17px; border-bottom: 1px solid var(--border); }
@@ -174,7 +174,19 @@ h2 { font-size: 1.3em; } h3 { font-size: 1.05em; color: var(--accent); text-tran
 .phone .pnav { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
 .phone .pnav button { flex: 1; font-size: 12px; padding: 8px; }
 .phone .pgreet { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-.phone .pmoney { font-size: 22px; font-weight: 900; color: var(--accent); white-space: nowrap; }
+.phone .pmoney { font-size: 22px; font-weight: 900; color: var(--ph-accent, var(--accent)); white-space: nowrap; }
+/* handset frames: the phone body is drawn as a border image/colour via --ph-frame; cases override it */
+.phone { border-color: var(--ph-frame, #222b40); box-shadow: 0 20px 60px rgba(0,0,0,0.6); background-clip: padding-box; }
+.phone[data-model] .muted { color: var(--ph-muted, var(--muted)); }
+.phone .app { background: var(--ph-tile, rgba(255,255,255,0.08)); }
+/* layouts bought with a handset: list rows with labels, or big icons with a four-app dock */
+.phone.layout-list .apps { display: flex; flex-direction: column; gap: 6px; }
+.phone.layout-list .app { flex-direction: row; justify-content: flex-start; min-height: 40px; padding: 6px 12px; border-radius: 10px; font-size: 13px; }
+.phone.layout-list .app i { font-size: 18px; margin-right: 8px; }
+.phone.layout-dock .apps { grid-template-columns: repeat(2, 1fr); grid-auto-rows: minmax(72px, 1fr); }
+.phone.layout-dock .app i { font-size: 30px; }
+.phone .dock { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; padding: 8px; border-radius: 18px; background: rgba(255,255,255,0.08); }
+.phone .dock .app { min-height: 52px; font-size: 0; gap: 0; } .phone .dock .app .lbl { display: none; } .phone .dock .app i { font-size: 24px; }
 .phone .apps { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: minmax(56px, 1fr); gap: 10px; }
 .phone .app { position: relative; min-height: 56px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; gap: 4px; background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--text); padding: 0; }
 .phone .app i { font-style: normal; font-size: 24px; }
@@ -267,3 +279,6 @@ button.small { padding: 4px 9px; font-size: 12px; }
 .hud-speed .vbar span { display: block; height: 100%; background: #6fd3a0; border-radius: 3px; }
 .hud-speed .vbar span.low { background: #ff7a59; }
 .hud-speed .vbar.dmg span { background: #ffb547; }
+
+/* decorate mode: the floating hint under the ghost piece */
+.decor-hint { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 14px; font-size: 13px; pointer-events: none; max-width: 70vw; text-align: center; }

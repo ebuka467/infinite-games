@@ -30,12 +30,44 @@ const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag' | 'radio';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
 
+/** Handsets sold at the phone store: each re-skins the whole phone (colours, corner radius, font) and sets a default app layout. */
+export interface PhoneModel { id: string; name: string; price: number; blurb: string; layout: PhoneLayout; vars: Record<string, string> }
+export type PhoneLayout = 'grid' | 'list' | 'dock';
+export const PHONE_MODELS: PhoneModel[] = [
+  { id: 'bell-basic', name: 'Bell Basic', price: 0, blurb: 'The one you started with. Dark glass, three-wide grid.', layout: 'grid', vars: { '--ph-bg': '#0d1222', '--ph-frame': '#222b40', '--ph-radius': '34px', '--ph-tile': 'rgba(255,255,255,0.08)', '--ph-accent': '#ffd166', '--ph-font': 'inherit' } },
+  { id: 'bell-pro', name: 'Bell Pro', price: 480, blurb: 'Matte black, titanium frame, big icons with a dock.', layout: 'dock', vars: { '--ph-bg': '#07080c', '--ph-frame': '#3a3d44', '--ph-radius': '40px', '--ph-tile': 'rgba(255,255,255,0.1)', '--ph-accent': '#4cc9f0', '--ph-font': 'inherit' } },
+  { id: 'sunrise', name: 'Sunrise S', price: 320, blurb: 'Coral and cream — a warm, friendly list layout.', layout: 'list', vars: { '--ph-bg': '#fff4e6', '--ph-frame': '#ff8a5b', '--ph-radius': '30px', '--ph-tile': 'rgba(255,120,80,0.12)', '--ph-accent': '#e05a2b', '--ph-font': 'inherit', '--ph-fg': '#2b1d16', '--ph-muted': '#8a6b5a' } },
+  { id: 'lagoon', name: 'Lagoon Mini', price: 260, blurb: 'Teal gradient, round tiles, compact grid.', layout: 'grid', vars: { '--ph-bg': 'linear-gradient(170deg,#0e3b43,#0a1f2a)', '--ph-frame': '#1fa68f', '--ph-radius': '44px', '--ph-tile': 'rgba(31,166,143,0.18)', '--ph-accent': '#9ad23a', '--ph-font': 'inherit' } },
+  { id: 'retro-brick', name: 'Retro Brick', price: 90, blurb: 'Grey plastic, green pixel screen, list menu. Indestructible.', layout: 'list', vars: { '--ph-bg': '#1c2a1c', '--ph-frame': '#8e8e86', '--ph-radius': '14px', '--ph-tile': 'rgba(120,255,120,0.1)', '--ph-accent': '#9dff9d', '--ph-font': '"Courier New", monospace', '--ph-fg': '#c8ffc8', '--ph-muted': '#7fbf7f' } },
+  { id: 'aurora', name: 'Aurora Fold', price: 1200, blurb: 'Purple-gold gradient glass, oversized icons, dock. Shows off.', layout: 'dock', vars: { '--ph-bg': 'linear-gradient(160deg,#2a1b4a,#5a2d7a 60%,#b8862b)', '--ph-frame': '#d4af37', '--ph-radius': '38px', '--ph-tile': 'rgba(255,255,255,0.14)', '--ph-accent': '#ffd166', '--ph-font': 'inherit' } }
+];
+export const PHONE_CASES: { id: string; name: string; price: number; frame: string }[] = [
+  { id: 'none', name: 'No case', price: 0, frame: '' }, { id: 'coral', name: 'Coral case', price: 18, frame: '#ff6a3d' }, { id: 'mint', name: 'Mint case', price: 18, frame: '#1fa68f' }, { id: 'gold', name: 'Gold case', price: 45, frame: '#d4af37' },
+  { id: 'ankara', name: 'Ankara print case', price: 30, frame: 'repeating-linear-gradient(45deg,#1d4ed8 0 6px,#f5c02b 6px 12px)' }, { id: 'clear', name: 'Clear case', price: 12, frame: 'rgba(255,255,255,0.35)' }, { id: 'noir', name: 'Noir leather case', price: 38, frame: '#1a1a1e' }
+];
+export interface PhoneStyle { model: string; caseId: string; layout: PhoneLayout }
+
 export class PhoneSystem implements GameSystem {
   readonly name = 'phone';
   private root: HTMLElement | null = null; private screen: HTMLElement | null = null; private title: HTMLElement | null = null; private clockEl: HTMLElement | null = null;
   private app: App = 'home'; private wasBlocked = false; private offs: (() => void)[] = [];
   /** notification inbox (last 40 toasts + system messages) */
   readonly notes: Note[] = []; unread = 0;
+  /** the handset in your pocket, its case and app layout (bought at the phone store) */
+  style: PhoneStyle = { model: 'bell-basic', caseId: 'none', layout: 'grid' }; private handsets = new Set<string>(['bell-basic']);
+  owns(model: string) { return this.handsets.has(model); }
+  own(model: string) { this.handsets.add(model); }
+  setModel(id: string) { const m = PHONE_MODELS.find((q) => q.id === id); if (!m || !this.owns(id)) return; this.style.model = id; this.style.layout = m.layout; this.applyStyle(); }
+  setCase(id: string) { if (PHONE_CASES.some((c) => c.id === id)) { this.style.caseId = id; this.applyStyle(); } }
+  setLayout(l: PhoneLayout) { this.style.layout = l; this.applyStyle(); }
+  /** CSS variables + layout class on the open phone (no-op while it is closed; show() applies them). */
+  private applyStyle() {
+    const r = this.root; if (!r) return; const m = PHONE_MODELS.find((q) => q.id === this.style.model) ?? PHONE_MODELS[0];
+    for (const [k, v] of Object.entries({ '--ph-fg': '', '--ph-muted': '', ...m.vars })) r.style.setProperty(k, v);
+    const c = PHONE_CASES.find((q) => q.id === this.style.caseId); if (c?.frame) r.style.setProperty('--ph-frame', c.frame);
+    r.classList.remove('layout-grid', 'layout-list', 'layout-dock'); r.classList.add(`layout-${this.style.layout}`); r.dataset.model = m.id;
+    if (this.app === 'home' && this.screen) { this.screen.innerHTML = ''; this.renderHome(this.screen); }
+  }
   constructor(readonly game: Game, readonly session: Session) {
     this.offs.push(events.on('ui:toast', ({ text, kind }) => this.note(text, kind ?? 'info')));
     this.offs.push(events.on('phone:spam', ({ text }) => { this.note(`📱 ${text}`, 'info'); events.emit('ui:toast', { text: `New message · ${text.slice(0, 48)}${text.length > 48 ? '…' : ''}`, kind: 'info' }); }));
@@ -57,7 +89,7 @@ export class PhoneSystem implements GameSystem {
     const bar = el('div', { class: 'pbar' }, [this.clockEl, el('span', { class: 'sig' }, ['▂▄▆ 🔋']), el('button', { class: 'small', onclick: () => this.close(), 'aria-label': 'Close phone' }, ['✕'])]);
     this.screen = el('div', { class: 'screen' });
     const nav = el('div', { class: 'pnav' }, [el('button', { onclick: () => this.go('home') }, ['● Home']), el('button', { onclick: () => this.app === 'home' ? this.close() : this.go('home') }, ['◀ Back'])]);
-    this.root = el('div', { class: 'phone ui', role: 'dialog', 'aria-label': 'Phone' }, [bar, el('div', { class: 'ptitle' }, [this.title]), this.screen, nav]);
+    this.root = el('div', { class: 'phone ui', role: 'dialog', 'aria-label': 'Phone' }, [bar, el('div', { class: 'ptitle' }, [this.title]), this.screen, nav]); this.applyStyle();
     g.uiRoot.append(this.root); this.go(app);
   }
   close() { if (!this.root) return; this.root.remove(); this.root = null; this.screen = null; this.game.input.blocked = this.wasBlocked; }
@@ -100,11 +132,14 @@ export class PhoneSystem implements GameSystem {
       ['bag', '🎒', 'Bag', carrying ? String(carrying) : undefined], ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
       ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['radio', '📻', 'Radio'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
     ];
-    s.append(el('div', { class: 'apps' }, apps.map(([id, icon, label, badge]) => el('button', { class: 'app', onclick: () => {
+    const tile = ([id, icon, label, badge]: (typeof apps)[number]) => el('button', { class: 'app', onclick: () => {
       if (id === 'map') { this.close(); g.getSystem<AtlasSystem>('atlas')?.show(); return; }
       if (id === 'settings') { this.close(); g.getSystem<PauseMenu>('menu')?.show('settings'); return; }
       if (id === 'inbox') this.unread = 0; this.go(id);
-    } }, [el('i', {}, [icon]), label, badge ? el('span', { class: 'badge' }, [badge]) : null]))));
+    } }, [el('i', {}, [icon]), el('span', { class: 'lbl' }, [label]), badge ? el('span', { class: 'badge' }, [badge]) : null]);
+    const layout = this.style.layout;
+    if (layout === 'dock') { s.append(el('div', { class: 'apps' }, apps.slice(4).map(tile))); s.append(el('div', { class: 'dock' }, apps.slice(0, 4).map(tile))); }
+    else s.append(el('div', { class: 'apps' }, apps.map(tile)));
     const home = g.hudState.home;
     if (home) s.append(el('button', { class: 'wide', style: 'margin-top:10px', onclick: () => { act?.routeHome(); this.close(); } }, [`⌂ Route home · ${fmtDist(Math.hypot(home.x - g.player.position.x, home.z - g.player.position.z))}`]));
     if (eco && eco.power.balance > 0) s.append(el('button', { class: 'wide', style: 'margin-top:6px', onclick: () => this.go('bank') }, [`⚡ Power bill due: ${fmtMoney(eco.power.balance)}${eco.power.cut ? ' — power cut!' : ''}`]));
@@ -254,6 +289,6 @@ export class PhoneSystem implements GameSystem {
     ]));
   }
 
-  serialize() { return { notes: this.notes.slice(-20) }; }
-  deserialize(d: unknown) { const s = d as { notes?: Note[] } | undefined; if (s?.notes) this.notes.push(...s.notes); }
+  serialize() { return { notes: this.notes.slice(-20), style: this.style, handsets: [...this.handsets] }; }
+  deserialize(d: unknown) { const s = d as { notes?: Note[]; style?: PhoneStyle; handsets?: string[] } | undefined; if (s?.notes) this.notes.push(...s.notes); if (s?.handsets) for (const h of s.handsets) this.handsets.add(h); if (s?.style && PHONE_MODELS.some((m) => m.id === s.style!.model)) this.style = { ...this.style, ...s.style }; }
 }

@@ -73,6 +73,28 @@ export class InteriorStreamer implements GameSystem {
   /* ───────── furniture added after generation (a child's bed, décor deliveries) — persistent ───────── */
   private extras = new Map<string, PlacedFurniture[]>();
   extrasOf(buildingId: string) { return this.extras.get(buildingId) ?? []; }
+  /** Place a piece at an exact local spot (decorate mode has already checked the room and collisions); the interior rebuilds. */
+  placeFurniture(b: PlacedBuilding, piece: PlacedFurniture): PlacedFurniture {
+    const list = this.extras.get(b.id) ?? []; list.push(piece); this.extras.set(b.id, list); this.invalidate(b); return piece;
+  }
+  /** Take an added piece away again (original layout pieces cannot be removed). Returns true when it was one of the extras. */
+  removeFurniture(b: PlacedBuilding, piece: PlacedFurniture): boolean {
+    const list = this.extras.get(b.id); if (!list) return false; const i = list.findIndex((f) => f === piece || (f.id === piece.id && f.x === piece.x && f.z === piece.z && f.floor === piece.floor)); if (i < 0) return false;
+    list.splice(i, 1); this.invalidate(b); return true;
+  }
+  /** Does a piece of `pieceId` at this local pose fit: inside a room of the given floor, clear of other furniture and the door? */
+  fits(b: PlacedBuilding, pieceId: string, x: number, z: number, rot: number, floor: number): { ok: boolean; room: string | null; why?: string } {
+    const def = FURNITURE_BY_ID.get(pieceId); if (!def) return { ok: false, room: null, why: 'unknown piece' }; const L = this.layout(b);
+    const c = Math.cos(rot), s = Math.sin(rot); const hx = Math.abs(c) * def.w / 2 + Math.abs(s) * def.d / 2, hz = Math.abs(s) * def.w / 2 + Math.abs(c) * def.d / 2;
+    const room = L.rooms.find((r) => r.floor === floor && x - hx >= r.x0 - 0.05 && x + hx <= r.x1 + 0.05 && z - hz >= r.z0 - 0.05 && z + hz <= r.z1 + 0.05) ?? null;
+    if (!room) return { ok: false, room: null, why: 'against a wall or outside a room' };
+    if (floor === 0 && Math.abs(x) < 1.4 + hx && z + hz > L.hd - 2.2) return { ok: false, room: room.id, why: 'blocking the front door' };
+    for (const f of L.furniture) { if (f.floor !== floor) continue; const d = FURNITURE_BY_ID.get(f.id); if (!d || (!d.solid && !def.solid)) continue; const fc = Math.cos(f.rot), fs = Math.sin(f.rot); const fhx = Math.abs(fc) * d.w / 2 + Math.abs(fs) * d.d / 2, fhz = Math.abs(fs) * d.w / 2 + Math.abs(fc) * d.d / 2; if (Math.abs(f.x - x) < hx + fhx - 0.02 && Math.abs(f.z - z) < hz + fhz - 0.02) return { ok: false, room: room.id, why: `overlapping the ${d.label.toLowerCase()}` }; }
+    return { ok: true, room: room.id };
+  }
+  private invalidate(b: PlacedBuilding) { this.layouts.delete(b.id); const loaded = this.loaded.get(b.id); if (loaded) { this.unload(loaded); this.loaded.delete(b.id); } }
+  /** The mesh geometry of one piece (decorate mode's ghost). */
+  ghostGeometry(b: PlacedBuilding, pieceId: string) { const L = this.layout(b); const g = this.pieceGeometry(pieceId, L.palette, 0); return g.solid; }
   /** Find a free floor spot for `pieceId` in one of the given room kinds (first kind preferred) and add it. Returns the piece or null. */
   addFurniture(b: PlacedBuilding, pieceId: string, roomKinds: string[], opts: { againstWall?: boolean } = {}): PlacedFurniture | null {
     const def = FURNITURE_BY_ID.get(pieceId); if (!def) return null; const L = this.layout(b);

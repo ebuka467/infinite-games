@@ -19,6 +19,8 @@ export interface CustomizerOptions {
   title: string; appearance: Appearance; name?: string; askName?: boolean;
   /** when set, clothing is restricted to owned items + shop items (purchasable with money) */
   owned?: Set<string>; money?: number; shopSlots?: Slot[] | null; shopMarkup?: number;
+  /** a shop's range: only these items are offered for sale (owned items always show) */
+  stock?: (it: ClothingItem) => boolean;
   onDone: (app: Appearance, name: string, purchases: ClothingItem[]) => void; onCancel?: () => void;
 }
 
@@ -162,7 +164,7 @@ export class Customizer {
     } else {
       const slots: Slot[] = this.opts.shopSlots ?? ['top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'];
       for (const slot of slots) {
-        const items = WARDROBE.filter((i) => i.slot === slot && i.ages.includes(this.app.age === 'toddler' ? 'child' : this.app.age) && (!this.opts.owned || this.opts.owned.has(i.id) || this.cart.has(i.id) || this.opts.shopSlots));
+        const items = WARDROBE.filter((i) => i.slot === slot && i.ages.includes(this.app.age === 'toddler' ? 'child' : this.app.age) && (!this.opts.owned || this.opts.owned.has(i.id) || this.cart.has(i.id) || (this.opts.shopSlots && (!this.opts.stock || this.opts.stock(i)))));
         const current = this.app[slot];
         const grid = el('div', { class: 'grid' });
         if (slot !== 'top' && slot !== 'shoes') grid.append(el('div', { class: `card ${!current ? 'on' : ''}`, role: 'button', tabindex: 0, onclick: () => change(() => { this.app[slot] = undefined; }) }, [el('div', { class: 'swatch', style: 'background:rgba(255,255,255,0.08)' }), 'None']));

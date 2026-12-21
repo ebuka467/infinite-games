@@ -6,6 +6,7 @@ import { Interactables, InteractSystem } from './Interact';
 import { InteriorStreamer } from '../world/InteriorStreamer';
 import { Economy } from './Economy';
 import { Activities } from './Activities';
+import { HomeSystem } from './Home';
 import { NpcManager } from '../npc/NpcManager';
 import { VehicleManager } from '../vehicles/VehicleManager';
 import { TrafficSystem } from '../transit/Traffic';
@@ -32,6 +33,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new InteriorStreamer(game, registry));
   game.addSystem(new InteractSystem(game, registry));
   game.addSystem(new Activities(game));
+  game.addSystem(new HomeSystem(game));
   game.addSystem(new NpcManager(game, registry));
   game.addSystem(new VehicleManager(game, registry));
   game.addSystem(new TrafficSystem(game));

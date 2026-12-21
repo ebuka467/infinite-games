@@ -12,12 +12,15 @@ import { Panel } from '../ui/Panel';
 import { Customizer } from '../ui/Customizer';
 import { events } from '../core/Events';
 import { clamp } from '../core/Random';
-import { itemById, WARDROBE, type Slot } from '../characters/Wardrobe';
+import { itemById, WARDROBE, shopRange, type Slot } from '../characters/Wardrobe';
+import { FURNITURE_BY_ID } from '../world/Furniture';
+import { FURNITURE_CATALOGUE, CATALOGUE_BY_ID, type HomeSystem } from './Home';
+import { PHONE_MODELS, PHONE_CASES, type PhoneSystem } from '../ui/Phone';
 import { fmtMoney, keyLabel } from '../ui/dom';
 import { frontDoor, type PlacedBuilding } from '../world/CityPlan';
 import { storeyY } from '../world/Interiors';
 import { findStartHome } from './Home';
-import { CATEGORY_LABEL, FOOD, MENUS, RECIPES, cookedItem, edible, missingFor, type Consumable, type FoodCat, type Recipe } from './Food';
+import { AISLES, CATEGORY_LABEL, FOOD, MENUS, RECIPES, cookedItem, edible, missingFor, type Consumable, type FoodCat, type Recipe } from './Food';
 
 interface Option { action: Action; label: string; run: () => void }
 /** furniture actions that double as work points (see Jobs.ts) */
@@ -74,6 +77,8 @@ export class Activities implements GameSystem {
   private useIgnoringJobs(u: InteriorUse) {
     const b = u.building; const fam = b.type.interior ?? 'shop'; const eco = this.economy; const p = this.game.player;
     const seatPos = new THREE.Vector3(u.x, u.y, u.z);
+    // in a furniture store every showroom piece is for sale rather than for sitting on
+    if (fam === 'furniture' && CATALOGUE_BY_ID.has(u.furnitureId) && u.action !== 'shop-counter' && u.action !== 'register') { this.openFurnitureShop(b, u.furnitureId); return; }
     switch (u.action) {
       case 'sleep': case 'nap': {
         const home = this.isHome(b); const hotel = fam === 'hotel' || fam === 'inn'; const rented = this.hotelNight && this.hotelNight.buildingId === b.id && this.hotelNight.day >= this.game.clock.day - 1;
@@ -125,13 +130,20 @@ export class Activities implements GameSystem {
       case 'pray': this.timed('A quiet moment', 'pray', 3, 10, () => { this.fun = clamp(this.fun + 6, 0, 100); }, this.frontOf(u, 1.0), u.rot + Math.PI); return;
       case 'vending': case 'coffee-machine': this.openMenu(b, u.action === 'vending' ? 'vending' : 'office', {}); return;
       case 'shop-counter': case 'register': case 'pawn-counter': case 'bar': {
-        if (fam === 'clothing') { this.openWardrobe(true); return; }
+        if (fam === 'clothing') { this.openWardrobe(true, 'wardrobe', b); return; }
         if (fam === 'furniture') { this.openFurnitureShop(b); return; }
+        if (b.type.id === 'phone-shop') { this.openPhoneShop(b); return; }
         if (fam === 'dealer') { const v = this.game.getSystem<GameSystem & { openDealer?: (b: PlacedBuilding) => void }>('vehicles'); if (v?.openDealer) v.openDealer(b); else this.toast('The showroom opens soon.'); return; }
         if (b.type.id === 'gunshop') { const w = this.game.getSystem<GameSystem & { openGunshop?: (b: PlacedBuilding) => void }>('weapons'); if (w?.openGunshop) w.openGunshop(b); else this.toast('The counter is closed.'); return; }
         if (fam === 'pawn') { this.openPawn(b); return; }
         this.openMenu(b, fam, {}); return;
       }
+      case 'browse-grocery': case 'browse-produce': case 'browse-chilled': case 'browse-frozen': case 'browse-snacks': case 'browse-drinks': case 'browse-household': case 'browse-health':
+        this.openMenu(b, fam === 'supermarket' ? 'supermarket' : fam, { aisle: u.action.slice(7) }); return;
+      case 'phone-shop': this.openPhoneShop(b); return;
+      case 'buy-furniture': this.openFurnitureShop(b, u.furnitureId); return;
+      case 'browse-shoes': this.openWardrobe(true, 'wardrobe', b, ['shoes']); return;
+      case 'browse-fabric': this.openWardrobe(true, 'wardrobe', b); return;
       case 'bank-teller': case 'atm': this.openBank(u.action === 'atm'); return;
       case 'reception': case 'hotel-desk': this.openReception(b, fam); return;
       case 'exam-bed': {
@@ -211,13 +223,14 @@ export class Activities implements GameSystem {
     if (c.hunger && c.hunger >= 40) this.stats.meals++;
     events.emit('player:activity', { activity: `consume:${c.id}`, minutes: 0 });
   }
-  openMenu(b: PlacedBuilding, fam: string, o: { seat?: { pos: THREE.Vector3; rot: number } }) {
-    const eco = this.economy; const ids = MENUS[fam] ?? MENUS.shop; const items = ids.map((i) => FOOD[i]).filter(Boolean);
+  openMenu(b: PlacedBuilding, fam: string, o: { seat?: { pos: THREE.Vector3; rot: number }; aisle?: string }) {
+    const eco = this.economy; const base = MENUS[fam] ?? MENUS.shop; const aisle = o.aisle ? AISLES[o.aisle] : null; const ids = aisle ? aisle.filter((i) => base.includes(i) || fam === 'supermarket') : base; const items = ids.map((i) => FOOD[i]).filter(Boolean);
     const eatIn = !!o.seat || ['cafe', 'restaurant', 'ramen', 'izakaya', 'club', 'inn', 'bar'].includes(fam);
     const isBar = ['club', 'inn', 'izakaya'].includes(fam);
     // bars keep a small grocery counter behind the taps — handy when the shops are shut
     const counter = isBar ? ['bread', 'eggs', 'milk', 'rice', 'noodles', 'tomatoes', 'onions', 'chips', 'chocolate', 'water', 'painkillers', 'rehydration'].map((i) => FOOD[i]) : [];
-    const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `${eatIn ? 'Menu' : 'Shop'} · Cash ${fmtMoney(eco.money)}`);
+    const aisleLabel = o.aisle ? ` · ${o.aisle[0].toUpperCase()}${o.aisle.slice(1)} aisle` : '';
+    const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `${eatIn ? 'Menu' : 'Shop'}${aisleLabel} · Cash ${fmtMoney(eco.money)}`);
     const order = (cats: FoodCat[], list: Consumable[], toGo: boolean) => {
       for (const cat of cats) {
         const group = list.filter((c) => c.cat === cat); if (!group.length) continue;
@@ -232,8 +245,8 @@ export class Activities implements GameSystem {
       }
     };
     const render = () => {
-      panel.clearBody().setTitle(b.name, `${eatIn ? 'Menu' : 'Shop'} · Cash ${fmtMoney(eco.money)}`);
-      order(['ready', 'drink', 'raw', 'med', 'misc'], items, false);
+      panel.clearBody().setTitle(b.name, `${eatIn ? 'Menu' : 'Shop'}${aisleLabel} · Cash ${fmtMoney(eco.money)}`);
+      order(['ready', 'drink', 'raw', 'med', 'misc', 'home'], items, false);
       if (counter.length) order(['raw', 'ready', 'drink', 'med'], counter, true);
       const groceries = items.some((c) => c.raw) || counter.length > 0;
       panel.text(eatIn ? `Pick something and it is served right away.${groceries ? ' Groceries go in your bag.' : ''}` : `Items go to your bag — press ${keyLabel(this.game.input.bindings.inventory?.[0] ?? 'KeyI')} (or open Bag on the phone) to eat them wherever you are.${groceries ? ' Groceries are raw: cook them at the stove at home and choose a recipe.' : ''}`, 'muted');
@@ -308,24 +321,61 @@ export class Activities implements GameSystem {
     };
     render();
   }
-  openWardrobe(shop: boolean, mode: 'wardrobe' | 'mirror' = 'wardrobe') {
+  openWardrobe(shop: boolean, mode: 'wardrobe' | 'mirror' = 'wardrobe', b?: PlacedBuilding, onlySlots?: Slot[]) {
     const eco = this.economy; const g = this.game; g.input.blocked = true;
-    const slots: Slot[] = ['top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'];
+    const slots: Slot[] = onlySlots ?? ['top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'];
+    const range = shop && b ? shopRange(b) : null;
     const c = new Customizer(g.uiRoot, {
-      title: shop ? 'Boutique' : mode === 'mirror' ? 'Mirror' : 'Wardrobe', appearance: structuredClone(g.player.model.appearance), owned: eco.owned, money: eco.money, shopSlots: shop ? slots : null, shopMarkup: 1,
+      title: shop ? (b ? `${b.name} · ${range?.label ?? 'Clothing'}` : 'Boutique') : mode === 'mirror' ? 'Mirror' : 'Wardrobe', appearance: structuredClone(g.player.model.appearance), owned: eco.owned, money: eco.money, shopSlots: shop ? slots : null, shopMarkup: range?.markup ?? 1,
+      stock: range ? (it) => range.stock(it) : undefined,
       onDone: (app, _name, purchases) => {
-        const total = purchases.reduce((s, it) => s + it.price, 0);
+        const total = purchases.reduce((s, it) => s + Math.round(it.price * (range?.markup ?? 1)), 0);
         if (total > 0 && !eco.pay(total, `Clothes (${purchases.length})`)) return;
         for (const it of purchases) eco.owned.add(it.id);
-        if (purchases.length) events.emit('shop:purchased', { shopId: 'boutique', items: purchases.map((i) => i.id), total });
+        if (purchases.length) events.emit('shop:purchased', { shopId: b?.id ?? 'boutique', items: purchases.map((i) => i.id), total });
         g.player.setAppearance(app); c.dispose(); g.input.blocked = false;
       },
       onCancel: () => { c.dispose(); g.input.blocked = false; }
     });
   }
-  openFurnitureShop(b: PlacedBuilding) {
-    const eco = this.economy; const items = [['plant', 'Potted plant', 35], ['lamp', 'Floor lamp', 60], ['rug', 'Woven rug', 80], ['bookshelf', 'Bookshelf', 140], ['piano', 'Upright piano', 900], ['tv', 'Bigger TV', 420]] as const;
-    new Panel(this.game.uiRoot, this.game.input, b.name, `Home décor · Cash ${fmtMoney(eco.money)}`).list(items.map(([id, label, price]) => ({ id, label, price, sub: 'Delivered to your home', onPick: () => { if (!eco.pay(price, label)) return 'keep'; events.emit('shop:purchased', { shopId: b.id, items: [id], total: price }); const home = this.homeId ? this.game.plan.buildings.find((x) => x.id === this.homeId) : null; const piece: Record<string, [string, string[]]> = { plant: ['plant', ['living', 'hall', 'kitchen', 'bedroom']], lamp: ['lamp-floor', ['living', 'bedroom', 'hall']], rug: ['rug', ['living', 'bedroom']], bookshelf: ['bookshelf', ['living', 'study', 'bedroom', 'hall']], piano: ['piano', ['living', 'hall']], tv: ['tv-stand', ['living', 'bedroom']] }; const placed = home ? this.game.getSystem<InteriorStreamer>('interiors')?.addFurniture(home, piece[id][0], piece[id][1]) : null; if (placed) this.toast(`${label} delivered — it's in the ${placed.room === 'living' ? 'living room' : placed.room}.`, 'good'); else { eco.addItem(`decor:${id}`, 1); this.toast(`${label} delivered, but there's no room for it yet — it's in storage.`, 'info'); } } })), eco.money);
+  /** The furniture store: every showroom piece (or the one you are standing at) is for sale; purchases go to your home stash to be placed in decorate mode. */
+  openFurnitureShop(b: PlacedBuilding, pieceId?: string) {
+    const eco = this.economy; const home = this.game.getSystem<HomeSystem>('home');
+    const items = (pieceId ? FURNITURE_CATALOGUE.filter((c) => c.id === pieceId) : FURNITURE_CATALOGUE); const list = items.length ? items : FURNITURE_CATALOGUE;
+    const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `Furniture · Cash ${fmtMoney(eco.money)}`);
+    const render = () => {
+      panel.clearBody().setTitle(b.name, `Furniture · Cash ${fmtMoney(eco.money)}`);
+      panel.text(pieceId ? 'This piece is for sale — it is delivered to your home stash.' : 'Everything on the floor is for sale. Pieces are delivered to your home: use the front door’s “Decorate” to place them.', 'muted');
+      for (const room of ['living', 'bedroom', 'kitchen', 'study', 'décor'] as const) {
+        const group = list.filter((c) => c.room === room); if (!group.length) continue;
+        if (!pieceId) panel.text(room[0].toUpperCase() + room.slice(1), 'muted');
+        panel.list(group.map((c) => ({ id: c.id, label: c.label, price: c.price, sub: `${FURNITURE_BY_ID.get(c.id)?.w.toFixed(1)} × ${FURNITURE_BY_ID.get(c.id)?.d.toFixed(1)} m · you own ${home?.stashCount(c.id) ?? 0} unplaced`, onPick: () => {
+          if (!eco.pay(c.price, c.label)) return 'keep';
+          home?.addToStash(c.id); events.emit('shop:purchased', { shopId: b.id, items: [`furniture:${c.id}`], total: c.price });
+          this.toast(`${c.label} delivered to your home — place it with Decorate at your front door.`, 'good'); render(); return 'keep';
+        } })), eco.money);
+      }
+    };
+    render();
+  }
+  /** The phone store: handsets (themes), cases (colours) and app layouts for your phone. */
+  openPhoneShop(b: PlacedBuilding) {
+    const eco = this.economy; const phone = this.game.getSystem<PhoneSystem>('phone'); if (!phone) { this.toast('The phone counter is closed.'); return; }
+    const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `Phones & accessories · Cash ${fmtMoney(eco.money)}`);
+    const render = () => {
+      panel.clearBody().setTitle(b.name, `Phones & accessories · Cash ${fmtMoney(eco.money)}`);
+      panel.text('A new handset changes your whole phone — colours, shape and how the apps are laid out. Cases re-colour the one you have.', 'muted');
+      panel.text('Handsets', 'muted');
+      panel.list(PHONE_MODELS.map((m) => ({ id: m.id, label: m.name, price: phone.owns(m.id) ? undefined : m.price, sub: `${m.blurb}${phone.style.model === m.id ? ' · in your pocket' : phone.owns(m.id) ? ' · owned' : ''}`, onPick: () => {
+        if (!phone.owns(m.id)) { if (!eco.pay(m.price, m.name)) return 'keep'; phone.own(m.id); events.emit('shop:purchased', { shopId: b.id, items: [`phone:${m.id}`], total: m.price }); }
+        phone.setModel(m.id); this.toast(`${m.name} set up — your apps moved to its ${m.layout} layout.`, 'good'); render(); return 'keep';
+      } })), eco.money);
+      panel.text('Cases', 'muted');
+      panel.list(PHONE_CASES.map((c) => ({ id: c.id, label: c.name, price: c.price, sub: phone.style.caseId === c.id ? 'fitted' : 'Snap-on case', onPick: () => { if (!eco.pay(c.price, c.name)) return 'keep'; phone.setCase(c.id); render(); return 'keep'; } })), eco.money);
+      panel.text('Layouts', 'muted');
+      panel.list((['grid', 'list', 'dock'] as const).map((l) => ({ id: l, label: l === 'grid' ? 'Classic grid' : l === 'list' ? 'List with labels' : 'Big icons + dock', sub: phone.style.layout === l ? 'current' : 'Free with any handset', onPick: () => { phone.setLayout(l); render(); return 'keep'; } })));
+    };
+    render();
   }
   openPawn(b: PlacedBuilding) {
     const eco = this.economy; const panel = new Panel(this.game.uiRoot, this.game.input, b.name, `Pawn & trade · Cash ${fmtMoney(eco.money)}`);

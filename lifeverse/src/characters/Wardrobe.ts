@@ -86,6 +86,16 @@ const DESIGNS: Design[] = [
   { key: 'kaftan', name: 'Senator Kaftan', slot: 'top', base: 150, props: { sleeves: 'long', length: 'long' }, colorways: TRAD, tags: ['smart', 'formal', 'trad', 'masc'], ages: GROWN },
   { key: 'agbada', name: 'Agbada', slot: 'top', base: 320, props: { sleeves: 'long', length: 'long' }, colorways: TRAD.slice(0, 6), tags: ['formal', 'trad', 'masc'], ages: GROWN },
   { key: 'lasmavest', name: 'LASTMA Vest', slot: 'top', base: 0, props: { sleeves: 'none', open: true }, colorways: [CW('Traffic', '#f2e14c', '#7a1e2e')], tags: ['work', 'uniform'], ages: GROWN },
+  // more tops — the shops' own ranges
+  { key: 'henley', name: 'Harbour Henley', slot: 'top', base: 26, props: { sleeves: 'long' }, colorways: [CASUAL[3], CASUAL[6], CASUAL[13], CASUAL[14], CW('Oat', '#d9cdb4', '#b8ab90'), CW('Rust', '#b5542b', '#8f4222')], tags: ['casual', 'smart'] },
+  { key: 'vneck', name: 'Lagoon V-Neck', slot: 'top', base: 20, props: { sleeves: 'short' }, colorways: CASUAL.slice(0, 12), tags: ['casual', 'summer'] },
+  { key: 'cardigan', name: 'Hilltop Cardigan', slot: 'top', base: 58, props: { sleeves: 'long', open: true }, colorways: [CW('Camel', '#c19a6b', '#9a7a52'), CW('Grey', '#8a8d93', '#6a6d72'), CW('Forest', '#1f4d3a', '#153527'), CW('Rose', '#e5989b', '#c47a7d'), CW('Navy', '#1f3a5f', '#162a45')], tags: ['smart', 'warm'] },
+  { key: 'bomber', name: 'Yaba Bomber', slot: 'top', base: 95, props: { sleeves: 'long' }, colorways: [CW('Olive', '#5a6b3b', '#3f4c29'), CW('Black', '#1d1d20', '#0f0f11'), CW('Wine', '#6b1f2a', '#4a151d'), CW('Sky', '#9ecbf0', '#6fa6d6'), CW('Orange', '#ff7a1a', '#cc5f12')], tags: ['street', 'casual'] },
+  { key: 'denimjacket', name: 'Quarter Denim Jacket', slot: 'top', base: 85, props: { sleeves: 'long', open: true, collar: true }, colorways: DENIM, tags: ['street', 'casual'] },
+  { key: 'kente', name: 'Kente Shirt', slot: 'top', base: 75, props: { sleeves: 'short', pattern: 'kente' }, colorways: [CW('Gold Green', '#f5c02b', '#0f7a4a'), CW('Red Black', '#c1121f', '#1d1d20'), CW('Royal Gold', '#1d4ed8', '#d4af37')], tags: ['smart', 'trad'] },
+  { key: 'adire', name: 'Adire Tunic', slot: 'top', base: 65, props: { sleeves: 'short', pattern: 'adire' }, colorways: [CW('Indigo', '#2f3a6d', '#f6f6f3'), CW('Deep Indigo', '#1b2550', '#9ecbf0'), CW('Black White', '#1d1d20', '#f6f6f3')], tags: ['casual', 'smart', 'trad'] },
+  { key: 'croptee', name: 'Strip Crop Tee', slot: 'top', base: 22, props: { sleeves: 'short' }, colorways: [CASUAL[1], CASUAL[4], CASUAL[10], CASUAL[13], CASUAL[14]], tags: ['street', 'summer'], ages: ['teen', 'adult'] },
+  { key: 'oversized', name: 'Oversized Hoodie', slot: 'top', base: 70, props: { sleeves: 'long', hood: true }, colorways: [CW('Stone', '#b8b2a7', '#938d82'), CW('Black', '#1d1d20', '#0f0f11'), CW('Lilac', '#b8a1d9', '#9780b8'), CW('Sage', '#86b86a', '#699452')], tags: ['street', 'casual', 'warm'] },
   // bottoms
   { key: 'jeans', name: 'Quarter Jeans', slot: 'bottom', base: 55, props: { length: 'long', belt: true }, colorways: DENIM, tags: ['casual'] },
   { key: 'chinos', name: 'Capital Chinos', slot: 'bottom', base: 60, props: { length: 'long', belt: true }, colorways: [CW('Khaki', '#c3b091', '#9c8c70'), CW('Navy', '#264653', '#1b333c'), CW('Stone', '#a9a192', '#857e70'), CW('Olive', '#6b7a4b', '#525d39'), CW('Burgundy', '#6e2a3b', '#4c1d29')], tags: ['smart', 'work'] },
@@ -102,6 +112,12 @@ const DESIGNS: Design[] = [
   { key: 'schoolpants', name: 'Capital School Trousers', slot: 'bottom', base: 35, props: { length: 'long' }, colorways: [CW('Grey', '#5b5e66', '#44474d')], tags: ['uniform', 'school'], ages: ['child', 'teen'] },
   { key: 'scrubpants', name: 'Hospital Scrub Trousers', slot: 'bottom', base: 30, props: { length: 'long' }, colorways: [CW('Teal', '#2a9d8f', '#1f776d'), CW('Navy', '#264653', '#1b333c'), CW('Wine', '#7b2d3b', '#5a1f2a')], tags: ['work', 'uniform'], ages: GROWN },
   { key: 'leggings', name: 'Hilltop Leggings', slot: 'bottom', base: 36, props: { length: 'long' }, colorways: [CW('Black', '#1d1d20', '#0f0f11'), CW('Plum', '#6d3b6e', '#4e2a4f'), CW('Teal', '#2a9d8f', '#1f776d')], tags: ['sport'] },
+  { key: 'maxiskirt', name: 'Lagoon Maxi Skirt', slot: 'bottom', base: 55, props: { length: 'skirt' }, colorways: [...ANKARA.slice(2, 6), CW('Terracotta', '#c9704e', '#a85536'), CW('Olive', '#6b7a4b', '#525d39')], tags: ['casual', 'smart', 'summer'], ages: GROWN },
+  { key: 'pleated', name: 'Capital Pleated Skirt', slot: 'bottom', base: 62, props: { length: 'skirt' }, colorways: [...FORMAL.slice(0, 4), CW('Camel', '#c19a6b', '#9a7a52'), CW('Rose', '#e5989b', '#c47a7d')], tags: ['smart', 'formal'], ages: GROWN },
+  { key: 'denimshorts', name: 'Quarter Denim Shorts', slot: 'bottom', base: 38, props: { length: 'shorts' }, colorways: DENIM, tags: ['casual', 'street', 'summer'] },
+  { key: 'palazzo', name: 'Palazzo Trousers', slot: 'bottom', base: 68, props: { length: 'long' }, colorways: [...ANKARA.slice(0, 4), CW('Cream', '#efe9dc', '#d9d1c0'), CW('Black', '#1d1d20', '#0f0f11')], tags: ['smart', 'trad', 'summer'], ages: GROWN },
+  { key: 'sokoto', name: 'Sokoto Trousers', slot: 'bottom', base: 60, props: { length: 'long' }, colorways: TRAD, tags: ['smart', 'formal', 'trad'], ages: GROWN },
+  { key: 'cargopants', name: 'Yaba Cargo Pants', slot: 'bottom', base: 58, props: { length: 'long', belt: true }, colorways: [CW('Khaki', '#c3b091', '#9c8c70'), CW('Olive', '#6b7a4b', '#525d39'), CW('Black', '#262830', '#17181e'), CW('Stone', '#b8b2a7', '#938d82')], tags: ['street', 'casual'] },
   // shoes
   { key: 'sneakers', name: 'Boardwalk Sneakers', slot: 'shoes', base: 70, props: {}, colorways: SHOES, tags: ['casual', 'sport'] },
   { key: 'runners', name: 'Metro Runners', slot: 'shoes', base: 95, props: {}, colorways: [CW('Volt', '#c8f542', '#1d1d20'), CW('Coral', '#ff6b6b', '#f4f4f2'), CW('Ice', '#dff3ff', '#7fb3d5')], tags: ['sport'] },
@@ -114,7 +130,13 @@ const DESIGNS: Design[] = [
   { key: 'schoolshoes', name: 'School Shoes', slot: 'shoes', base: 40, props: {}, colorways: [CW('Black', '#1d1d20', '#0f0f11')], tags: ['uniform', 'school'], ages: ['child', 'teen'] },
   { key: 'slippers', name: 'Home Slippers', slot: 'shoes', base: 15, props: {}, colorways: [CW('Grey', '#9a9a9a', '#7a7a7a'), CW('Pink', '#f4a7b9', '#d98aa0'), CW('Blue', '#7fb3d5', '#5d93b5')], tags: ['home'] },
   { key: 'slides', name: 'Palm Slides', slot: 'shoes', base: 12, props: {}, colorways: [CW('Black', '#1d1d20', '#0f0f11'), CW('White', '#f6f6f3', '#dcdcd8'), CW('Blue', '#2a6fdb', '#1e4fa0'), CW('Red', '#e01b2b', '#a8131f'), CW('Green', '#0f9d58', '#0b7a44')], tags: ['casual', 'summer', 'home'] },
+  { key: 'loafers', name: 'Island Loafers', slot: 'shoes', base: 110, props: {}, colorways: [CW('Tan', '#b5884d', '#8c6837'), CW('Oxblood', '#5a1f24', '#3d1418'), CW('Black', '#1d1d20', '#0f0f11'), CW('Navy', '#2b3a67', '#1e2a4d')], tags: ['smart', 'formal'], ages: GROWN },
+  { key: 'chelsea', name: 'Quarter Chelsea Boots', slot: 'shoes', base: 140, props: { boots: true }, colorways: [CW('Black', '#1d1d20', '#0f0f11'), CW('Brown', '#5a3a26', '#3f281a'), CW('Suede', '#a67c52', '#86633f')], tags: ['smart', 'street'], ages: GROWN },
+  { key: 'hightops', name: 'Strip High-Tops', slot: 'shoes', base: 105, props: { boots: true }, colorways: [CW('White/Red', '#f4f4f2', '#d8333a'), CW('Black/Volt', '#1d1d20', '#c8f542'), CW('Royal', '#1d4ed8', '#f4f4f2'), CW('Pink', '#ff3d8f', '#f4f4f2')], tags: ['street', 'sport'] },
+  { key: 'wedges', name: 'Gala Wedges', slot: 'shoes', base: 95, props: { heels: true }, colorways: [CW('Tan', '#b5884d', '#8c6837'), CW('Black', '#1d1d20', '#0f0f11'), CW('Coral', '#ff6a3d', '#c9502b')], tags: ['smart', 'summer'], ages: GROWN },
+  { key: 'flipflops', name: 'Beach Flip-Flops', slot: 'shoes', base: 8, props: {}, colorways: CASUAL.slice(0, 8), tags: ['summer', 'casual'] },
   // hats
+  { key: 'bucket', name: 'Bay Bucket Hat', slot: 'hat', base: 26, props: { hatShape: 'straw' }, colorways: [CASUAL[0], CASUAL[3], CASUAL[13], CASUAL[14], CW('Stone', '#b8b2a7', '#938d82')], tags: ['street', 'summer'] },
   { key: 'cap', name: 'Bay Cap', slot: 'hat', base: 22, props: { hatShape: 'cap' }, colorways: [...CASUAL.slice(0, 10), CASUAL[14], CASUAL[18], CASUAL[21]], tags: ['casual', 'sport'] },
   { key: 'beanie', name: 'Pine Beanie', slot: 'hat', base: 20, props: { hatShape: 'beanie' }, colorways: CASUAL.slice(2, 10), tags: ['casual', 'warm'] },
   { key: 'fedora', name: 'Quarter Fedora', slot: 'hat', base: 75, props: { hatShape: 'fedora' }, colorways: [CW('Black', '#1d1d20', '#0f0f11'), CW('Grey', '#6b6f75', '#4d5156'), CW('Camel', '#c19a6b', '#9c7a52')], tags: ['formal', 'smart'], ages: GROWN },
@@ -166,3 +188,16 @@ export const WARDROBE_BY_ID = new Map(WARDROBE.map((i) => [i.id, i]));
 export const itemById = (id: string | undefined | null): ClothingItem | undefined => (id ? WARDROBE_BY_ID.get(id) : undefined);
 export const itemsForSlot = (slot: Slot, age?: ClothingItem['ages'][number]) => WARDROBE.filter((i) => i.slot === slot && (!age || i.ages.includes(age)));
 export const DESIGN_COUNT = DESIGNS.length;
+
+/** What a particular clothes shop stocks (its range), from the building type: the department store carries everything, the others their own look. */
+export interface ShopRange { label: string; markup: number; stock: (it: ClothingItem) => boolean }
+export function shopRange(b: { type: { id: string }; name: string; seed?: number }): ShopRange {
+  const has = (it: ClothingItem, ...tags: string[]) => tags.some((t) => it.tags.includes(t));
+  const civilian = (it: ClothingItem) => !has(it, 'uniform', 'police');
+  switch (b.type.id) {
+    case 'streetwear': return { label: 'Streetwear', markup: 1.1, stock: (it) => civilian(it) && (has(it, 'street', 'sport') || (has(it, 'casual') && (it.slot === 'shoes' || it.slot === 'hat' || it.slot === 'accessory'))) };
+    case 'tailor': return { label: 'Tailor & fabrics', markup: 0.9, stock: (it) => civilian(it) && (has(it, 'trad') || it.design === 'gele' || it.design === 'fila' || it.design === 'kufi' || it.design === 'beads' || it.design === 'headscarf') };
+    case 'clothing': return { label: 'Department store', markup: 1, stock: civilian };
+    default: return { label: 'Boutique', markup: 1.2, stock: (it) => civilian(it) && has(it, 'smart', 'formal') };
+  }
+}

@@ -50,7 +50,9 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
   const p = new THREE.Vector3(), n = new THREE.Vector3(); const skinC = new THREE.Color(app.skin);
   const headK = hp.w / 0.205; const R = 0.0215 * m.eyeSize * headK;
   const shape = app.eyeShape ?? 'almond';
-  const openU = shape === 'wide' ? 0.66 : shape === 'narrow' ? 0.44 : 0.55, openL = shape === 'wide' ? 0.5 : shape === 'narrow' ? 0.36 : 0.42, tilt = shape === 'almond' ? 0.1 : 0.03;
+  // lid openings (upper / lower, in eye radii) and the outer-corner tilt per eye shape
+  const EYE: Record<string, [number, number, number]> = { wide: [0.66, 0.5, 0.03], narrow: [0.44, 0.36, 0.03], almond: [0.55, 0.42, 0.1], round: [0.7, 0.56, 0.0], hooded: [0.46, 0.4, 0.06], upturned: [0.55, 0.42, 0.22], downturned: [0.56, 0.42, -0.1] };
+  const [openU, openL, tilt] = EYE[shape] ?? EYE.almond; const hooded = shape === 'hooded'; const lashes = !!app.lashes;
   const frames: { c: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; fwd: THREE.Vector3; s: number }[] = [];
   for (const s of [1, -1]) {
     const th = s * EYE_TH; skull(hp, th, EYE_PH, p); skullNormal(hp, th, EYE_PH, n);
@@ -86,7 +88,7 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
       for (let r = 0; r < rows.length; r++) for (let ci = 0; ci <= COLS; ci++) {
         const lam = -HALF + (ci / COLS) * Math.PI; const psi = (edge(lam) + rows[r]) * (upper ? 1 : -1);
         const lx = Math.sin(lam) * Rl, ly = Math.cos(lam) * Math.sin(psi) * Rl, lz = Math.cos(lam) * Math.cos(psi) * Rl;
-        const dark = r === 0 ? (upper ? 0.5 : 0.78) : r === 1 ? (upper ? 0.82 : 0.95) : 1; fb.color(skinC.clone().multiplyScalar(dark)).material(...SURF.skin);
+        const dark = r === 0 ? (upper ? (lashes ? 0.22 : 0.5) : lashes ? 0.6 : 0.78) : r === 1 ? (upper ? (lashes ? 0.55 : hooded ? 0.7 : 0.82) : 0.95) : r === 2 && hooded && upper ? 0.88 : 1; fb.color(skinC.clone().multiplyScalar(dark)).material(...SURF.skin);
         fb.setTag(upper ? 'lidU' : 'lidL', lam, f.s);
         const v = L(f, lx, ly, lz); fb.vertex(v.x, v.y, v.z, w0);
       }
@@ -95,11 +97,14 @@ export function buildFace(app: Appearance, m: Measure): FaceRig {
     };
     lid(true); lid(false);
     // brow: a ribbon on the skull above the eye
-    const hairC = new THREE.Color(app.hairColor).multiplyScalar(0.72); fb.color(hairC).material(...SURF.hair);
-    const bw = 0.0042 + 0.0045 * app.browWeight; const base = fb.count; const NB = 7;
+    const hairC = app.browColor ? new THREE.Color(app.browColor) : new THREE.Color(app.hairColor).multiplyScalar(0.72); fb.color(hairC).material(...SURF.hair);
+    const bshape = app.browShape ?? 'soft';
+    const bw = (0.0042 + 0.0045 * app.browWeight) * (bshape === 'thick' ? 1.7 : 1); const base = fb.count; const NB = 7;
+    // the brow's rise along its length, by shape: soft = gentle curve, straight = flat, arched = high peak, angled = a kink two-thirds along
+    const rise = (t: number) => bshape === 'straight' ? 0.012 * Math.sin(Math.PI * t) - 0.01 * t * t : bshape === 'arched' ? 0.085 * Math.sin(Math.PI * Math.pow(t, 0.8)) - 0.05 * t * t : bshape === 'angled' ? 0.07 * (t < 0.65 ? t / 0.65 : Math.max(0, 1 - ((t - 0.65) / 0.35) * 1.2)) - 0.02 * t : 0.05 * Math.sin(Math.PI * t) - 0.035 * t * t;
     for (let r = 0; r < 2; r++) for (let i = 0; i <= NB; i++) {
-      const t = i / NB; const th = f.s * (0.2 + 0.55 * t); const ph = BROW_PH + 0.05 * Math.sin(Math.PI * t) - 0.035 * t * t;
-      const tk = bw * (0.7 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 1.3))) * (1 - 0.45 * t * t); const pph = ph + (r === 0 ? -tk : tk) / (hp.h / 2);
+      const t = i / NB; const th = f.s * (0.2 + 0.55 * t); const ph = BROW_PH + rise(t);
+      const tk = bw * (0.7 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 1.3))) * (1 - (bshape === 'straight' ? 0.2 : 0.45) * t * t); const pph = ph + (r === 0 ? -tk : tk) / (hp.h / 2);
       skull(hp, th, pph, p); skullNormal(hp, th, pph, n); p.addScaledVector(n, 0.0045);
       fb.setTag('brow', t, f.s); fb.vertex(p.x, p.y, p.z, w0);
     }

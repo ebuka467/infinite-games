@@ -74,15 +74,21 @@ export const JOINT: Record<BoneName, THREE.Vector3> = (() => {
 export const BONE_INDEX_OF: Record<BoneName, number> = Object.fromEntries(BONES.map((b, i) => [b, i])) as Record<BoneName, number>;
 
 export type AgeStage = 'toddler' | 'child' | 'teen' | 'adult' | 'elder';
-export type HairStyle = 'none' | 'buzz' | 'fade' | 'short' | 'side-part' | 'curly' | 'afro' | 'bob' | 'long' | 'ponytail' | 'bun' | 'braids' | 'mohawk' | 'undercut' | 'pigtails' | 'wavy' | 'locs' | 'cornrows' | 'twists' | 'box-braids' | 'puff';
-export const HAIR_STYLES: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'curly', 'afro', 'bob', 'long', 'ponytail', 'bun', 'braids', 'mohawk', 'undercut', 'pigtails', 'wavy', 'locs', 'cornrows', 'twists', 'box-braids', 'puff'];
+export type HairStyle = 'none' | 'buzz' | 'fade' | 'short' | 'side-part' | 'curly' | 'afro' | 'bob' | 'long' | 'ponytail' | 'bun' | 'braids' | 'mohawk' | 'undercut' | 'pigtails' | 'wavy' | 'locs' | 'cornrows' | 'twists' | 'box-braids' | 'puff' | 'high-top' | 'waves' | 'frohawk' | 'bantu-knots' | 'pixie';
+export type EyeShape = 'wide' | 'narrow' | 'almond' | 'round' | 'hooded' | 'upturned' | 'downturned';
+export type BrowShape = 'soft' | 'straight' | 'arched' | 'angled' | 'thick';
+export const EYE_SHAPES: EyeShape[] = ['almond', 'round', 'wide', 'narrow', 'hooded', 'upturned', 'downturned'];
+export const BROW_SHAPES: BrowShape[] = ['soft', 'straight', 'arched', 'angled', 'thick'];
+export const HAIR_STYLES: HairStyle[] = ['none', 'buzz', 'fade', 'short', 'side-part', 'curly', 'afro', 'bob', 'long', 'ponytail', 'bun', 'braids', 'mohawk', 'undercut', 'pigtails', 'wavy', 'locs', 'cornrows', 'twists', 'box-braids', 'puff', 'high-top', 'waves', 'frohawk', 'bantu-knots', 'pixie'];
 export type HeadShape = 'oval' | 'square' | 'round' | 'long' | 'heart' | 'diamond';
 export type FacialHair = 'none' | 'stubble' | 'moustache' | 'goatee' | 'beard' | 'full-beard';
 
 export interface Appearance {
   skin: string; age: AgeStage; height: number; build: number;
   head: HeadShape; hair: HairStyle; hairColor: string; eyeColor: string; browWeight: number; facialHair: FacialHair;
-  lips: string; freckles?: boolean; eyeShape?: 'wide' | 'narrow' | 'almond';
+  lips: string; freckles?: boolean; eyeShape?: EyeShape;
+  /** brow shape (soft = the default curve), own brow colour (default: a darker hair colour) and visible lashes */
+  browShape?: BrowShape; browColor?: string; lashes?: boolean;
   /** 0 = broad shoulders / narrow hips … 1 = narrow shoulders / wide hips (default 0.5) */
   frame?: number;
   /** relative eye size (0.8–1.2) and nose size (0.7–1.3) */
@@ -91,9 +97,9 @@ export interface Appearance {
 }
 
 /** Lagos census: deep browns and ebony dominate, with a few lighter and mixed tones (uniform picks → the list is the distribution) */
-export const SKIN_TONES = ['#5a3a28', '#4a2c1d', '#6b4530', '#3f2418', '#7a4e34', '#55351f', '#8a5a3c', '#45291b', '#6f4a33', '#362016', '#9b6a47', '#5c3b27', '#b07a55', '#7e5236', '#c99370', '#e8b58b'];
+export const SKIN_TONES = ['#5a3a28', '#4a2c1d', '#6b4530', '#3f2418', '#7a4e34', '#55351f', '#8a5a3c', '#45291b', '#6f4a33', '#362016', '#9b6a47', '#5c3b27', '#b07a55', '#7e5236', '#c99370', '#e8b58b', '#2a1810', '#d9a983', '#f1d2b6', '#a8724f', '#8c6b52', '#f6e0cf'];
 /** natural hair colours first (black and near-black dominate), then greys and dyes */
-export const HAIR_COLORS = ['#141010', '#1a1412', '#1f1715', '#2e211b', '#3a2a20', '#4a3222', '#6b4a2e', '#8c5a3a', '#b5774b', '#d4a35a', '#e8c98a', '#8a8a8a', '#d8d8d8', '#b23a3a', '#e05a9a', '#3a7bd5', '#8e44ad'];
+export const HAIR_COLORS = ['#141010', '#1a1412', '#1f1715', '#2e211b', '#3a2a20', '#4a3222', '#6b4a2e', '#8c5a3a', '#b5774b', '#d4a35a', '#e8c98a', '#8a8a8a', '#d8d8d8', '#b23a3a', '#e05a9a', '#3a7bd5', '#8e44ad', '#1fa68f', '#f5c02b', '#ff7a1a', '#c0392b', '#f4f4f2', '#5a3a28'];
 export const EYE_COLORS = ['#2a1a10', '#3b2314', '#1e1510', '#4a2c18', '#5a3b22', '#1e1e1e', '#2f6b3f', '#6a8caf'];
 /** natural lip tint for a skin tone (darker skin → deeper, more muted lips) */
 export function naturalLips(skin: string): string {
@@ -253,7 +259,7 @@ export function randomAppearance(rng: { next(): number; pick<T>(a: T[]): T; chan
     skin: rng.pick(SKIN_TONES), age, height: 0.92 + rng.next() * 0.16, build: 0.9 + rng.next() * 0.25,
     head: rng.pick<HeadShape>(['oval', 'square', 'round', 'long', 'heart', 'diamond']), hair, hairColor: age === 'elder' ? rng.pick(['#8a8a8a', '#d8d8d8', '#4a4a4a', '#2e211b']) : rng.pick(HAIR_COLORS.slice(0, 11)),
     eyeColor: rng.pick(EYE_COLORS), browWeight: rng.next(), facialHair: !feminine && age !== 'child' && age !== 'teen' && age !== 'toddler' && rng.chance(0.4) ? rng.pick<FacialHair>(['stubble', 'moustache', 'goatee', 'beard', 'full-beard']) : 'none',
-    lips: feminine && rng.chance(0.5) ? rng.pick(['#c1121f', '#b5675a', '#e5989b', '#8d3b4a', '#5e2a2f', '#a0463f']) : '', eyeShape: rng.pick(['wide', 'narrow', 'almond']),
+    lips: feminine && rng.chance(0.5) ? rng.pick(['#c1121f', '#b5675a', '#e5989b', '#8d3b4a', '#5e2a2f', '#a0463f']) : '', eyeShape: rng.pick(['wide', 'narrow', 'almond', 'almond', 'round', 'hooded', 'upturned', 'downturned']), browShape: rng.pick(['soft', 'soft', 'straight', 'arched', 'angled', 'thick']), lashes: feminine ? rng.chance(0.7) : rng.chance(0.1),
     top: pickSlot('top', prefer), bottom: pickSlot('bottom', prefer), shoes: pickSlot('shoes', prefer)
   };
   if (!app.lips) app.lips = naturalLips(app.skin);

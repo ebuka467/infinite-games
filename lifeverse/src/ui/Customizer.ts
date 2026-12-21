@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { el, clear, fmtMoney } from './dom';
-import { randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
+import { randomAppearance, type Appearance, type CharacterModel, SKIN_TONES, HAIR_COLORS, EYE_COLORS, EYE_SHAPES, BROW_SHAPES, type HairStyle, type HeadShape, type FacialHair } from '../characters/Rig';
 import { buildBody, onPackReady, packsEnabled, playerBodyStyle, setPlayerBodyStyle, type BodyStyle } from '../characters/Packs';
 import { Animator, poseModel } from '../characters/Animations';
 import type { Expression } from '../characters/Face';
@@ -24,7 +24,7 @@ export interface CustomizerOptions {
   onDone: (app: Appearance, name: string, purchases: ClothingItem[]) => void; onCancel?: () => void;
 }
 
-const HAIRS: HairStyle[] = ['braids', 'box-braids', 'cornrows', 'twists', 'locs', 'afro', 'puff', 'bun', 'ponytail', 'buzz', 'fade', 'none', 'short', 'curly', 'long', 'bob', 'wavy', 'side-part', 'undercut', 'pigtails', 'mohawk'];
+const HAIRS: HairStyle[] = ['braids', 'box-braids', 'cornrows', 'twists', 'locs', 'afro', 'high-top', 'waves', 'frohawk', 'bantu-knots', 'puff', 'bun', 'ponytail', 'buzz', 'fade', 'none', 'short', 'pixie', 'curly', 'long', 'bob', 'wavy', 'side-part', 'undercut', 'pigtails', 'mohawk'];
 const MOODS: Expression[] = ['neutral', 'happy', 'smiling', 'laughing', 'sad', 'angry', 'surprised', 'tired'];
 const HEADS: HeadShape[] = ['oval', 'square', 'round', 'long', 'heart', 'diamond'];
 const BEARDS: FacialHair[] = ['none', 'stubble', 'moustache', 'goatee', 'beard', 'full-beard'];
@@ -140,7 +140,7 @@ export class Customizer {
     const c = this.body; const keep = toTop ? 0 : c.scrollTop; clear(c);
     const change = (fn: () => void) => { fn(); this.rebuild(); this.renderBody(); };
     const section = (title: string, ...nodes: HTMLElement[]) => c.append(el('h3', {}, [title]), ...nodes);
-    const swatches = (colors: string[], current: string, set: (v: string) => void) => el('div', { class: 'swatches' }, colors.map((col) => el('button', { class: `swatch-btn ${col === current ? 'on' : ''}`, style: `background:${col}`, title: col, 'aria-label': col, onclick: () => change(() => set(col)) })));
+    const swatches = (colors: string[], current: string, set: (v: string) => void) => el('div', { class: 'swatches' }, colors.map((col) => el('button', { class: `swatch-btn ${col === current ? 'on' : ''}`, style: `background:${col || 'repeating-linear-gradient(45deg,#555 0 4px,#999 4px 8px)'}`, title: col || 'Match hair', 'aria-label': col || 'Match hair', onclick: () => change(() => set(col)) })));
     const options = <T extends string>(list: T[], current: T, set: (v: T) => void) => el('div', { class: 'opt-row' }, list.map((v) => el('button', { class: v === current ? 'on' : '', onclick: () => change(() => set(v)) }, [v])));
     const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void) => el('div', { class: 'row' }, [el('label', {}, [label]), el('div', { class: 'ctl' }, [el('input', { type: 'range', min, max, step, value, 'aria-label': label, oninput: (e) => { set(parseFloat((e.target as HTMLInputElement).value)); this.scheduleRebuild(); } })])]);
     if (this.tab === 'body') {
@@ -153,7 +153,8 @@ export class Customizer {
       c.append(el('button', { style: 'margin-top:10px', onclick: () => change(() => { this.app = randomAppearance(new Rng(Math.floor(Math.random() * 1e9)), 'adult', 'casual'); }) }, ['🎲 Randomise']));
     } else if (this.tab === 'face') {
       section('Head shape', options(HEADS, this.app.head, (v) => (this.app.head = v)));
-      section('Eyes', swatches(EYE_COLORS, this.app.eyeColor, (v) => (this.app.eyeColor = v)), options(['wide', 'narrow', 'almond'] as const, this.app.eyeShape ?? 'almond', (v) => (this.app.eyeShape = v)));
+      section('Eyes', swatches(EYE_COLORS, this.app.eyeColor, (v) => (this.app.eyeColor = v)), options(EYE_SHAPES, this.app.eyeShape ?? 'almond', (v) => (this.app.eyeShape = v)), options(['no lashes', 'lashes'] as const, this.app.lashes ? 'lashes' : 'no lashes', (v) => (this.app.lashes = v === 'lashes')));
+      section('Brows', options(BROW_SHAPES, this.app.browShape ?? 'soft', (v) => (this.app.browShape = v)), swatches(['', ...HAIR_COLORS.slice(0, 12)], this.app.browColor ?? '', (v) => (this.app.browColor = v || undefined)));
       section('Features', slider('Eye size', 0.85, 1.15, 0.01, this.app.eyeSize ?? 1, (v) => (this.app.eyeSize = v)), slider('Nose', 0.7, 1.3, 0.02, this.app.nose ?? 1, (v) => (this.app.nose = v)), slider('Brow weight', 0, 1, 0.05, this.app.browWeight, (v) => (this.app.browWeight = v)));
       section('Freckles', options(['no', 'yes'] as const, this.app.freckles ? 'yes' : 'no', (v) => (this.app.freckles = v === 'yes')));
       section('Lips', swatches(['#b5675a', '#c1121f', '#e5989b', '#8d3b4a', '#a4746a', '#6d3b3b'], this.app.lips, (v) => (this.app.lips = v)));

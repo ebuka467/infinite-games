@@ -170,3 +170,12 @@ describe('surface definition', () => {
     void pos; m.dispose();
   });
 });
+
+describe('richer faces and hair', () => {
+  it('builds every eye shape, brow shape, lashes and the new hair styles; brows take their own colour', async () => {
+    const { EYE_SHAPES, BROW_SHAPES } = await import('../src/characters/Rig');
+    for (const e of EYE_SHAPES) for (const b of BROW_SHAPES) { const app = defaultAppearance(); app.eyeShape = e; app.browShape = b; app.lashes = b === 'thick'; app.browColor = e === 'round' ? '#f5c02b' : undefined; const m = buildCharacter(app); checkGeometry(m.face.mesh.geometry, BONES.length); m.dispose(); }
+    for (const h of ['high-top', 'waves', 'frohawk', 'bantu-knots', 'pixie'] as const) { const app = defaultAppearance(); app.hair = h; const m = buildCharacter(app); expect(m.headMesh.geometry.getAttribute('position').count).toBeGreaterThan(100); m.dispose(); }
+    expect(HAIR_STYLES).toContain('bantu-knots'); expect(EYE_SHAPES.length).toBe(7); expect(BROW_SHAPES.length).toBe(5);
+  });
+});

@@ -38,6 +38,11 @@ export function buildHair(hb: MeshBuilder, app: Appearance, m: Measure, H: THREE
       case 'locs': return 0.016 + 0.006 * bumps(th, ph, 2.5) + 0.006 * side;
       case 'mohawk': return 0.003 + (Math.abs(Math.sin(th)) < 0.1 ? 0.065 * smooth(0.0, 0.3, ph) : 0);
       case 'undercut': return 0.003 + 0.03 * smooth(0.4, 0.6, ph) * (0.55 + 0.45 * (1 - Math.cos(th)) / 2);
+      case 'high-top': return 0.004 + 0.072 * Math.pow(smooth(0.3, 0.75, ph), 0.9) + 0.003 * bumps(th, ph, 2.0); // the flat-top fade: sides shaved, a tall level crown
+      case 'waves': return 0.0045 + 0.0022 * (0.5 + 0.5 * Math.sin((ph * 9 + Math.abs(th) * 2.2) * 2.6)); // 360 waves: brushed ripples ringing the crown
+      case 'frohawk': return 0.004 + (0.045 * smooth(0.5, 0.12, Math.abs(Math.sin(th))) + 0.006 * bumps(th, ph, 2.2)) * (0.4 + 0.6 * side); // afro kept to a centre strip
+      case 'bantu-knots': return 0.006 + 0.002 * bumps(th, ph, 3.0);
+      case 'pixie': return 0.011 + 0.005 * side + 0.004 * smooth(0.35, 0.05, ph) * Math.max(0, Math.cos(th)) + 0.002 * bumps(th, ph, 1.6);
       default: return 0.012;
     }
   };
@@ -70,6 +75,11 @@ export function buildHair(hb: MeshBuilder, app: Appearance, m: Measure, H: THREE
       for (let k = 0; k < 6; k++) { const th = Math.PI + (k - 2.5) * 0.3; const base = at(th, -0.1, 0.006); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const pts = [base, base.clone().addScaledVector(out, 0.01).add(new THREE.Vector3(0, -0.04, 0)), base.clone().addScaledVector(out, 0.014).add(new THREE.Vector3(0, -0.085, 0))]; strand(hb, pts, [0.009, 0.009, 0.005], W(head), color, 0.003); }
       break;
     }
+    case 'bantu-knots': { // seven coiled knots over the scalp
+      for (const [th, ph] of [[0, 0.78], [0.9, 0.62], [-0.9, 0.62], [1.9, 0.5], [-1.9, 0.5], [Math.PI, 0.6], [0, 0.4]] as [number, number][]) { const c = at(th, ph, 0.02); hb.sphere(c.x, c.y, c.z, 0.024, W(head), 8, 6, 1, 1.15, 1); hb.color(color.clone().multiplyScalar(0.7)); hb.sphere(c.x, c.y + 0.012, c.z, 0.012, W(head), 6, 4, 1, 1, 1); hb.color(color); }
+      break;
+    }
+    case 'pixie': fringe(hb, hp, H, edgeFn, head); break;
     case 'puff': { const c = at(Math.PI, 0.62, 0.05); hb.sphere(c.x, c.y + 0.015, c.z, 0.062, W(head), 12, 8, 1.05, 0.95, 1); hb.color(color.clone().multiplyScalar(0.5)); hb.sphere(c.x, c.y - 0.02, c.z + 0.02, 0.04, W(head), 8, 1, 1.1, 0.14, 1.1); hb.color(color); break; }
     case 'twists': for (let k = 0; k < 22; k++) { const th = (k / 22) * TAU + 0.1 * Math.sin(k * 5.3); const ph = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(k * 2.9)); if (ph < 0.3 && Math.cos(th) > 0.5) continue; const base = at(th, ph, 0.014); skullNormal(hp, th, ph, n); const dir = n.clone(); const tilt = new THREE.Vector3(Math.sin(k * 1.7) * 0.5, -0.4, Math.cos(k * 2.3) * 0.5); const pts = [base, base.clone().addScaledVector(dir, 0.018).addScaledVector(tilt, 0.012), base.clone().addScaledVector(dir, 0.028).addScaledVector(tilt, 0.03)]; strand(hb, pts, [0.008, 0.008, 0.005], W(head), color, 0.002); } break;
     case 'locs': for (let k = 0; k < 14; k++) { const th = 0.95 + (k / 13) * (TAU - 1.9); const base = at(th, 0.04 + 0.04 * Math.sin(k * 2.3), 0.012); const out = new THREE.Vector3(Math.sin(th), 0, Math.cos(th)); const len = 0.17 + 0.06 * (0.5 + 0.5 * Math.sin(k * 1.7)); const sway = 0.012 * Math.sin(k * 3.1); const pts = [base, base.clone().addScaledVector(out, 0.01).add(new THREE.Vector3(sway, -len * 0.3, 0)), base.clone().addScaledVector(out, 0.016).add(new THREE.Vector3(sway * 1.5, -len * 0.65, 0)), base.clone().addScaledVector(out, 0.014).add(new THREE.Vector3(sway, -len, 0))]; strand(hb, pts, [0.011, 0.011, 0.01, 0.007], W(head), color, 0.002); } break;

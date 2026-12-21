@@ -214,7 +214,7 @@ function furnish(L: InteriorLayout, r: Room, set: Set, rng: Rng, opts: { avoidZ1
       const n = id === 'meeting-table' ? 6 : id === 'cafe-table' ? 2 : 4; const chairId = id === 'meeting-table' ? 'office-chair' : 'chair';
       for (let i = 0; i < n; i++) { const side = i % 2 ? 1 : -1; const along = (Math.floor(i / 2) - (n / 2 - 1) / 2) * 0.7; const chx = cx + ox + along, chz = cz + side * (def.d / 2 + 0.35); if (collides(L, r.floor, chairId, chx, chz, 0.5, 0.5, 0)) continue; L.furniture.push({ id: chairId, x: chx, z: chz, rot: side > 0 ? Math.PI : 0, floor: r.floor, room: r.id }); }
     }
-    if (id === 'pool-table') L.furniture.push({ id: 'lamp-floor', x: cx + 1.8, z: cz, rot: 0, floor: r.floor, room: r.id });
+    if (id === 'pool-table' && !collides(L, r.floor, 'lamp-floor', cx + 1.8, cz, 0.4, 0.4, 0)) L.furniture.push({ id: 'lamp-floor', x: cx + 1.8, z: cz, rot: 0, floor: r.floor, room: r.id });
     k++;
   }
 }
@@ -601,7 +601,7 @@ function blockLayout(L: InteriorLayout, rng: Rng, kind: 'hotel' | 'apartment') {
         // a second seating group on the left, art on the back wall, a water cooler and a rack of leaflets by the desk
         L.furniture.push({ id: 'sofa', x: -hw + 2.6, z: hd - 1.0, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'armchair', x: -hw + 0.9, z: hd - 2.6, rot: Math.PI / 2, floor: 0, room: 'lobby' }, { id: 'coffee-table', x: -hw + 2.6, z: hd - 2.4, rot: 0, floor: 0, room: 'lobby' },
           { id: 'wall-art', x: -hw / 2 - 1.5, z: lz + 0.05, rot: 0, floor: 0, room: 'lobby' }, { id: 'wall-art', x: hw / 2 + 1.5, z: lz + 0.05, rot: 0, floor: 0, room: 'lobby' }, { id: 'water-cooler', x: -5.0, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' }, { id: 'coat-rack', x: 3.2, z: lz + 0.4, rot: 0, floor: 0, room: 'lobby' },
-          { id: 'lamp-floor', x: hw - 0.5, z: hd - 0.5, rot: 0, floor: 0, room: 'lobby' }, { id: 'lamp-floor', x: -hw + 0.5, z: hd - 0.5, rot: 0, floor: 0, room: 'lobby' });
+          { id: 'lamp-floor', x: hw - 0.5, z: hd - 0.5, rot: 0, floor: 0, room: 'lobby' }, { id: 'lamp-floor', x: -hw + 1.6, z: hd - 0.45, rot: 0, floor: 0, room: 'lobby' });
         if (hw >= 9) L.furniture.push({ id: 'cafe-table', x: hw - 2.0, z: lz + 2.0, rot: 0, floor: 0, room: 'lobby' }, { id: 'chair', x: hw - 2.0, z: lz + 1.3, rot: 0, floor: 0, room: 'lobby' }, { id: 'chair', x: hw - 2.0, z: lz + 2.7, rot: Math.PI, floor: 0, room: 'lobby' }, { id: 'vending', x: hw - 0.6, z: lz + 0.6, rot: 0, floor: 0, room: 'lobby' });
         spawn(L, 'staff', -2.6, lz + 0.7, 0, 0, 'type'); spawn(L, 'guest', hw - 2.6, hd - 1.0, Math.PI, 0, 'sit'); spawn(L, 'guest', -hw + 2.6, hd - 1.0, Math.PI, 0, 'phone-call');
       } else {

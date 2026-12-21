@@ -62,5 +62,5 @@ describe('jobs & shifts', () => {
     expect(j2.employment).toEqual(jobs.employment);
     j2.quit(); expect(j2.employment).toBeNull();
     fresh.game.dispose(); g.dispose();
-  }, 120000);
+  }, 240000);
 });

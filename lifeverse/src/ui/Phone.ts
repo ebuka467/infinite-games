@@ -9,6 +9,7 @@ import type { Session } from '../game/Session';
 import { el, clear, fmtMoney, fmtTime, keyLabel } from './dom';
 import { effectText, type Activities } from '../game/Activities';
 import { events } from '../core/Events';
+import { COLLECTIBLE_SETS, type ProgressionSystem } from '../game/Progression';
 import { DISTRICTS, LOCATIONS, type Location } from '../world/WorldMap';
 import type { Economy } from '../game/Economy';
 import type { NpcManager } from '../npc/NpcManager';
@@ -27,7 +28,7 @@ const hh2 = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
 const hh = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:00`;
 
-type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag' | 'radio';
+type App = 'home' | 'taxi' | 'contacts' | 'bank' | 'inbox' | 'police' | 'jobs' | 'family' | 'transit' | 'save' | 'stats' | 'bag' | 'radio' | 'life';
 interface Note { day: number; minute: number; text: string; kind: 'info' | 'warn' | 'good' }
 
 /** Handsets sold at the phone store: each re-skins the whole phone (colours, corner radius, font) and sets a default app layout. */
@@ -97,7 +98,7 @@ export class PhoneSystem implements GameSystem {
 
   go(app: App) {
     this.app = app; const s = this.screen; if (!s) return; clear(s); s.classList.toggle('home', app === 'home'); s.scrollTop = 0;
-    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats', radio: 'Radio', bag: 'Your bag' };
+    const titles: Record<App, string> = { home: 'Phone', taxi: 'Sunny Cabs', contacts: 'Contacts', bank: 'Bank', inbox: 'Notifications', police: 'Police', jobs: 'Jobs', family: 'Family', transit: 'Transit', save: 'Save', stats: 'Life stats', radio: 'Radio', bag: 'Your bag', life: 'Life' };
     if (this.title) this.title.textContent = titles[app];
     try {
       switch (app) {
@@ -114,6 +115,7 @@ export class PhoneSystem implements GameSystem {
         case 'stats': return this.renderStats(s);
         case 'bag': return this.renderBag(s);
         case 'radio': return this.renderRadio(s);
+        case 'life': return this.renderLife(s);
       }
     } catch (e) {
       // an app that trips over odd save data shows a readable error instead of leaving a dead, blank phone
@@ -124,13 +126,29 @@ export class PhoneSystem implements GameSystem {
   }
 
   /* ───────── apps ───────── */
+  /** Dailies, streak, rank and awards, collections — the reasons to come back tomorrow, all in one place. */
+  private renderLife(s: HTMLElement) {
+    const pr = this.game.getSystem<ProgressionSystem>('progression'); if (!pr) { s.append(el('p', { class: 'muted' }, ['Not available.'])); return; }
+    const rank = pr.rank; const bar = (v: number, max: number, cls = '') => el('div', { class: 'ptrack' }, [el('div', { class: `pfill ${cls}`, style: `width:${Math.round(Math.min(1, max ? v / max : 1) * 100)}%` })]);
+    s.append(el('div', { class: 'pgreet' }, [el('div', {}, [el('div', { class: 'muted' }, ['Life rank']), el('div', { style: 'font-size:18px;font-weight:800' }, [rank.title])]), el('div', { class: 'pmoney' }, [`${rank.points} pts`])]));
+    s.append(bar(rank.points % rank.per, rank.per), el('p', { class: 'muted', style: 'font-size:11px;margin:4px 0 12px' }, [rank.level < 5 ? `${rank.toNext} more award tier${rank.toNext > 1 ? 's' : ''} to the next rank.` : 'Top rank. The island knows your name.']));
+    s.append(el('h4', {}, [`Today's challenges · ${pr.daily.streak ? `🔥 ${pr.daily.streak}-day streak (×${pr.multiplier.toFixed(2)})` : 'start a streak'}`]));
+    for (const c of pr.challenges()) s.append(el('div', { class: `msg ${c.done ? 'good' : ''}` }, [el('div', { class: 'from' }, [c.done ? '✔ done' : `${c.progress}/${c.def.target}${c.def.unit ? ` ${c.def.unit}` : ''} · +${fmtMoney(Math.round(c.def.reward * pr.multiplier))}`]), c.def.label, bar(c.progress, c.def.target, 'energy')]));
+    s.append(el('p', { class: 'muted', style: 'font-size:11px' }, ['Three a day, the same three for everyone. All three done = a bonus and a longer streak; miss a day and the streak resets.']));
+    s.append(el('h4', {}, ['Collections']));
+    for (const set of COLLECTIBLE_SETS) { const n = pr.setProgress(set); s.append(el('div', { class: 'pneed' }, [el('span', {}, [`${set.icon} ${set.name}`]), bar(n, set.spots.length, n === set.spots.length ? 'health' : 'hunger'), el('b', {}, [`${n}/${set.spots.length}`])])); }
+    if (pr.titles.length) s.append(el('p', { class: 'muted', style: 'font-size:11px' }, [`Titles: ${pr.titles.join(', ')}`]));
+    s.append(el('h4', {}, ['Awards']));
+    for (const a of pr.awards()) s.append(el('div', { class: 'pneed' }, [el('span', {}, [`${a.def.icon} ${a.def.name}`]), bar(a.value, a.next ?? a.def.tiers[2], a.tier === 3 ? 'health' : a.tier === 2 ? 'energy' : 'hunger'), el('b', {}, [['—', '🥉', '🥈', '🥇'][a.tier]])]));
+    s.append(el('p', { class: 'muted', style: 'font-size:11px' }, ['Bronze, silver and gold over what you actually do. Each tier is a rank point.']));
+  }
   private renderHome(s: HTMLElement) {
     const g = this.game; const eco = g.getSystem<Economy>('economy');
     s.append(el('div', { class: 'pgreet' }, [el('div', {}, [el('div', { class: 'muted' }, [`Hi ${g.playerName}`]), el('div', { class: 'muted', style: 'font-size:11px' }, [g.hudState.district])]), el('div', { class: 'pmoney' }, [fmtMoney(eco?.money ?? 0)])]));
     const act = g.getSystem<Activities>('activities'); const carrying = act ? act.edibles().reduce((n, [, k]) => n + k, 0) : 0;
     const apps: [App | 'map' | 'settings', string, string, string?][] = [
       ['bag', '🎒', 'Bag', carrying ? String(carrying) : undefined], ['taxi', '🚕', 'Taxi'], ['map', '🗺️', 'Map'], ['contacts', '👥', 'Contacts'], ['bank', '🏦', 'Bank'], ['inbox', '💬', 'Inbox', this.unread ? String(this.unread) : undefined],
-      ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['radio', '📻', 'Radio'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
+      ['life', '🏅', 'Life', (() => { const pr = g.getSystem<ProgressionSystem>('progression'); const left = pr ? pr.challenges().filter((c) => !c.done).length : 0; return left ? String(left) : undefined; })()], ['jobs', '💼', 'Jobs'], ['family', '❤️', 'Family'], ['transit', '🚇', 'Transit'], ['police', '🚔', 'Police'], ['radio', '📻', 'Radio'], ['stats', '📊', 'Stats'], ['save', '💾', 'Save'], ['settings', '⚙️', 'Settings']
     ];
     const tile = ([id, icon, label, badge]: (typeof apps)[number]) => el('button', { class: 'app', onclick: () => {
       if (id === 'map') { this.close(); g.getSystem<AtlasSystem>('atlas')?.show(); return; }

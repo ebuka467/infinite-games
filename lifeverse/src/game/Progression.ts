@@ -53,8 +53,8 @@ export const COLLECTIBLE_SETS: CollectibleSet[] = [
     S('tp-news', 'ny-newsstand', 3, 4, 'Side A: Quarter Nights'), S('tp-pachinko', 'pachinko', -4, 6, 'Side A: 8-bit dreams'), S('tp-arcade', 'yuki-arcade', 5, 6, 'Side B: High score'), S('tp-club', 'club-row', 4, 5, 'Side A: Last dance'),
     S('tp-inn', 'driftwood-inn', -5, 6, 'Side B: Driftwood blues'), S('tp-liquor', 'dizzys-liquor', 4, 6, 'Side A: Dizzy’s mixtape'), S('tp-village', 'village-inn', 5, 6, 'Side B: Harvest songs'), S('tp-capclub', 'capital-club', -4, 6, 'Side A: Capital soul')] },
   { id: 'seaglass', name: 'Sea glass', icon: '🫧', each: 15, setBonus: 300, title: 'Beachcomber', spots: [
-    S('sg-sunset', 'sunset-beach', 12, -6, 'Bottle green'), S('sg-sunset2', 'sunset-beach', -18, 4, 'Frosted white'), S('sg-strip-n', 'strip-beach-n', 6, 6, 'Cobalt'), S('sg-strip-c', 'strip-beach-c', -8, 5, 'Amber'),
-    S('sg-strip-s', 'strip-beach-s', 7, -7, 'Seafoam'), S('sg-venice', 'venice-pier', -6, 10, 'Lavender (rare)'), S('sg-port', 'port-coast', 8, 8, 'Brown'), S('sg-marina', 'strip-marina', -7, 9, 'Aqua')] }
+    S('sg-sunset', 'sunset-beach', 12, -6, 'Bottle green'), S('sg-sunset2', 'sunset-beach', -18, 4, 'Frosted white'), S('sg-strip-n', 'strip-beach', 6, -40, 'Cobalt'), S('sg-strip-c', 'strip-beach', -8, 5, 'Amber'),
+    S('sg-strip-s', 'strip-beach', 7, 48, 'Seafoam'), S('sg-venice', 'venice-pier', -6, 10, 'Lavender (rare)'), S('sg-pier', 'sunset-pier', 9, -4, 'Brown'), S('sg-marina', 'strip-marina', -7, 9, 'Aqua')] }
 ];
 
 /* ───────── awards ───────── */

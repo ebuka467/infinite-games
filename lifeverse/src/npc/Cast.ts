@@ -38,7 +38,15 @@ export const NAMED_CAST: Record<string, CastSlot[]> = {
   // Rosa runs the bakery by the Capital street market (M03)
   'bakery': [{ staff: 0, who: { first: 'Rosa', last: 'Alvarez', name: 'Rosa', feminine: true, age: 'adult', years: 57, title: 'baker', style: 'work' } }],
   // Priya lives in the Southside apartments and covers the Capitol (the Skyline newsstand is a street kiosk with no staff)
-  'ny-apartments': [{ member: 0, who: { first: 'Priya', last: 'Raman', name: 'Priya', feminine: true, age: 'adult', years: 36, role: 'worker', title: 'reporter', worksAt: 'capitol', style: 'smart', ally: 'priya' } }]
+  'ny-apartments': [{ member: 0, who: { first: 'Priya', last: 'Raman', name: 'Priya', feminine: true, age: 'adult', years: 36, role: 'worker', title: 'reporter', worksAt: 'capitol', style: 'smart', ally: 'priya' } }],
+  // Chapter 1, second half: the school gate, the landlord, the rally
+  'capital-school': [{ staff: 0, who: { first: 'Ada', last: 'Green', name: 'Ms. Green', feminine: true, age: 'adult', years: 41, title: 'teacher', style: 'smart' } }],
+  'landlord-office': [{ staff: 0, who: { first: 'Walter', last: 'Grady', name: 'Mr. Grady', feminine: false, age: 'adult', years: 56, title: 'landlord', style: 'formal' } }],
+  'voss-tower': [
+    { staff: 0, who: { first: 'Leonard', last: 'Voss', name: 'Governor Voss', feminine: false, age: 'adult', years: 61, title: 'governor', style: 'formal' } },
+    { staff: 1, who: { first: 'Declan', last: 'Rourke', name: 'Rourke', feminine: false, age: 'adult', years: 44, title: 'head of security', style: 'formal' } }
+  ],
+  'julian-villa': [{ member: 0, who: { first: 'Julian', last: 'Voss', name: 'Julian', feminine: false, age: 'adult', years: 29, role: 'worker', title: 'developer', worksAt: 'voss-tower', style: 'formal' } }]
 };
 
 export const ALLY_NAMES: Record<AllyKey, string> = { ngozi: 'Mama Ngozi', tomas: 'Old Tomas', dee: 'Dee', okafor: 'Sgt. Okafor', priya: 'Priya', yuki: 'Yuki', amos: 'Father Amos', amara: 'Dr. Amara', bell: 'Atty. Bell', dube: 'Mr. Dube' };

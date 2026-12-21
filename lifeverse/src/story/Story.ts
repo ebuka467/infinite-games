@@ -17,6 +17,7 @@ import type { InteractSystem, Interactable } from '../game/Interact';
 import type { InteriorStreamer } from '../world/InteriorStreamer';
 import type { InteriorLayout, PlacedFurniture } from '../world/Interiors';
 import { InteriorStreamer as IS } from '../world/InteriorStreamer';
+import { storeyY } from '../world/Interiors';
 import { Scene } from './Scene';
 import { Panel, anyPanelOpen } from '../ui/Panel';
 import { events, type GameEvents } from '../core/Events';
@@ -58,7 +59,7 @@ export class MissionCtx {
   get home(): PlacedBuilding { const id = this.household.homeId; const b = id ? this.game.plan.buildings.find((x) => x.id === id) : undefined; if (!b) throw new Error(`story: home ${id ?? '(none)'} is not on the island`); return b; }
   get layout(): InteriorLayout { return this.interiors.layout(this.home); }
   /** World-space point of a local interior coordinate (floor height included). */
-  world(lx: number, lz: number, floor = 0) { const b = this.home; const L = this.layout; const [x, z] = IS.world(b, lx, lz); return { x, y: b.y + L.floorY + floor * L.floorHeight, z }; }
+  world(lx: number, lz: number, floor = 0) { const b = this.home; const L = this.layout; const [x, z] = IS.world(b, lx, lz); return { x, y: b.y + storeyY(L, floor), z }; }
   /** World pose of the first furniture piece matching any of the ids (optionally in a room kind). */
   piece(ids: string | string[], roomKind?: string): { x: number; y: number; z: number; rot: number; piece: PlacedFurniture } | null {
     const want = Array.isArray(ids) ? ids : [ids]; const L = this.layout;
@@ -89,7 +90,7 @@ export class MissionCtx {
   /** World → building-local (x right, z toward the front door) for the current home. */
   local(wx: number, wz: number) { const b = this.home; const c = Math.cos(b.rot), s = Math.sin(b.rot); const dx = wx - b.x, dz = wz - b.z; return { lx: dx * c - dz * s, lz: dx * s + dz * c }; }
   /** Room (on any floor) that contains a world point, if the point is inside the home. */
-  roomAt(wx: number, wy: number, wz: number) { const L = this.layout; const { lx, lz } = this.local(wx, wz); const floor = Math.max(0, Math.min(L.floors - 1, Math.floor((wy - this.home.y - L.floorY + 0.2) / L.floorHeight))); return L.rooms.find((r) => r.floor === floor && lx >= r.x0 - 0.05 && lx <= r.x1 + 0.05 && lz >= r.z0 - 0.05 && lz <= r.z1 + 0.05) ?? null; }
+  roomAt(wx: number, wy: number, wz: number) { const L = this.layout; const { lx, lz } = this.local(wx, wz); let floor = 0; for (let f = 0; f < L.floors; f++) if (wy - this.home.y + 0.2 >= storeyY(L, f)) floor = f; return L.rooms.find((r) => r.floor === floor && lx >= r.x0 && lx <= r.x1 && lz >= r.z0 && lz <= r.z1) ?? null; }
   /** Furniture (same floor, in local coords) whose box would contain a camera at local (lx, lz, height above floor). */
   private blockers(floor: number, camH: number) {
     return this.layout.furniture.filter((f) => f.floor === floor).map((f) => ({ f, def: FURNITURE_BY_ID.get(f.id)! })).filter((q) => q.def && q.def.h + 0.15 > camH);
@@ -107,7 +108,7 @@ export class MissionCtx {
     const L = this.layout; const b = this.home; const minD = 0.9;
     const mx = Math.min(0.6, Math.max(0.15, (r.x1 - r.x0) / 2 - 0.1)), mz = Math.min(0.6, Math.max(0.15, (r.z1 - r.z0) / 2 - 0.1));
     const clampX = (x: number) => Math.max(r.x0 + mx, Math.min(r.x1 - mx, x)), clampZ = (z: number) => Math.max(r.z0 + mz, Math.min(r.z1 - mz, z));
-    const floorYw = b.y + L.floorY + r.floor * L.floorHeight; const y = Math.max(floorYw + 0.5, Math.min(floorYw + L.floorHeight - 0.35, pos.y));
+    const floorYw = b.y + storeyY(L, r.floor); const y = Math.max(floorYw + 0.5, Math.min(floorYw + L.floorHeight - 0.35, pos.y));
     const { lx, lz } = this.local(pos.x, pos.z); const sub = this.local(look.x, look.z); const asked = Math.hypot(lx - sub.lx, lz - sub.lz);
     let cx = clampX(lx), cz = clampZ(lz);
     // step out of tall furniture (counters, fridges, shelves): push along the piece's shortest exit, then re-clamp
@@ -133,7 +134,7 @@ export class MissionCtx {
   wide(look: { x: number; y: number; z: number }, roomKind?: string, up = 2.0) {
     const L = this.layout; const b = this.home; const r = (roomKind ? L.rooms.find((q) => q.kind === roomKind) : null) ?? this.roomAt(look.x, look.y, look.z) ?? L.rooms[0]; const sub = this.local(look.x, look.z);
     const far = this.bestCorner(r, sub, this.blockers(r.floor, up));
-    const [x, z] = IS.world(b, far[0], far[1]); return { x, y: b.y + L.floorY + r.floor * L.floorHeight + up, z };
+    const [x, z] = IS.world(b, far[0], far[1]); return { x, y: b.y + storeyY(L, r.floor) + up, z };
   }
   scene(title: string) { this.check(); const s = new Scene(this.game, title); s.confine = (p, l) => this.confineCamera(p, l); this.activeScene = s; return s; }
   endScene(o?: { keepCamera?: boolean }) { this.activeScene?.end(o); this.activeScene = null; this.check(); }
@@ -254,7 +255,8 @@ export class StorySystem implements GameSystem {
     const st = this.progress.stats; panel.text(`Family bond ${st.familyBond >= 0 ? '+' : ''}${st.familyBond} · Ally loyalty ${st.allyLoyalty}`, 'muted');
     const touched = (Object.keys(this.progress.allies) as AllyKey[]).filter((k) => this.progress.allies[k] !== undefined);
     if (touched.length) panel.text(touched.map((k) => `${ALLY_NAMES[k]} ${this.progress.allies[k]}`).join(' · '), 'muted');
-    if (!this.available().length) panel.text(`That is as far as the story goes in this build — Chapter 1 continues in a later one. Your decisions and loyalties carry forward.`, 'muted');
+    if (m.id === 'm12') panel.text(`Chapter 1 · Sunny Side is complete. Chapter 2 · The Squeeze picks up one year later in a coming build — your decisions D01–D12 and every loyalty carry forward.`, 'muted');
+    else if (!this.available().length) panel.text(`That is as far as the story goes in this build. Your decisions and loyalties carry forward.`, 'muted');
     panel.actions([{ label: 'Continue', primary: true, onClick: () => { panel.close(); } }]);
     this.card = panel;
   }

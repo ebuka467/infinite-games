@@ -16,78 +16,84 @@ import type { PlacedBuilding } from './CityPlan';
 import { frontDoor } from './CityPlan';
 import { LOCATIONS, districtAt, rotateLocal, BEACH_SHELVES } from './WorldMap';
 import { Rng } from '../core/Random';
-import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
+import { GROUP_WORLD, GROUP_PROP, ALL, groups, quatY } from '../core/Physics';
 import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, PROP_TRIS, type MintModel } from '../assets/Mint';
 
 /** one prop kind: the Mint slug, how it is sized (height or length in metres), its collider footprint, and how it faces */
-interface PropDef { slug: string; height?: number; length?: number; /** collider half extents (x, y, z) in metres, none = walk-through */ solid?: [number, number, number]; /** the model's front is +Z; a bench faces the road, a shelter turns its back on it */ facing: 'road' | 'away' | 'along' | 'any' }
-const P = (slug: string, size: { height?: number; length?: number }, facing: PropDef['facing'], solid?: [number, number, number]): PropDef => ({ slug, ...size, facing, solid });
+interface PropDef { slug: string; height?: number; length?: number; /** collider half extents (x, y, z) in metres (every prop gets one: see footprint) */ solid?: [number, number, number]; /** a loose object: a dynamic body of this mass (kg) you and the traffic can knock about */ mass?: number; /** the model's front is +Z; a bench faces the road, a shelter turns its back on it */ facing: 'road' | 'away' | 'along' | 'any' }
+const P = (slug: string, size: { height?: number; length?: number }, facing: PropDef['facing'], solid?: [number, number, number], mass?: number): PropDef => ({ slug, ...size, facing, solid, mass });
+/** Collider half extents for a prop: the authored footprint, else a box from its nominal size (a post is slim, a cart is long). */
+export function footprint(def: PropDef): [number, number, number] {
+  if (def.solid) return def.solid;
+  if (def.length) { const l = def.length; return [l / 2, Math.min(0.6, l * 0.3), Math.min(0.45, l * 0.22)]; }
+  const h = def.height ?? 1; return [Math.min(0.35, 0.12 + h * 0.08), h / 2, Math.min(0.35, 0.12 + h * 0.08)];
+}
 export const PROPS: Record<string, PropDef> = {
   bench: P('wooden-park-bench', { length: 1.8 }, 'road', [0.9, 0.45, 0.35]),
   'bench-concrete': P('concrete-block-bench', { length: 1.9 }, 'road', [0.95, 0.25, 0.3]),
   bin: P('metal-street-trash-can', { height: 1.0 }, 'any', [0.3, 0.5, 0.3]),
-  'bin-wheeled': P('wheeled-trash-bin', { height: 1.1 }, 'any'),
+  'bin-wheeled': P('wheeled-trash-bin', { height: 1.1 }, 'any', [0.32, 0.55, 0.3], 22),
   recycling: P('public-recycling-bin-station', { length: 1.9 }, 'road', [0.95, 0.6, 0.45]),
-  hydrant: P('red-fire-hydrant', { height: 0.8 }, 'road'),
-  meter: P('coin-parking-meter', { height: 1.4 }, 'road'),
+  hydrant: P('red-fire-hydrant', { height: 0.8 }, 'road', [0.18, 0.4, 0.18]),
+  meter: P('coin-parking-meter', { height: 1.4 }, 'road', [0.1, 0.7, 0.1]),
   'pay-station': P('parking-pay-station', { height: 1.6 }, 'road', [0.3, 0.8, 0.3]),
   mailbox: P('curbside-collection-mailbox', { height: 1.3 }, 'road', [0.4, 0.65, 0.35]),
-  bollard: P('steel-street-bollard', { height: 0.95 }, 'any'),
+  bollard: P('steel-street-bollard', { height: 0.95 }, 'any', [0.1, 0.48, 0.1]),
   planter: P('concrete-street-planter', { height: 1.3 }, 'any', [0.5, 0.5, 0.5]),
   'bike-rack': P('steel-bike-rack', { length: 1.9 }, 'along', [0.95, 0.4, 0.25]),
   shelter: P('bus-stop-shelter', { length: 3.6 }, 'away', [1.8, 1.3, 0.7]),
-  clock: P('post-street-clock', { height: 3.6 }, 'road'),
+  clock: P('post-street-clock', { height: 3.6 }, 'road', [0.14, 1.8, 0.14]),
   'ad-column': P('round-advertising-column', { height: 3.2 }, 'any', [0.65, 1.6, 0.65]),
   newsstand: P('street-newsstand-kiosk', { length: 2.6 }, 'road', [1.3, 1.3, 1.3]),
-  'news-box': P('newspaper-vending-box', { height: 1.1 }, 'road'),
+  'news-box': P('newspaper-vending-box', { height: 1.1 }, 'road', [0.25, 0.55, 0.25], 30),
   'food-cart': P('street-food-cart', { length: 2.2 }, 'road', [0.6, 1.0, 1.1]),
   'market-stall': P('wooden-market-stall', { length: 2.6 }, 'road', [1.3, 1.2, 1.3]),
-  fountain: P('outdoor-drinking-fountain', { height: 1.0 }, 'any'),
+  fountain: P('outdoor-drinking-fountain', { height: 1.0 }, 'any', [0.2, 0.5, 0.2]),
   phone: P('telephone-kiosk', { height: 2.4 }, 'road', [0.5, 1.2, 0.5]),
   atm: P('atm-machine', { height: 1.8 }, 'road', [0.4, 0.9, 0.4]),
   vending: P('outdoor-vending-machine', { height: 1.9 }, 'road', [0.55, 0.95, 0.5]),
   'ev-charger': P('ev-charging-station', { height: 1.6 }, 'road', [0.3, 0.8, 0.3]),
   dumpster: P('green-metal-dumpster', { length: 1.9 }, 'any', [0.95, 0.8, 0.6]),
-  pallet: P('wooden-shipping-pallet', { length: 1.2 }, 'any'),
+  pallet: P('wooden-shipping-pallet', { length: 1.2 }, 'any', [0.6, 0.08, 0.5], 18),
   'jersey-barrier': P('concrete-jersey-barrier', { length: 3.0 }, 'along', [1.5, 0.45, 0.35]),
-  cone: P('orange-traffic-cone', { height: 0.7 }, 'any'),
+  cone: P('orange-traffic-cone', { height: 0.7 }, 'any', [0.2, 0.35, 0.2], 4),
   barricade: P('striped-road-barricade', { length: 1.8 }, 'along', [0.9, 0.5, 0.2]),
   scaffold: P('steel-scaffolding-section', { height: 4.0 }, 'along', [1.0, 2.0, 0.8]),
   mixer: P('portable-cement-mixer', { height: 1.5 }, 'any', [0.6, 0.7, 0.6]),
-  wheelbarrow: P('metal-wheelbarrow', { length: 1.4 }, 'any'),
-  bike: P('mountain-bike', { length: 1.8 }, 'along'),
-  scooter: P('mint-green-retro-scooter', { length: 1.9 }, 'along'),
-  'boom-gate': P('parking-boom-barrier-gate', { length: 4.0 }, 'along'),
-  cart: P('shopping-cart', { height: 1.0 }, 'any'),
+  wheelbarrow: P('metal-wheelbarrow', { length: 1.4 }, 'any', [0.7, 0.35, 0.35], 16),
+  bike: P('mountain-bike', { length: 1.8 }, 'along', [0.9, 0.5, 0.2], 14),
+  scooter: P('mint-green-retro-scooter', { length: 1.9 }, 'along', [0.95, 0.55, 0.35], 90),
+  'boom-gate': P('parking-boom-barrier-gate', { length: 4.0 }, 'along', [0.3, 0.6, 0.3]),
+  cart: P('shopping-cart', { height: 1.0 }, 'any', [0.3, 0.5, 0.45], 12),
   // gardens
   shed: P('wooden-garden-shed', { length: 3.0 }, 'road', [1.5, 1.3, 1.3]),
   garage: P('detached-two-car-garage', { length: 7.0 }, 'road', [3.5, 1.8, 3.2]),
   playhouse: P('kids-wooden-playhouse', { height: 2.0 }, 'road', [1.0, 1.0, 1.0]),
   'dog-house': P('wooden-dog-house', { height: 1.0 }, 'road', [0.5, 0.5, 0.6]),
-  gazebo: P('white-wooden-gazebo', { length: 3.6 }, 'any'),
+  gazebo: P('white-wooden-gazebo', { length: 3.6 }, 'any', [0.12, 1.4, 0.12]),
   treehouse: P('wooden-treehouse', { height: 6.0 }, 'any', [1.2, 3.0, 1.2]),
   trampoline: P('backyard-trampoline', { length: 3.6 }, 'any', [1.8, 0.45, 1.8]),
-  grill: P('charcoal-kettle-grill', { height: 1.0 }, 'any'),
+  grill: P('charcoal-kettle-grill', { height: 1.0 }, 'any', [0.3, 0.5, 0.3], 14),
   'patio-table': P('teak-patio-dining-table', { length: 1.9 }, 'any', [0.95, 0.4, 0.8]),
-  umbrella: P('patio-umbrella', { height: 2.5 }, 'any'),
-  lounger: P('wooden-sun-lounger', { length: 1.9 }, 'any'),
-  adirondack: P('wooden-adirondack-chair', { height: 0.95 }, 'any'),
+  umbrella: P('patio-umbrella', { height: 2.5 }, 'any', [0.15, 1.25, 0.15]),
+  lounger: P('wooden-sun-lounger', { length: 1.9 }, 'any', [0.95, 0.3, 0.35], 15),
+  adirondack: P('wooden-adirondack-chair', { height: 0.95 }, 'any', [0.4, 0.48, 0.4], 12),
   swing: P('wooden-garden-swing', { length: 2.6 }, 'any', [1.3, 1.0, 0.7]),
-  'flower-pot': P('terracotta-flower-pot', { height: 0.7 }, 'any'),
-  gnome: P('garden-gnome', { height: 0.45 }, 'any'),
-  'bird-bath': P('stone-bird-bath', { height: 1.0 }, 'any'),
-  'rain-barrel': P('wooden-rain-barrel', { height: 1.0 }, 'any'),
-  compost: P('wooden-compost-bin', { length: 1.2 }, 'any'),
-  mower: P('red-push-lawn-mower', { length: 1.3 }, 'any'),
-  beehive: P('wooden-beehive-box', { height: 1.0 }, 'any'),
+  'flower-pot': P('terracotta-flower-pot', { height: 0.7 }, 'any', [0.25, 0.35, 0.25], 9),
+  gnome: P('garden-gnome', { height: 0.45 }, 'any', [0.12, 0.22, 0.12], 3),
+  'bird-bath': P('stone-bird-bath', { height: 1.0 }, 'any', [0.25, 0.5, 0.25]),
+  'rain-barrel': P('wooden-rain-barrel', { height: 1.0 }, 'any', [0.3, 0.5, 0.3], 40),
+  compost: P('wooden-compost-bin', { length: 1.2 }, 'any', [0.6, 0.45, 0.6]),
+  mower: P('red-push-lawn-mower', { length: 1.3 }, 'any', [0.65, 0.4, 0.3], 25),
+  beehive: P('wooden-beehive-box', { height: 1.0 }, 'any', [0.3, 0.5, 0.3], 20),
   'log-cabin': P('wooden-log-cabin', { length: 9.0 }, 'road', [4.5, 2.2, 3.6]),
   'a-frame': P('a-frame-cabin', { height: 7.0 }, 'road', [3.0, 3.5, 3.0]),
   'beach-hut': P('tropical-beach-bungalow', { length: 7.0 }, 'road', [3.5, 2.0, 3.2]),
-  'stilt-house': P('beach-house-on-stilts', { length: 8.0 }, 'road'),
+  'stilt-house': P('beach-house-on-stilts', { length: 8.0 }, 'road', [3.6, 0.2, 3.2]),
   barn: P('red-wooden-barn', { length: 12.0 }, 'road', [5.0, 4.0, 6.0]),
   workbench: P('wooden-workbench', { length: 1.8 }, 'away', [0.9, 0.5, 0.4]),
   // the airport apron
-  'jet-bridge': P('airport-jet-bridge', { length: 22 }, 'any')
+  'jet-bridge': P('airport-jet-bridge', { length: 22 }, 'any', [11, 2.2, 1.2])
 };
 /** the back-yard sets a Sunset Bay house draws from (the house's seed picks one) */
 const YARDS: string[][] = [
@@ -96,14 +102,18 @@ const YARDS: string[][] = [
   ['treehouse', 'swing'], ['shed', 'bin-wheeled'], ['garage', 'flower-pot']
 ];
 
-interface Spot { kind: string; x: number; y: number; z: number; rot: number; scale: number }
+interface Spot { kind: string; x: number; y: number; z: number; rot: number; scale: number;
+  /** full orientation once a loose prop has been knocked about (else upright at `rot`) */ q?: [number, number, number, number];
+  /** a solid post from the road network (lamp, pole, street tree): a static cylinder, no artwork of its own */ cyl?: { r: number; h: number };
+  /** where this spot's instance lives once the artwork has arrived */ ref?: { e: MeshEntry; i: number } }
+interface MeshEntry { im: THREE.InstancedMesh; x: number; z: number; r: number; spots: Spot[]; mats: Float32Array; small: boolean; dirty?: boolean }
 /** instanced meshes are built per 512 m sector (one draw call per kind and sector) so distant furniture is culled as a block */
 const SECTOR = 512;
 const sectorKey = (x: number, z: number) => Math.floor((x + 4096) / SECTOR) * 1000 + Math.floor((z + 4096) / SECTOR);
 /** how far (m) street furniture is drawn at each quality — beyond that a bench is a few pixels; small clutter (pots, grills, gnomes) only within SMALL_RADIUS */
 const VIEW_RADIUS = { low: 300, medium: 450, high: 1200 } as const;
 const SMALL_RADIUS = { low: 0, medium: 140, high: 300 } as const;
-const isSmall = (def: PropDef) => !def.solid && (def.height ?? def.length ?? 0) < 1.2;
+const isSmall = (def: PropDef) => !!def.mass && (def.height ?? def.length ?? 0) < 1.2;
 /** colliders are streamed on a finer 256 m grid: the 3 × 3 cells around the focus */
 const PHYS_SECTOR = 256; const PHYSICS_RING = 1;
 const physKey = (x: number, z: number) => Math.floor((x + 4096) / PHYS_SECTOR) * 1000 + Math.floor((z + 4096) / PHYS_SECTOR);
@@ -114,21 +124,30 @@ export class PropSystem implements GameSystem {
   private spots: Spot[] = [];
   private byKind = new Map<string, Spot[]>();
   /** one instanced mesh per kind and sector; `mats` holds every instance's matrix, the mesh only draws the ones within the view radius (see compact) */
-  private meshes: { im: THREE.InstancedMesh; x: number; z: number; r: number; spots: Spot[]; mats: Float32Array; small: boolean }[] = [];
+  private meshes: MeshEntry[] = [];
   /** solid spots per sector (physics is streamed: only the sectors around the player carry colliders) */
   private solidBySector = new Map<number, Spot[]>();
   private sectorColliders = new Map<number, RAPIER.Collider[]>();
+  /** loose props (cones, bins, pots…) as dynamic bodies, per physics sector */
+  private dynamics = new Map<number, { s: Spot; body: RAPIER.RigidBody; hy: number }[]>();
   private physicsSector = NaN;
   private requested = false; private disposed = false;
 
   constructor(private game: Game) {
     this.plant();
-    for (const s of this.spots) { let arr = this.byKind.get(s.kind); if (!arr) { arr = []; this.byKind.set(s.kind, arr); } arr.push(s); if (PROPS[s.kind]?.solid) { const k = physKey(s.x, s.z); let b = this.solidBySector.get(k); if (!b) { b = []; this.solidBySector.set(k, b); } b.push(s); } }
+    for (const s of this.spots) { let arr = this.byKind.get(s.kind); if (!arr) { arr = []; this.byKind.set(s.kind, arr); } arr.push(s); if (PROPS[s.kind]) this.registerSolid(s); }
+    // lamp posts, utility poles and street trees from the road network: static cylinders (the artwork is the road renderer's)
+    for (const q of game.roads?.solids ?? []) this.registerSolid({ kind: '#post', x: q.x, y: q.y, z: q.z, rot: 0, scale: 1, cyl: { r: q.r, h: q.h } });
     const f = game.focus; this.syncPhysics(f.x, f.z);
     game.scene.add(this.group);
   }
+  private registerSolid(s: Spot) { const k = physKey(s.x, s.z); let b = this.solidBySector.get(k); if (!b) { b = []; this.solidBySector.set(k, b); } b.push(s); }
   /** colliders currently in the physics world (tests / diagnostics) */
-  get colliderCount() { let n = 0; for (const l of this.sectorColliders.values()) n += l.length; return n; }
+  get colliderCount() { let n = 0; for (const l of this.sectorColliders.values()) n += l.length; for (const l of this.dynamics.values()) n += l.length; return n; }
+  /** dynamic (loose) prop bodies currently simulated */
+  get dynamicCount() { let n = 0; for (const l of this.dynamics.values()) n += l.length; return n; }
+  /** the loose props near a point with their bodies (tests: kick a cone) */
+  dynamicsNear(x: number, z: number, r: number) { const out: { s: Spot; body: RAPIER.RigidBody }[] = []; for (const l of this.dynamics.values()) for (const d of l) if (Math.hypot(d.s.x - x, d.s.z - z) < r) out.push(d); return out; }
 
   /** counts per kind (tests and the debug overlay) */
   census(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, v] of this.byKind) o[k] = v.length; o.total = this.spots.length; return o; }
@@ -139,6 +158,7 @@ export class PropSystem implements GameSystem {
   update(dt: number) {
     const f = this.game.focus;
     this.syncPhysics(f.x, f.z);
+    this.syncDynamics(f.x, f.z);
     this.cull(f.x, f.z, dt);
     // the artwork is requested once the world is running (not in the constructor, so the boot screen is not held up);
     // kinds that did not arrive (network down, CDN suspended) are asked for again every minute until they do or fail for good
@@ -166,9 +186,11 @@ export class PropSystem implements GameSystem {
     for (const arr of sectors.values()) {
       const im = new THREE.InstancedMesh(geo, mat, arr.length); im.name = `props:${kind}`; im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const mats = new Float32Array(arr.length * 16); let cx = 0, cz = 0;
-      arr.forEach((s, i) => { Q.setFromAxisAngle(Y, s.rot); T.set(s.x, s.y, s.z); S.setScalar(s.scale); M.compose(T, Q, S); M.toArray(mats, i * 16); cx += s.x; cz += s.z; });
+      const e: MeshEntry = { im, x: 0, z: 0, r: 0, spots: arr, mats, small };
+      arr.forEach((s, i) => { if (s.q) Q.set(s.q[0], s.q[1], s.q[2], s.q[3]); else Q.setFromAxisAngle(Y, s.rot); T.set(s.x, s.y, s.z); S.setScalar(s.scale); M.compose(T, Q, S); M.toArray(mats, i * 16); cx += s.x; cz += s.z; s.ref = { e, i }; });
       cx /= arr.length; cz /= arr.length; let r = 0; for (const s of arr) r = Math.max(r, Math.hypot(s.x - cx, s.z - cz));
-      const e = { im, x: cx, z: cz, r, spots: arr, mats, small }; this.meshes.push(e); this.group.add(im);
+      e.x = cx; e.z = cz; e.r = r; this.meshes.push(e); this.group.add(im);
+      if (small) this.physicsSector = NaN; // the clutter's bodies wait for its artwork: resync
       this.compact(e, f.x, f.z, view);
     }
   }
@@ -188,7 +210,7 @@ export class PropSystem implements GameSystem {
       this.compact(e, fx, fz, view);
     }
   }
-  private compact(e: { im: THREE.InstancedMesh; spots: Spot[]; mats: Float32Array }, fx: number, fz: number, view: number) {
+  private compact(e: MeshEntry, fx: number, fz: number, view: number) {
     const v2 = view * view; const dst = e.im.instanceMatrix.array as Float32Array; let k = 0;
     for (let i = 0; i < e.spots.length; i++) { const s = e.spots[i]; const dx = s.x - fx, dz = s.z - fz; if (dx * dx + dz * dz > v2) continue; dst.set(e.mats.subarray(i * 16, i * 16 + 16), k * 16); k++; }
     e.im.count = k; e.im.visible = k > 0;
@@ -204,15 +226,43 @@ export class PropSystem implements GameSystem {
     for (let dz = -PHYSICS_RING; dz <= PHYSICS_RING; dz++) for (let dx = -PHYSICS_RING; dx <= PHYSICS_RING; dx++) {
       const k = (sx + dx) * 1000 + (sz + dz); const list = this.solidBySector.get(k); if (!list) continue; wanted.add(k);
       if (this.sectorColliders.has(k)) continue;
-      const cols: RAPIER.Collider[] = [];
+      const cols: RAPIER.Collider[] = []; const dyn: { s: Spot; body: RAPIER.RigidBody; hy: number }[] = [];
       for (const s of list) {
-        const def = PROPS[s.kind]; if (!def?.solid) continue; const [hx, hy, hz] = def.solid;
-        const desc = RAPIER.ColliderDesc.cuboid(hx * s.scale, hy * s.scale, hz * s.scale).setTranslation(s.x, s.y + hy * s.scale, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
+        if (s.cyl) { const desc = RAPIER.ColliderDesc.cylinder(s.cyl.h / 2, s.cyl.r).setTranslation(s.x, s.y + s.cyl.h / 2, s.z).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8); const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: 'post' }); cols.push(c); continue; }
+        const def = PROPS[s.kind]; if (!def) continue; const [hx, hy, hz] = footprint(def).map((v) => v * s.scale) as [number, number, number];
+        if (def.mass && (!isSmall(def) || this.dressed.has(s.kind))) {
+          // a loose object: a dynamic body with the prop's mass, resting where it was last left
+          const rb = RAPIER.RigidBodyDesc.dynamic().setTranslation(s.x, s.y + hy + 0.02, s.z).setLinearDamping(0.6).setAngularDamping(1.2).setCanSleep(true);
+          if (s.q) rb.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }); else rb.setRotation(quatY(s.rot));
+          const body = ph.world.createRigidBody(rb);
+          const c = ph.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setMass(def.mass).setFriction(0.9).setRestitution(0.1).setCollisionGroups(groups(GROUP_PROP, ALL)), body);
+          ph.tag?.(c, { prop: s.kind, loose: true }); body.sleep(); dyn.push({ s, body, hy }); continue;
+        }
+        const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(s.x, s.y + hy, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
         const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: s.kind }); cols.push(c);
       }
+      if (dyn.length) this.dynamics.set(k, dyn);
       this.sectorColliders.set(k, cols);
     }
     for (const [k, cols] of this.sectorColliders) if (!wanted.has(k)) { for (const c of cols) ph.removeCollider(c); this.sectorColliders.delete(k); }
+    for (const [k, dyn] of this.dynamics) if (!wanted.has(k)) { for (const d of dyn) { this.writeBack(d); ph.removeBody(d.body); } this.dynamics.delete(k); }
+  }
+  /** Remember where a loose prop ended up (so it is still there when its sector streams back in). */
+  private writeBack(d: { s: Spot; body: RAPIER.RigidBody; hy: number }) {
+    const t = d.body.translation(), r = d.body.rotation(); const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    d.s.x = t.x; d.s.z = t.z; d.s.y = t.y - up.y * d.hy; d.s.q = [r.x, r.y, r.z, r.w];
+  }
+  /** Loose props that moved this frame carry their body's pose into the instanced mesh. */
+  private syncDynamics(fx: number, fz: number) {
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), T = new THREE.Vector3(), S = new THREE.Vector3(), U = new THREE.Vector3(); const dirty = new Set<MeshEntry>();
+    for (const dyn of this.dynamics.values()) for (const d of dyn) {
+      const b = d.body; if (b.isSleeping()) continue;
+      const t = b.translation(), r = b.rotation(); Q.set(r.x, r.y, r.z, r.w); U.set(0, 1, 0).applyQuaternion(Q);
+      d.s.x = t.x; d.s.z = t.z; d.s.y = t.y - U.y * d.hy; d.s.q = [r.x, r.y, r.z, r.w];
+      if (d.s.ref) { T.set(t.x - U.x * d.hy, t.y - U.y * d.hy, t.z - U.z * d.hy); S.setScalar(d.s.scale); M.compose(T, Q, S); M.toArray(d.s.ref.e.mats, d.s.ref.i * 16); dirty.add(d.s.ref.e); }
+      if (t.y < -50) { b.setTranslation({ x: d.s.x, y: this.game.terrain.groundAt(d.s.x, d.s.z) + d.hy + 0.5, z: d.s.z }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+    }
+    const q = mintQuality(); for (const e of dirty) this.compact(e, fx, fz, e.small ? SMALL_RADIUS[q] : VIEW_RADIUS[q]);
   }
 
   /* ───────── where things go ───────── */
@@ -371,7 +421,7 @@ export class PropSystem implements GameSystem {
     }
   }
 
-  dispose() { this.disposed = true; this.group.removeFromParent(); for (const m of this.meshes) m.im.dispose(); const ph = this.game.physics; if (ph?.world) for (const cols of this.sectorColliders.values()) for (const c of cols) ph.removeCollider(c); this.sectorColliders.clear(); }
+  dispose() { this.disposed = true; this.group.removeFromParent(); for (const m of this.meshes) m.im.dispose(); const ph = this.game.physics; if (ph?.world) { for (const cols of this.sectorColliders.values()) for (const c of cols) ph.removeCollider(c); for (const dyn of this.dynamics.values()) for (const d of dyn) ph.removeBody(d.body); } this.sectorColliders.clear(); }
 }
 
 /* ───────── helpers ───────── */

@@ -49,6 +49,9 @@ export class RoadNetwork {
 
   // ── street furniture: lamps, trees, power poles — recorded as cheap jobs per 512 m cell, built near the player, dropped when far ──
   private jobs = new Map<number, FurnitureJob[]>();
+  /** Solid street furniture (lamp posts, street trees, palms): cylinders the physics layer streams colliders for. */
+  readonly solids: { x: number; y: number; z: number; r: number; h: number }[] = [];
+  private solid(x: number, y: number, z: number, r: number, h: number) { this.solids.push({ x, y, z, r, h }); }
   private built = new Map<number, THREE.Mesh[]>();
   /** cells whose furniture is kept: the player's own plus any neighbour closer than this (m) */
   furnitureRadius = 420;
@@ -323,7 +326,7 @@ export class RoadNetwork {
         const other = this.terrain.roadAt(at.x, at.z); if (other && other.profile !== p) continue; if (this.terrain.onOtherRoad(p, at.x, at.z)) continue;
         if (this.terrain.onOtherRoad(p, at.x + at.tx * 5, at.z + at.tz * 5) || this.terrain.onOtherRoad(p, at.x - at.tx * 5, at.z - at.tz * 5)) continue;
         const y = at.y + pv.lift; const { x, z } = at; const sc = 1.15 + ((k * 5 + seed + side) % 4) * 0.12; const a = ((k * 13 + seed) % 10) * 0.63;
-        this.defer(x, z, (b) => { b.props.push(cylinder(0.7, 0.8, 0.18, 8, '#e4ded2', x, y + 0.09, z)); const g = palm(); g.scale(sc, sc, sc); g.rotateY(a); g.translate(x, y + 0.1, z); b.foliage.push(g); });
+        this.solid(x, y, z, 0.26, 3.5); this.defer(x, z, (b) => { b.props.push(cylinder(0.7, 0.8, 0.18, 8, '#e4ded2', x, y + 0.09, z)); const g = palm(); g.scale(sc, sc, sc); g.rotateY(a); g.translate(x, y + 0.1, z); b.foliage.push(g); });
       }
       return;
     }
@@ -338,7 +341,7 @@ export class RoadNetwork {
         const at = this.alongRoad(p, s, side * off);
         const other = this.terrain.roadAt(at.x, at.z); if (other && other.profile !== p) continue; if (this.terrain.onOtherRoad(p, at.x, at.z)) continue;
         if (this.terrain.onOtherRoad(p, at.x + at.tx * 4, at.z + at.tz * 4) || this.terrain.onOtherRoad(p, at.x - at.tx * 4, at.z - at.tz * 4)) continue; // not right at a corner
-        const y = at.y + pv.lift; const v = ((k * 7 + seed) % 5) / 5; const yaw = Math.atan2(at.tx, at.tz); const { x, z } = at;
+        const y = at.y + pv.lift; const v = ((k * 7 + seed) % 5) / 5; const yaw = Math.atan2(at.tx, at.tz); const { x, z } = at; this.solid(x, y, z, 0.17, 3.0);
         this.defer(x, z, (b) => {
           b.props.push(box(1.3, 0.05, 1.3, '#4a3a2c', x, y + 0.02, z, yaw));
           if (style === 'civic') {
@@ -392,7 +395,7 @@ export class RoadNetwork {
         const y = at.y + pv.lift; const yaw = Math.atan2(at.tx, at.tz); const roadY = at.y + rl;
         // the arm reaches towards the carriageway: -side along the road normal
         const nx = -at.tz * -side, nz = at.tx * -side; const armYaw = Math.atan2(nx, nz) + Math.PI / 2;
-        const { x, z } = at;
+        const { x, z } = at; this.solid(x, y, z, 0.14, 3.6);
         if (style === 'civic') this.defer(x, z, (b) => {
           const H = 4.6; const post = '#2f4a3a';
           b.props.push(cylinder(0.07, 0.13, H, 5, post, x, y + H / 2, z, true), cylinder(0.22, 0.26, 0.5, 5, post, x, y + 0.25, z), box(1.5, 0.08, 0.08, post, x, y + H - 0.1, z, yaw + Math.PI / 2));
@@ -470,6 +473,7 @@ export class RoadNetwork {
     const H = tokyo ? 9.4 : 8.2; const poleCol = tokyo ? '#9a9a96' : '#8a847a', armCol = tokyo ? '#7d7d7a' : '#6e6860';
     for (let k = 0; k < poles.length; k++) {
       const [x, y, z, yaw, roadY] = poles[k]; const next = k + 1 < poles.length && Math.hypot(poles[k + 1][0] - x, poles[k + 1][2] - z) <= SPAN * 1.6 ? poles[k + 1] : null;
+      this.solid(x, y, z, 0.16, H);
       this.defer(x, z, (b) => {
         b.props.push(tokyo ? cylinder(0.14, 0.2, H, 5, poleCol, x, y + H / 2, z, true) : box(0.24, H, 0.24, poleCol, x, y + H / 2, z, yaw), box(0.2, 0.18, 1.5, armCol, x, y + H - 0.35, z, yaw), box(0.2, 0.14, 0.9, armCol, x, y + H - 1.1, z, yaw));
         if (tokyo) {

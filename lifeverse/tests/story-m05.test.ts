@@ -135,7 +135,7 @@ describe('story mode · M05 Wheels', () => {
     const card = document.querySelector('.panel'); expect(card?.textContent).toContain('Mission passed'); expect(card?.textContent).toContain('Nineties Family Sedan'); expect(card?.textContent).toContain('D05'); expect(card?.textContent).toContain('handbrake turn nailed'); expect(card?.textContent).toContain('2 goes');
     panelButtons().find((b) => b.textContent === 'Continue')!.click(); h.tick(0.1);
     h.press('enterVehicle'); h.tick(1.0); expect(vm.current).toBeNull(); expect(interact.suppressed).toBe(false); expect(g.player.mode).toBe('walk');
-    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.length).toBe(0); // M06 is not written yet
+    h.tick(1); expect(npcs.npcs.every((n) => !n.scripted)).toBe(true); expect(g.hudState.markers.map((m) => m.label)).toEqual(['M06 School Run']); // the next mission's marker is up
     expect(vm.byId('m05-lot-1')).toBeNull(); expect(vm.byId('m05-lot-2')).toBeNull(); // the rest of the lot is cleared; yours stays
     expect(vm.byId('m05-lot-0')).toBe(car); expect(eco.money + eco.debt).toBeGreaterThan(money0); // the fuel money came from Tomas; the car is on the books
     expect((story.progress.allies as Record<string, number>).tomas).toBeGreaterThan(50);

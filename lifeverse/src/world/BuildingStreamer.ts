@@ -22,6 +22,14 @@ const LEAF_MAT = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 
 const LEAF_THICK = 0.08;
 const SWING = 1.75; // radians a leaf swings inward when someone stands at the door
 const _m = new THREE.Matrix4(), _t = new THREE.Matrix4(), _r = new THREE.Matrix4(), _s = new THREE.Matrix4();
+/** generated buildings kept around for re-streaming (a dense district has ~250 in view; the rest is cheap to regenerate) */
+const PARTS_CACHE = 600;
+/** merge each material class of a building's generated parts into a single geometry and drop the originals */
+function compactParts(p: BuildingParts): BuildingParts {
+  const one = (list: THREE.BufferGeometry[]) => { if (list.length <= 1) return list; const m = merge(list); for (const g of list) g.dispose(); return m ? [m] : []; };
+  p.solid = one(p.solid); p.emissive = one(p.emissive); p.glass = one(p.glass); p.signs = one(p.signs);
+  return p;
+}
 
 export class BuildingStreamer {
   readonly group = new THREE.Group();
@@ -56,10 +64,21 @@ export class BuildingStreamer {
   private keyAt(x: number, z: number) { return Math.floor((x + WORLD_HALF) / CHUNK) * 1000 + Math.floor((z + WORLD_HALF) / CHUNK); }
   private key(cx: number, cz: number) { return cx * 1000 + cz; }
 
+  /**
+   * A building's parts, generated once and kept in a small LRU cache. The generator hands back one geometry per
+   * ledge, window and sign (a tower is a few hundred of them); the cache keeps them pre-merged into one geometry per
+   * material class instead, which is what the chunk merge wants anyway and costs ~50x fewer JS objects — the old
+   * per-part cache of 1500 buildings held over a million buffer attributes and sat at ~800 MB of heap in a dense district.
+   */
   parts(b: PlacedBuilding): BuildingParts {
-    let p = this.partsCache.get(b.id); if (!p) { p = buildBuilding(b); this.partsCache.set(b.id, p); if (this.partsCache.size > 1500) this.partsCache.clear(); }
+    let p = this.partsCache.get(b.id);
+    if (p) { this.partsCache.delete(b.id); this.partsCache.set(b.id, p); return p; } // touch: Map order is the LRU order
+    p = compactParts(buildBuilding(b)); this.partsCache.set(b.id, p);
+    while (this.partsCache.size > PARTS_CACHE) { const k = this.partsCache.keys().next().value as string; this.partsCache.delete(k); }
     return p;
   }
+  /** buildings whose generated geometry is currently cached (tests) */
+  get cachedParts() { return this.partsCache.size; }
 
   update(fx: number, fz: number, dt: number) {
     const cx = Math.floor((fx + WORLD_HALF) / CHUNK), cz = Math.floor((fz + WORLD_HALF) / CHUNK);

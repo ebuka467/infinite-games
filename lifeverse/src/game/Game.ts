@@ -70,6 +70,7 @@ export class Game {
   private faultReporting = false;
   /** focus for streaming (player or vehicle) */
   readonly focus = new THREE.Vector3();
+  private tmpDir = new THREE.Vector3();
   /** HUD state provided by systems */
   /** duration of the last rendered frame in seconds (clamped) */ lastDt = 1 / 60;
   hudState: HudState = { hour: 8, day: 1, weekday: 'Mon', money: 0, district: '', health: 100, stamina: 100, energy: 100, hunger: 100, wanted: 0, wantedFlash: false, x: 0, z: 0, heading: 0, speedKmh: null, inVehicle: false, vehicle: null, objective: null, waypoint: null, home: null, prompt: null, perf: '', crosshair: false, cinematic: false, skipProgress: null, radio: null, weapon: null, markers: [] };
@@ -99,7 +100,7 @@ export class Game {
     this.renderer.shadowMap.enabled = s.quality !== 'low';
     if (this.post && this.post.quality !== s.quality) this.post.setQuality(s.quality);
     groundDetail.setQuality(s.quality, this.renderer); // photographic ground sets: off / 512² / 1024²
-    if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 2048 : 1024); }
+    if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 4096 : s.quality === 'medium' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
     // detailed buildings within N chunks (the massing boxes stand in beyond): 25 / 49 / 121 chunks of ~50k triangles each
     if (this.roads) this.roads.furnitureRadius = s.quality === 'high' ? 520 : s.quality === 'medium' ? 420 : 240;
@@ -138,7 +139,10 @@ export class Game {
     this.terrainStreamer = new TerrainStreamer(this.terrain, this.physics, Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)));
     this.scene.add(this.terrainStreamer.group);
     this.sky = new Sky(this.scene);
-    if (!(navigator.userAgent ?? '').includes('jsdom')) { const env = this.sky.buildEnvironment(this.renderer); setMintEnvironment(env); setSurfaceEnvironment(env); } // reflections for car paint and window glass (not in the headless harness)
+    // reflections for car paint and window glass, re-baked with the time of day (not in the headless harness)
+    this.sky.onEnvironment((env) => { setMintEnvironment(env); setSurfaceEnvironment(env); });
+    if (!(navigator.userAgent ?? '').includes('jsdom')) this.sky.buildEnvironment(this.renderer);
+
     this.water = new Water(); this.scene.add(this.water.group);
     this.beacons = new Beacons(); this.scene.add(this.beacons.group);
     this.input.attach(this.canvas);
@@ -150,7 +154,7 @@ export class Game {
     this.scene.add(this.player.group);
     this.focus.copy(this.player.position);
     this.hud = new Hud(this.uiRoot, this.input); this.touch = new TouchControls(this.uiRoot, this.input);
-    if (!(navigator.userAgent ?? '').includes('jsdom')) { try { this.post = new PostFX(this.renderer, this.scene, this.camera.camera, this.settings.quality); } catch (e) { this.post = null; console.warn('post-processing unavailable, rendering directly', e); } }
+    if (!(navigator.userAgent ?? '').includes('jsdom')) { try { this.post = new PostFX(this.renderer, this.scene, this.camera.camera, this.settings.quality, this.sky.sunMesh); } catch (e) { this.post = null; console.warn('post-processing unavailable, rendering directly', e); } }
     this.applySettings();
     this.terrainStreamer.update(this.focus.x, this.focus.z); this.buildings.update(this.focus.x, this.focus.z, 0); this.roads.updateFurniture(this.focus.x, this.focus.z);
     this.canvas.addEventListener('wheel', (e) => { if (!this.input.blocked) this.camera.zoom(Math.sign(e.deltaY)); }, { passive: true });
@@ -229,6 +233,7 @@ export class Game {
       this.buildings.update(this.focus.x, this.focus.z, dt);
       this.roads.updateFurniture(this.focus.x, this.focus.z);
       const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
+      { const d = this.camera.camera.getWorldDirection(this.tmpDir); this.sky.lookAhead(d.x, d.z); } // shadow detail goes where the camera looks
       this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
       setMintEnvIntensity(this.sky.environmentIntensity); setSurfaceEnvIntensity(this.sky.environmentIntensity);
       this.water.update(dt, this.focus, this.settings.reduceMotion, storm); this.water.setNightTint(this.sky.nightFactor);
@@ -236,7 +241,7 @@ export class Game {
       setNightFactor(this.sky.nightFactor); setWetFactor(this.sky.wetness);
     });
     this.guarded('camera', () => this.camera.update(dt, this.cameraTarget(), this.player.heading, this.player.speed, this.settings.reduceMotion, this.vehicleHeading, this.vehicleSize));
-    this.guarded('render', () => { if (this.post?.active) { this.post.setMood(this.sky.nightFactor, this.sky.weather === 'clear' ? 0 : this.sky.weather === 'cloudy' ? 0.5 : 1); this.post.render(dt); } else this.renderer.render(this.scene, this.camera.camera); });
+    this.guarded('render', () => { if (this.post?.active) { this.post.setMood(this.sky.nightFactor, this.sky.weather === 'clear' ? 0 : this.sky.weather === 'cloudy' ? 0.5 : 1, this.sky.sunVisible); this.post.render(dt); } else this.renderer.render(this.scene, this.camera.camera); });
     const ms = performance.now() - t0; this.frameMs = this.frameMs * 0.9 + ms * 0.1;
     this.fpsSamples.push(now); while (this.fpsSamples.length && this.fpsSamples[0] < now - 1000) this.fpsSamples.shift(); this.fps = this.fpsSamples.length;
     this.adaptResolution(dt);

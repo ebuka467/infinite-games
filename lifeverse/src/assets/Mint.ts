@@ -97,6 +97,10 @@ export const TRI_BUDGET: Record<MintQuality, Record<MintGroup, number>> = {
   high: { vehicles: 20000, animals: 6000, houses: 20000, props: 12000, tools: 4000, characters: 12000, aircraft: 20000, khronos: 16000 }
 };
 export const triBudget = (g: MintGroup) => TRI_BUDGET[quality][g];
+/** groups whose consumers decimate after cutting the mesh up (the full-resolution mesh is what they get) */
+const deferred = new Set<MintGroup>();
+export function deferDecimation(g: MintGroup, on = true) { if (on) deferred.add(g); else deferred.delete(g); }
+export const decimationDeferred = (g: MintGroup) => deferred.has(g);
 /** street / garden furniture: triangles for a ~1 m piece; bigger pieces (sheds, gazebos) get up to 2.5× (PropSystem) */
 export const PROP_TRIS: Record<MintQuality, number> = { low: 1200, medium: 2500, high: 6000 };
 let simplifierReady: Promise<boolean> | null = null;
@@ -237,8 +241,9 @@ export function bakeScene(scene: THREE.Object3D, slug: string, entry: MintEntry)
     const merged = same ? mergeGeometries(geos, false) : null;
     if (merged) { for (const g of geos) g.dispose(); raw.push({ geo: merged, mat }); } else for (const g of geos) raw.push({ geo: g, mat });
   }
-  // trim to the quality budget (see TRI_BUDGET); the share is split between parts when a file has several
-  const budget = triBudget(entry.g); if (triangles > budget * 1.2) { for (const p of raw) p.geo = decimate(p.geo, Math.max(200, Math.round(budget * ((p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3) / triangles))); triangles = 0; for (const p of raw) triangles += p.geo.index ? p.geo.index.count / 3 : p.geo.attributes.position.count / 3; }
+  // trim to the quality budget (see TRI_BUDGET); the share is split between parts when a file has several. Groups that are
+  // cut up after loading (vehicles: body, wheels and doors — see VehicleModel.rigMint) are trimmed part by part there instead.
+  const budget = triBudget(entry.g); if (triangles > budget * 1.2 && !deferred.has(entry.g)) { for (const p of raw) p.geo = decimate(p.geo, Math.max(200, Math.round(budget * ((p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3) / triangles))); triangles = 0; for (const p of raw) triangles += p.geo.index ? p.geo.index.count / 3 : p.geo.attributes.position.count / 3; }
   const box = new THREE.Box3(); for (const p of raw) { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox!); }
   const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
   for (const p of raw) { p.geo.translate(-c.x, -box.min.y, -c.z); p.geo.computeBoundingBox(); p.geo.computeBoundingSphere(); }

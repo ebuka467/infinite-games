@@ -101,14 +101,23 @@ export class Sky {
   private shadowsEnabled = true;
   /** current sun elevation (sine of the angle above the horizon, -1..1) — read by anything that wants golden hour */
   elevation = 1;
+  /** the sun as geometry: an HDR disc that follows the camera along the sun direction. The sky shader paints its own disc;
+   *  this one exists for the post stack — the god-rays pass scatters whatever of it the buildings leave uncovered. */
+  readonly sunMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  /** daylight 0..1 and how much of the sun the weather hides — read by the post stack each frame */
+  daylight = 1; sunVisible = 1;
 
   constructor(readonly scene: THREE.Scene) {
+    this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.8, 2.4), fog: false, transparent: true, depthWrite: false, toneMapped: false }));
+    this.sunMesh.scale.setScalar(48); this.sunMesh.frustumCulled = false; this.sunMesh.renderOrder = -9;
+    this.group.add(this.sunMesh);
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 16), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: skyVert, fragmentShader: skyFrag, side: THREE.BackSide, depthWrite: false, fog: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
     this.group.add(this.dome);
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
-    const cam = this.sun.shadow.camera as THREE.OrthographicCamera; cam.left = -90; cam.right = 90; cam.top = 90; cam.bottom = -90; cam.near = 1; cam.far = 600;
-    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.5;
+    // the shadow frustum is pushed ahead of the camera each frame (see update), so ±75 m covers what is on screen at street level
+    const cam = this.sun.shadow.camera as THREE.OrthographicCamera; cam.left = -75; cam.right = 75; cam.top = 75; cam.bottom = -75; cam.near = 1; cam.far = 600;
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.35; this.sun.shadow.radius = 3;
     this.group.add(this.sun, this.sun.target, this.hemi, this.ambient);
     // soft billboard clouds: two silhouettes, each an instanced plane that turns to face the viewer
     const CLOUDS = 150;
@@ -132,30 +141,52 @@ export class Sky {
 
   /** pre-filtered sky for reflections (see buildEnvironment); null until a renderer has baked it */
   environment: THREE.Texture | null = null;
+  private renderer: THREE.WebGLRenderer | null = null; private pmrem: THREE.PMREMGenerator | null = null;
+  private envScene: THREE.Scene | null = null; private envSun: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null; private envTarget: THREE.WebGLRenderTarget | null = null;
+  private envHour = -99; private envOver = -1; private envAt = -1e9; private envListeners: ((env: THREE.Texture | null) => void)[] = [];
+  private lastHour = 12;
+  /** called with every new bake (the first one too, if it has happened): hand the texture to the materials that mirror the sky */
+  onEnvironment(fn: (env: THREE.Texture | null) => void) { this.envListeners.push(fn); if (this.environment) fn(this.environment); }
   /** how bright the reflections should be right now: 1 by day, a sliver by night (set in update) */
   environmentIntensity = 1;
   /**
-   * Bake a small, fixed reflection environment: a blue-to-haze sky gradient, a warm ground and a sun. Car paint, chrome
-   * and glass pick it up through Mint.reflectSky, and the whole scene uses it as scene.environment for a touch of sky
-   * light on every surface. One bake per renderer (a few ms on a real GPU); time of day only scales the intensity.
+   * The reflection environment is the sky itself: the sky dome's shader (same uniforms, so the same colours, sun and dusk
+   * band as the one on screen) rendered into a small cube map and pre-filtered. Car paint, chrome and glass pick it up through
+   * Mint.reflectSky / Materials.setSurfaceEnvironment, and the whole scene uses it as scene.environment, so every surface is
+   * lit a little by the sky it stands under — blue at noon, amber at sunset, navy at night. Re-baked as the clock moves
+   * (every quarter hour of game time, or when the weather turns), a couple of milliseconds each time on a real GPU.
    */
   buildEnvironment(renderer: THREE.WebGLRenderer) {
-    if (this.environment) return this.environment;
-    try {
-      const scene = new THREE.Scene();
-      const dome = new THREE.SphereGeometry(50, 32, 16); const col = new Float32Array(dome.attributes.position.count * 3);
-      const zenith = new THREE.Color(0x3d86dc), horizon = new THREE.Color(0xdcebf7), ground = new THREE.Color(0x7d8468), deep = new THREE.Color(0x474c3c), c = new THREE.Color();
-      for (let i = 0; i < col.length / 3; i++) { const y = dome.attributes.position.getY(i) / 50; if (y >= 0) c.copy(horizon).lerp(zenith, Math.pow(y, 0.6)); else c.copy(ground).lerp(deep, Math.min(1, -y * 2)); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
-      dome.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      scene.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-      const sun = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(16, 15, 13) })); sun.position.set(18, 26, -30); scene.add(sun); // hdr-bright
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(9, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.5, 1.3), transparent: true, opacity: 0.35 })); glow.position.copy(sun.position); scene.add(glow);
-      const pmrem = new THREE.PMREMGenerator(renderer); const rt = pmrem.fromScene(scene, 0.04, 0.1, 200); pmrem.dispose(); dome.dispose();
-      this.environment = rt.texture;
-      this.scene.environment = this.environment; this.scene.environmentIntensity = 0.35;
-    } catch { this.environment = null; }
-    return this.environment;
+    this.renderer = renderer; this.bakeEnvironment(true); return this.environment;
   }
+  private bakeEnvironment(force: boolean) {
+    const renderer = this.renderer; if (!renderer) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now(); const over = this.weatherBlend;
+    const gap = Math.abs(this.envHour - this.lastHour); const hourGap = Math.min(gap, 24 - gap);
+    if (!force && (now - this.envAt < 2500 || (hourGap < 0.25 && Math.abs(over - this.envOver) < 0.08))) return;
+    try {
+      if (!this.envScene) {
+        this.envScene = new THREE.Scene();
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), this.dome.material); dome.frustumCulled = false; this.envScene.add(dome);
+        // a fatter, brighter sun than the shader's pin-point disc, so the pre-filtered mips keep a proper highlight for car paint
+        this.envSun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 13, 11), toneMapped: false })); this.envScene.add(this.envSun);
+        const glow = new THREE.Mesh(new THREE.SphereGeometry(11, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.3, 1.1), transparent: true, opacity: 0.3, toneMapped: false })); this.envSun.add(glow);
+      }
+      const sunDir = this.uniforms.sunDir.value; const strength = this.daylight * (1 - 0.9 * over);
+      this.envSun!.position.copy(sunDir).multiplyScalar(90); this.envSun!.visible = strength > 0.02;
+      this.envSun!.material.color.copy(this.uniforms.sunColor.value).multiplyScalar(14 * strength);
+      this.pmrem ??= new THREE.PMREMGenerator(renderer);
+      const rt = this.pmrem.fromScene(this.envScene, 0.03, 0.1, 300, { size: 128 });
+      const old = this.envTarget; this.envTarget = rt; this.environment = rt.texture;
+      this.scene.environment = this.environment;
+      for (const fn of this.envListeners) fn(this.environment);
+      old?.dispose();
+      this.envHour = this.lastHour; this.envOver = over; this.envAt = now;
+    } catch { this.environment = null; }
+  }
+  /** where the camera looks (x/z): the shadow frustum is centred a little that way so the view ahead gets the detail */
+  private shadowAhead = new THREE.Vector2();
+  lookAhead(dirX: number, dirZ: number) { if (dirX || dirZ) this.shadowAhead.set(dirX, dirZ).normalize().multiplyScalar(30); }
   setShadows(on: boolean) { this.shadowsEnabled = on; this.sun.castShadow = on; }
   setShadowQuality(size: number) { this.sun.shadow.mapSize.set(size, size); (this.sun.shadow.map as any)?.dispose?.(); (this.sun.shadow as any).map = null; }
 
@@ -176,8 +207,8 @@ export class Sky {
     const targetBlend = this.weather === 'clear' ? 0 : this.weather === 'cloudy' ? 0.55 : this.weather === 'fog' ? 0.7 : this.weather === 'snow' ? 0.8 : this.weather === 'rain' ? 0.85 : 1;
     this.weatherBlend = lerp(this.weatherBlend, targetBlend, 1 - Math.exp(-dt * 0.4));
     const { elev, dir: sunDir, t } = Sky.solar(hour);
-    this.elevation = elev;
-    const daylight = smoothstep(-0.09, 0.16, elev);
+    this.elevation = elev; this.lastHour = hour;
+    const daylight = smoothstep(-0.09, 0.16, elev); this.daylight = daylight;
     const night = 1 - daylight;
     const dusk = (1 - smoothstep(0, 0.32, Math.abs(elev))) * (0.35 + 0.65 * daylight);
     const over = this.weatherBlend;
@@ -206,13 +237,21 @@ export class Sky {
     this.sun.color.set(0xfff6e8).lerp(new THREE.Color(0xffa060), low * 0.75).lerp(new THREE.Color(0xa9bbd6), over * 0.6);
     if (night > 0.65) { this.sun.color.set(0x8fa6d6); this.sun.intensity = 0.22 * (1 - over * 0.5); }
     const lightDir = night > 0.65 ? moonDir : sunDir.clone().setY(Math.max(sunDir.y, 0.12)).normalize();
-    this.sun.position.copy(focus).addScaledVector(lightDir, 260); this.sun.target.position.copy(focus);
+    // the shadow frustum follows the focus, slid a little along the view so more of what is in front of the camera is covered
+    const ahead = this.shadowAhead; this.sun.position.set(focus.x + ahead.x, focus.y, focus.z + ahead.y).addScaledVector(lightDir, 260); this.sun.target.position.set(focus.x + ahead.x, focus.y, focus.z + ahead.y);
     this.sun.castShadow = this.shadowsEnabled && (daylight > 0.05 || night > 0.65);
+    // the sun disc for the god-rays pass: along the sun direction, far out but inside the camera's range; hidden once it has set
+    this.sunVisible = (1 - over * 0.85) * daylight;
+    this.sunMesh.visible = elev > -0.08 && this.sunVisible > 0.02;
+    this.sunMesh.position.copy(focus).addScaledVector(sunDir, 2600);
+    this.sunMesh.material.color.copy(this.uniforms.sunColor.value).multiplyScalar(2.2 * this.sunVisible); this.sunMesh.material.opacity = Math.min(1, this.sunVisible * 1.5);
     this.hemi.intensity = 0.3 + 0.55 * daylight * (1 - 0.25 * over);
     this.hemi.color.copy(horizon).lerp(new THREE.Color(0xffffff), 0.25); this.hemi.groundColor.set(0x8d8466).lerp(new THREE.Color(0x1c2230), night);
     this.ambient.intensity = 0.06 + 0.16 * night + 0.1 * over;
-    this.environmentIntensity = (0.1 + 0.9 * daylight) * (1 - 0.45 * over);
-    if (this.scene.environment) this.scene.environmentIntensity = 0.38 * (0.12 + 0.88 * daylight) * (1 - 0.4 * over);
+    // the baked environment already carries the time of day (see bakeEnvironment); only a gentle trim with the weather here
+    this.environmentIntensity = (0.55 + 0.45 * daylight) * (1 - 0.3 * over);
+    if (this.scene.environment) this.scene.environmentIntensity = 0.42 * (0.6 + 0.4 * daylight) * (1 - 0.3 * over);
+    this.bakeEnvironment(false);
     // fog: a little of the sky, a little of the horizon haze
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(horizon).lerp(zenith, 0.12 * daylight);

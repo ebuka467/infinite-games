@@ -21,10 +21,12 @@ const parse = (file: string) => new Promise<GLTF>((resolve, reject) => { const b
 describe('imported vehicle GLBs', () => {
   const glb = FLEET.filter((s) => s.source === 'glb' && s.path);
   it('every GLB spec has a file and measured dims', () => {
-    expect(glb.length).toBeGreaterThan(30);
+    expect(glb.length).toBe(25); // the boats; every road vehicle is Mint artwork now (see mint-rig.test.ts)
     for (const s of glb) { expect(fs.existsSync(path.join(root, s.path!)), s.id).toBe(true); expect(MODEL_DIMS[s.id], s.id).toBeTruthy(); }
   });
   it('cars parse into prototypes with four wheels, paint and lights', async () => {
+    // no road vehicle is a Kenney GLB any more (round 7 moved them all to Mint artwork); the parser stays for the test fixtures and any future import
+    expect(glb.filter((s) => s.drivetrain === 'wheels').length).toBe(0);
     for (const s of glb.filter((s) => s.drivetrain === 'wheels')) {
       const g = await parse(path.join(root, s.path!)); const p = protoFromGltf(g.scene, s);
       expect(p.wheels.length, `${s.id} wheels`).toBe(4);

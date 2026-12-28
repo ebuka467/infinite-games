@@ -37,7 +37,7 @@ describe('vehicles in the live game', () => {
     expect(vm.refuelNearby(g.player.position.x, g.player.position.z)).toBe(true);
     expect(car.fuel).toBe(car.spec.fuelTank); expect(eco.money).toBeLessThan(money);
     // persistence
-    const data = vm.serialize(); expect(data.owned.find((o) => o.id === car.id)?.spec).toBe('harbor-pickup');
+    const data = vm.serialize(); expect(data.owned.find((o) => o.id === car.id)?.spec).toBe('blue-pickup-truck'); // 'harbor-pickup' is a retired id that resolves to its Mint successor
     // ambient parked cars appear around the streets over time
     await settle(h, 100, 120);
     expect(vm.ambient.size).toBeGreaterThan(0);

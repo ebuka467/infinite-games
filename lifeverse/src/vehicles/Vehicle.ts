@@ -356,7 +356,7 @@ export class Vehicle {
     }
     for (const r of vis.rotors) { const spd = this.engineOn ? r.speed * (0.4 + 0.6 * clamp((this.spec.kind === 'helicopter' ? 1 : Math.max(this.controls.throttle, 0.3)), 0, 1)) : 0; if (r.axis === 'y') r.node.rotation.y += spd * dt; else if (r.axis === 'z') r.node.rotation.z += spd * dt; else r.node.rotation.x += spd * dt; }
     if (vis.lift) vis.lift.position.y = this.liftHeight;
-    for (const d of vis.doors) { const target = this.doorOpen; d.open += (target - d.open) * Math.min(1, dt * 6); d.pivot.rotation.y = d.side * -d.open * 1.1; }
+    for (const d of vis.doors) { const target = this.doorOpen; d.open += (target - d.open) * Math.min(1, dt * 6); d.pivot.rotation.y = d.side * d.open * 1.1; } // hinged at the front edge: +x doors swing +y, −x doors −y — outwards
     this.beaconPhase = this.beacon ? (this.beaconPhase < 0 ? 0 : this.beaconPhase + dt) : -1;
     const braking = this.controls.brake > 0.05 || (this.controls.throttle < -0.05 && this.forwardSpeed > 0.5);
     const headOn = (this.lightsOn || (night && this.engineOn)) && this.driveable;
@@ -429,7 +429,7 @@ export class Vehicle {
   swapVisual(vis: VehicleVisual) {
     const old = this.visual; const parent = old.root.parent;
     vis.root.rotation.y = Math.PI; vis.root.position.set(0, -this.spec.chassisY, 0); vis.setPaint(this.paint); vis.setLod(this.farLod);
-    for (const d of vis.doors) { d.open = this.doorOpen; d.pivot.rotation.y = d.side * -d.open * 1.1; }
+    for (const d of vis.doors) { d.open = this.doorOpen; d.pivot.rotation.y = d.side * d.open * 1.1; }
     for (const c of [...old.root.children]) if (c !== old.near && c !== old.far) vis.root.add(c); // riders' models and scripted props ride along
     parent?.add(vis.root); old.dispose();
     (this as unknown as { visual: VehicleVisual }).visual = vis;

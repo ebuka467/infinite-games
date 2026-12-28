@@ -60,7 +60,18 @@ export const SELECTION = {
     'nigerian-keke-tricycle', 'auto-rickshaw', 'indian-auto-rickshaw', 'thai-tuk-tuk', 'electric-rickshaw', 'cargo-auto-rickshaw', 'cargo-motor-tricycle', 'electric-cargo-tricycle', 'cycle-rickshaw-pedicab', 'motorcycle-rickshaw',
     'red-commuter-motorcycle', 'delivery-motorcycle-with-box', 'naked-street-motorcycle', 'blue-street-motorbike', 'adventure-touring-motorcycle', 'touring-motorcycle', 'superbike', 'blue-sport-bike-motorcycle', 'scrambler-motorcycle', 'bobber-motorcycle', 'chopper-motorcycle', 'vintage-classic-motorcycle', 'motorcycle-with-sidecar', 'modern-commuter-scooter', 'blue-motocross-bike', 'green-motocross-bike', 'red-atv-quad-bike', 'side-by-side-utv', 'golf-cart', 'bmx-bike', 'folding-bicycle', 'road-racing-bicycle', 'classic-roadster-bicycle',
     'off-road-4x4-vehicle', 'green-off-road-4x4', 'muddy-off-road-4x4', 'four-door-soft-top-4x4', 'two-door-soft-top-4x4', 'short-wheelbase-4x4', 'overland-4x4-with-rooftop-tent', 'safari-game-drive-vehicle', 'camouflage-off-road-4x4', 'rock-crawler-4x4', 'baja-trophy-truck', 'orange-dune-buggy',
-    'red-farm-tractor', 'vintage-farm-tractor', 'indian-farm-tractor', 'combine-harvester', 'tractor-with-trolley', 'self-driving-car', 'futuristic-concept-car', 'amphibious-car'
+    'red-farm-tractor', 'vintage-farm-tractor', 'indian-farm-tractor', 'combine-harvester', 'tractor-with-trolley', 'self-driving-car', 'futuristic-concept-car', 'amphibious-car',
+    // ── third wave (round 7, "rigged fleet"): the models that replaced the last recovered-GLB cars — pre-war classics, rally and race cars,
+    //    show trucks, campers, a vintage service fleet and more everyday colours. All are split into body / wheels / doors at load (VehicleModel.rigMint).
+    '1920s-boattail-speedster', '1920s-vintage-touring-car', '1930s-art-deco-coupe', '1930s-luxury-limousine', '1930s-streamliner-car', '1940s-convertible-coupe',
+    '1950s-european-sports-car', '1950s-luxury-coupe', 'green-vintage-roadster', 'vintage-grand-prix-race-car',
+    'orange-sedan-car', 'pink-sedan-car', 'purple-sedan-car', 'yellow-sedan-car', 'pink-hatchback-car', 'purple-hatchback-car', 'pink-suv', 'red-coupe-suv', 'green-compact-crossover-suv',
+    'lime-green-city-car', 'purple-city-car', 'red-three-wheel-car',
+    'blue-rally-hatchback', 'classic-rally-car', 'group-b-rally-car', 'rally-sedan', 'rally-raid-suv', 'white-rally-car', 'snow-rally-car', 'muddy-rally-car',
+    'gt-race-car', 'stock-car-racer', 'formula-race-car', 'drag-racing-muscle-car', 'top-fuel-dragster', 'dirt-track-sprint-car', 'land-speed-record-car', 'demolition-derby-car', 'red-go-kart',
+    'blue-monster-truck', 'mud-bogging-truck', 'lowered-street-pickup-truck', 'lowrider-pickup-truck', 'rat-rod-pickup', 'pickup-truck-with-snow-plow',
+    'overland-expedition-truck', 'off-road-camper-van', 'surf-camper-van', 'pop-top-camper-van',
+    'vintage-ambulance', 'vintage-fire-engine', 'vintage-tow-truck', 'vintage-delivery-truck', 'futuristic-police-car', 'pink-stretch-limousine'
   ],
   animals: [
     'golden-retriever-dog', 'german-shepherd-dog', 'beagle-dog', 'corgi-dog', 'tabby-house-cat', 'black-cat', 'siamese-cat',

@@ -29,7 +29,7 @@ describe('round 10 · Mint library', () => {
     for (const v of mint) {
       const e = mintEntry(v.mint!.slug); expect(e, v.id).toBeTruthy(); expect(e!.g).toBe('vehicles');
       expect(v.length).toBeGreaterThan(1.2); expect(v.length).toBeLessThan(20); expect(v.width).toBeGreaterThan(0.4); expect(v.width).toBeLessThan(3.2);
-      expect(v.wheelbase).toBeLessThan(v.length); expect(v.wheelRadius, v.id).toBeGreaterThanOrEqual(0.2); expect(v.wheelRadius, v.id).toBeLessThanOrEqual(0.8); // trikes ride on 20 cm wheels, the harvester on 80 cm ones
+      expect(v.wheelbase).toBeLessThan(v.length); expect(v.wheelRadius, v.id).toBeGreaterThanOrEqual(0.15); expect(v.wheelRadius, v.id).toBeLessThanOrEqual(0.85); // the go-kart rides on 15 cm wheels, trikes on 20 cm, the harvester on 80 cm, the monster truck on 85 cm ones
       expect(v.mass).toBeGreaterThan(50); expect(v.brakeForce).toBeGreaterThan(0); expect(v.seats).toBeGreaterThanOrEqual(1);
       if (v.price > 0) expect(v.tags).toContain('owned-ok');
     }
@@ -65,7 +65,7 @@ describe('round 10 · Mint library', () => {
     const hq = LOCATIONS.find((l) => l.id === 'police-hq')!; const hosp = LOCATIONS.find((l) => l.id === 'capital-hospital')!;
     const counts: Record<string, number> = {}; for (let h = 1; h < 400; h++) { const id = placeFleetAt(hq.x + 20, hq.z + 10, LOCATIONS, h * 2654435761) ?? 'everyday'; counts[id] = (counts[id] ?? 0) + 1; }
     expect(counts['black-and-white-police-car']).toBeGreaterThan(40); expect(counts.everyday).toBeGreaterThan(20); expect(counts.everyday).toBeLessThan(120);
-    expect(['white-ambulance', 'box-ambulance-truck', 'paramedic-response-suv', null]).toContain(placeFleetAt(hosp.x + 15, hosp.z, LOCATIONS, 12345));
+    { const picked = placeFleetAt(hosp.x + 15, hosp.z, LOCATIONS, 12345); if (picked) expect(FLEET_BY_ID[picked].kind, picked).toBe('ambulance'); }
     expect(placeFleetAt(-1000, 900, LOCATIONS, 7)).toBeNull();
     // the new locations exist and were placed
     for (const id of ['fire-station', 'works-depot']) expect(LOCATIONS.find((l) => l.id === id), id).toBeTruthy();

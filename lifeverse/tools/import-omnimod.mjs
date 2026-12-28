@@ -40,34 +40,7 @@ const BOAT = { family: 'boat', forward: '+z', scale: 1.7 };
 const SHIP = { family: 'ship', forward: '+z', scale: 2.6 };
 
 export const MODELS = [
-  // ── cars & light trucks (Kenney car kit) — ids that other systems reference keep their names ──
-  { id: 'meridian-sedan', src: 'kenney/car-kit/sedan', ...CAR },
-  { id: 'sport-sedan', src: 'kenney/car-kit/sedan-sports', ...CAR },
-  { id: 'hot-hatch', src: 'kenney/car-kit/hatchback-sports', ...CAR },
-  { id: 'trail-suv', src: 'kenney/car-kit/suv', ...CAR },
-  { id: 'luxury-suv', src: 'kenney/car-kit/suv-luxury', ...CAR },
-  { id: 'delivery-van', src: 'kenney/car-kit/van', ...CAR },
-  { id: 'harbor-pickup', src: 'kenney/car-kit/truck', ...CAR },
-  { id: 'flatbed-truck', src: 'kenney/car-kit/truck-flat', ...CAR },
-  { id: 'box-truck', src: 'kenney/car-kit/delivery', ...CAR },
-  { id: 'flatbed-lorry', src: 'kenney/car-kit/delivery-flat', ...CAR },
-  { id: 'track-racer', src: 'kenney/car-kit/race', ...CAR },
-  { id: 'nightfall-gt', src: 'kenney/car-kit/race-future', ...CAR },
-  { id: 'fun-kart', src: 'kenney/car-kit/kart-oobi', ...CAR, scale: [1.3, 1.3, 1.4], drop: ['character'] },
-  { id: 'sunny-cab', src: 'kenney/car-kit/taxi', ...CAR },
-  { id: 'patrol-cruiser', src: 'kenney/car-kit/police', ...CAR, emergency: true },
-  { id: 'medic-van', src: 'kenney/car-kit/ambulance', ...CAR, emergency: true },
-  { id: 'fire-engine', src: 'kenney/car-kit/firetruck', ...CAR, emergency: true },
-  { id: 'refuse-truck', src: 'kenney/car-kit/garbage-truck', ...CAR },
-  { id: 'field-tractor', src: 'kenney/car-kit/tractor', ...CAR, scale: [1.55, 1.55, 1.65] },
-  { id: 'loader-tractor', src: 'kenney/car-kit/tractor-shovel', ...CAR, scale: [1.55, 1.55, 1.65] },
-  // ── toy car kit: the fun ones the car kit has no equivalent of ──
-  { id: 'monster-truck', src: 'kenney/toy-car-kit/vehicle-monster-truck', ...TOY },
-  { id: 'speedster', src: 'kenney/toy-car-kit/vehicle-speedster', ...TOY },
-  { id: 'vintage-racer', src: 'kenney/toy-car-kit/vehicle-vintage-racer', ...TOY },
-  { id: 'drag-racer', src: 'kenney/toy-car-kit/vehicle-drag-racer', ...TOY, scale: [3.4, 3.4, 3.6] },
-  // ── racing kit (open-wheel single-seater) ──
-  { id: 'formula-racer', src: 'kenney/racing-kit/raceCarRed', ...RACE, paintMaterial: 'red' },
+  // (the Kenney car / toy car / racing kit rows were retired in round 7: every road vehicle is Mint artwork now — see src/vehicles/Fleet.ts)
   // ── boats (watercraft kit) ──
   { id: 'canal-skiff', src: 'kenney/watercraft-kit/boat-speed-d', ...BOAT, scale: 1.5 },
   { id: 'jojo-speedboat', src: 'kenney/watercraft-kit/boat-speed-h', ...BOAT, scale: 1.9 },

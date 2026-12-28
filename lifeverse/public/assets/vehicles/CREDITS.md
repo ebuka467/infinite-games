@@ -8,9 +8,7 @@ of good practice:
 
 | Pack (Kenney) | Used for | Licence |
 |---|---|---|
-| Car Kit 3.1 | sedans, hatch, SUVs, pickups, vans, trucks, taxi, police, ambulance, fire engine, refuse truck, tractors, kart, racers | `licenses/kenney-car-kit-LICENSE.txt` |
-| Toy Car Kit 1.2 | speedster, vintage racer, monster truck, drag racer | `licenses/kenney-toy-car-kit-LICENSE.txt` |
-| Racing Kit 2.0 | formula racer | `licenses/kenney-racing-kit-LICENSE.txt` |
+| Car Kit 3.1, Toy Car Kit 1.2, Racing Kit 2.0 | *retired in round 7* — every road vehicle is now Mint artwork (`public/assets/mint`, see `docs/CREDITS.md`); the licences stay on file | `licenses/kenney-*-LICENSE.txt` |
 | Watercraft Kit 2.1 | boats, tugs, barges, houseboats, freighters, liner | `licenses/kenney-watercraft-kit-LICENSE.txt` |
 
 Conversion: `tools/import-omnimod.mjs` (OBJ → GLB, palette baked into vertex colours, wheels split

@@ -279,6 +279,10 @@ button.small { padding: 4px 9px; font-size: 12px; }
 .hud-speed .vbar span { display: block; height: 100%; background: #6fd3a0; border-radius: 3px; }
 .hud-speed .vbar span.low { background: #ff7a59; }
 .hud-speed .vbar.dmg span { background: #ffb547; }
+.hud-speed .vbar.rev span { background: #8fb7ff; }
+.hud-speed .sig { color: #ffb547; font-size: 0.8em; vertical-align: middle; margin-right: 2px; }
 
 /* decorate mode: the floating hint under the ghost piece */
 .decor-hint { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 14px; font-size: 13px; pointer-events: none; max-width: 70vw; text-align: center; }
+
+.panel .price.earn { color: #6fd3a0; }

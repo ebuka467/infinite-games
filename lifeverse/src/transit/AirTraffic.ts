@@ -4,7 +4,7 @@
  * helicopter over the Capital, a police helicopter that comes looking when your wanted level is high, two hot-air
  * balloons drifting over the valley and an advertising blimp circling the towers. They are kinematic — the flyable
  * aircraft the player can buy live in VehicleManager — and reuse the fleet's models (Mint artwork once it has loaded,
- * the procedural stand-in until then).
+ * an invisible ghost until then).
  */
 import * as THREE from 'three';
 import type { Game, GameSystem } from '../game/Game';
@@ -54,7 +54,7 @@ export class AirTraffic implements GameSystem {
     this.add('balloon-2', 'hot-air-balloon-2', valley.map((v) => V(v.x + 350, v.y + 60, v.z + 200)), 0.55, 4.5, 4.5).kind = 'balloon';
     this.add('blimp', 'blimp', [V(200, 290, -300), V(1200, 300, -500), V(1800, 310, -1000), V(1200, 300, -1400), V(300, 290, -1000)], 0.2, 13, 13).kind = 'blimp';
   }
-  /** the artwork arrives after the world is up: swap the stand-in for it (and nudge a stalled load now and then) */
+  /** the artwork arrives after the world is up: swap the ghost for it (and nudge a stalled load now and then) */
   private refresh() {
     let kicks = 0;
     for (const c of [...this.craft, ...(this.police ? [this.police] : [])]) {

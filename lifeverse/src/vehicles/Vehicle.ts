@@ -13,6 +13,7 @@ import { MAT } from '../render/Materials';
 import type { Terrain } from '../world/Terrain';
 import type { VehicleSpec } from './Fleet';
 import type { VehicleVisual } from './VehicleModel';
+import { VehicleController, type Indicator, type Transmission } from './VehicleController';
 
 export interface VehicleControls { throttle: number; steer: number; brake: number; handbrake: boolean; lift: number; pitch: number; roll: number; yaw: number; collective: number; horn: boolean }
 export const noControls = (): VehicleControls => ({ throttle: 0, steer: 0, brake: 0, handbrake: false, lift: 0, pitch: 0, roll: 0, yaw: 0, collective: 0, horn: false });
@@ -22,7 +23,7 @@ const STEER_SIGN = -1;
 /** speed (m/s) at which the steering lock reaches its floor fraction; see stepWheels */
 export const STEER_FADE = { speed: 34, floor: 0.22, power: 1.3 };
 /** upper edge of each gear as a fraction of top speed (the last gear runs out at the top) */
-const GEAR_BANDS: Record<'car' | 'sport' | 'heavy' | 'bicycle', number[]> = { car: [0, 0.14, 0.28, 0.46, 0.68, 1], sport: [0, 0.12, 0.23, 0.36, 0.52, 0.72, 1], heavy: [0, 0.1, 0.2, 0.32, 0.46, 0.62, 0.8, 1], bicycle: [0, 1] };
+export const GEAR_BANDS: Record<'car' | 'sport' | 'heavy' | 'bicycle', number[]> = { car: [0, 0.14, 0.28, 0.46, 0.68, 1], sport: [0, 0.12, 0.23, 0.36, 0.52, 0.72, 1], heavy: [0, 0.1, 0.2, 0.32, 0.46, 0.62, 0.8, 1], bicycle: [0, 1] };
 const two = (s: VehicleSpec) => s.kind === 'bicycle' || s.kind === 'dirtbike';
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
 
@@ -44,6 +45,14 @@ export class Vehicle {
   steerState = 0;
   /** a light gearbox for feel and the HUD: gear 1…n, rpm 0…1 within the gear, a short torque cut while shifting */
   gear = 1; rpm = 0; private shiftTimer = 0; private gripRear = -1; private gripFront = -1;
+  /** 'auto' shifts on the speed bands; 'manual' holds the gear until shiftUp / shiftDown (over-rev hits the limiter, lugging loses torque) */
+  transmission: Transmission = 'auto';
+  /** turn signals: −1 left, 1 right, 2 hazards (the lamps blink through the VehicleController; the HUD reads `signalOn`) */
+  indicator: Indicator = 0;
+  /** how far the driven wheels are spinning up (0…1) and whether the brakes have locked the wheels (0…1) — read by the visual controller and the audio */
+  wheelspin = 0; lockup = 0; private signalArmed = false;
+  /** the data-driven visual layer: wheels, doors, steering wheel, lamps and LOD, from the drive state alone */
+  readonly anim: VehicleController;
   private prevVel = new THREE.Vector3(); private steerVisual = 0; private spinAngle: number[] = []; private time = 0; private farLod = false;
   private wheelOffsets: { x: number; y: number; z: number; steer: boolean; drive: boolean; radius: number; outrigger?: boolean }[] = [];
   private readonly halfExtents: { x: number; y: number; z: number };
@@ -52,6 +61,7 @@ export class Vehicle {
 
   constructor(readonly id: string, readonly spec: VehicleSpec, readonly visual: VehicleVisual, readonly physics: Physics, x: number, y: number, z: number, heading: number, paint: string) {
     this.paint = paint; this.fuel = spec.fuelTank; this.passengers = new Array(Math.max(0, Math.min(spec.extraSeats.length, spec.seats - 1))).fill(null);
+    this.anim = new VehicleController(visual);
     const he = spec.halfExtents ? { x: spec.halfExtents[0], y: spec.halfExtents[1], z: spec.halfExtents[2] } : { x: spec.width / 2, y: Math.max(0.35, (spec.height - spec.chassisY) * 0.55), z: spec.length / 2 };
     this.halfExtents = he;
     const w = physics.world;
@@ -114,6 +124,16 @@ export class Vehicle {
 
   get driveable() { return this.damage < 100 && (this.spec.fuelTank === 0 || this.fuel > 0); }
   get lengthHalf() { return this.spec.length / 2; }
+  /** the gear bands this vehicle shifts through (fractions of top speed) */
+  get gearBands() { const s = this.spec; return GEAR_BANDS[s.kind === 'bicycle' ? 'bicycle' : s.mass > 5000 ? 'heavy' : s.kind === 'supercar' ? 'sport' : 'car']; }
+  /** manual gearbox: up a gear (a short torque cut, like the automatic's shift) */
+  shiftUp() { if (this.gear < this.gearBands.length - 1) { this.gear++; this.shiftTimer = 0.17; return true; } return false; }
+  shiftDown() { if (this.gear > 1) { this.gear--; this.shiftTimer = 0.12; return true; } return false; }
+  toggleTransmission() { this.transmission = this.transmission === 'auto' ? 'manual' : 'auto'; return this.transmission; }
+  /** flick a turn signal: the same side again cancels it; hazards toggle independently */
+  signal(which: Indicator) { this.indicator = this.indicator === which ? 0 : which; }
+  /** is a turn signal lamp lit at this moment (HUD arrows) */
+  get signalOn() { return this.indicator !== 0 && this.anim.blinkOn; }
 
   /* ───────── physics ───────── */
   fixedUpdate(dt: number, terrain: Terrain) {
@@ -128,6 +148,11 @@ export class Vehicle {
     if (s.drivetrain === 'hull' && !b.isKinematic()) this.stepHull(dt, terrain, engineOk);
     if (s.drivetrain === 'air') this.stepAir(dt, terrain, engineOk);
     if (s.kind === 'forklift') this.liftHeight = clamp(this.liftHeight + c.lift * 0.6 * dt, this.visual.liftRange[0], this.visual.liftRange[1]);
+    // a turn signal cancels itself once the wheel has been turned its way and comes back to centre (hazards stay on)
+    if (this.indicator === -1 || this.indicator === 1) {
+      if (Math.sign(this.steerState) === this.indicator && Math.abs(this.steerState) > 0.3 && this.speed > 2) this.signalArmed = true;
+      else if (this.signalArmed && Math.abs(this.steerState) < 0.06) { this.signalArmed = false; this.indicator = 0; }
+    } else this.signalArmed = false;
     // fuel + odometer
     const dist = this.speed * dt; this.odometer += dist;
     if (engineOk && s.fuelTank > 0) { const load = Math.abs(c.throttle) * 0.75 + 0.25 + (s.drivetrain === 'air' ? 0.8 : 0); this.fuel = Math.max(0, this.fuel - (s.consumption / 100000) * dist * load - (s.electric ? 0 : 0.00012 * dt)); }
@@ -176,15 +201,20 @@ export class Vehicle {
     // rpm is the position within the gear band for the HUD / engine note
     const gears = GEAR_BANDS[s.kind === 'bicycle' ? 'bicycle' : s.mass > 5000 ? 'heavy' : s.kind === 'supercar' ? 'sport' : 'car'];
     const frac = Math.abs(this.forwardSpeed) / Math.max(1, s.maxSpeed); let g = Math.min(this.gear, gears.length - 1);
-    while (g < gears.length - 1 && frac > gears[g]) g++; // past the top of the band: up a gear
-    while (g > 1 && frac < gears[g - 1] - 0.03) g--; // well under its bottom: down one (the margin stops hunting at the boundary)
-    if (g > this.gear && engineOk && Math.abs(c.throttle) > 0.05 && s.kind !== 'bicycle') this.shiftTimer = 0.17;
+    const manual = this.transmission === 'manual' && this.driver !== 'ai' && gears.length > 2;
+    if (!manual) {
+      while (g < gears.length - 1 && frac > gears[g]) g++; // past the top of the band: up a gear
+      while (g > 1 && frac < gears[g - 1] - 0.03) g--; // well under its bottom: down one (the margin stops hunting at the boundary)
+      if (g > this.gear && engineOk && Math.abs(c.throttle) > 0.05 && s.kind !== 'bicycle') this.shiftTimer = 0.17;
+    }
     this.gear = g;
     const lo = gears[g - 1] ?? 0, hi = gears[g] ?? 1; this.rpm = clamp((frac - lo) / Math.max(0.01, hi - lo), 0, 1);
     this.shiftTimer = Math.max(0, this.shiftTimer - dt);
+    // the manual box: a gear held past its band bounces off the rev limiter (no drive), one held well below it lugs (little drive)
+    const limiter = manual && frac > hi + 0.015 ? 0 : 1; const lug = manual && g > 1 && frac < lo - 0.04 ? 0.35 : 1;
     let force = 0;
     if (engineOk) {
-      if (forwardWanted && this.forwardSpeed < limit) force = s.engineForce * c.throttle * clamp(1.15 - over, 0, 1);
+      if (forwardWanted && this.forwardSpeed < limit) force = s.engineForce * c.throttle * clamp(1.15 - over, 0, 1) * limiter * lug;
       else if (reverseWanted && this.forwardSpeed > -limit * 0.35) force = s.engineForce * c.throttle * 0.6;
       if (this.shiftTimer > 0) force *= 0.12;
     }
@@ -198,6 +228,7 @@ export class Vehicle {
       const lockup = c.brake > 0.9 && !c.handbrake && !ai && Math.abs(this.forwardSpeed) > 8 ? 0.7 : 1;
       const punch = s.engineForce / (s.mass * 9.81); const spin = engineOk && forwardWanted && punch > 0.7 && frac < 0.4 && c.throttle > 0.6 ? clamp(1 - (punch - 0.7) * 0.5 * (1 - frac / 0.4) * (c.throttle - 0.6) / 0.4, 0.72, 1) : 1;
       const rear = s.grip * 1.9 * hb * spin, front = s.grip * 1.9 * lockup * (c.handbrake && moving ? 1.05 : 1);
+      this.wheelspin = 1 - spin; this.lockup = c.handbrake && moving ? 1 : lockup < 1 ? 0.6 : 0;
       if (rear !== this.gripRear || front !== this.gripFront) { this.gripRear = rear; this.gripFront = front; for (let i = 0; i < this.wheelOffsets.length; i++) { const w = this.wheelOffsets[i]; if (!w.outrigger) ctl.setWheelFrictionSlip(i, w.steer ? front : rear); } }
     }
     const driveWheels = this.wheelOffsets.filter((w) => w.drive).length || 1;
@@ -340,27 +371,23 @@ export class Vehicle {
   update(dt: number, night: boolean, cameraDistance: number) {
     const vis = this.visual; const g = vis.root.parent as THREE.Object3D | null; if (!g) return;
     g.position.copy(this.position); g.quaternion.copy(this.quaternion);
-    const far = cameraDistance > 140; if (far !== this.farLod) { this.farLod = far; vis.setLod(far); }
-    if (far) return;
-    // wheels (Mint bodies carry their own wheels: the spinning overlays only show once the car rolls)
-    const ctl = this.controller;
-    if (vis.overlay) { const rolling = Math.abs(this.forwardSpeed) > 0.6; if (rolling !== vis.wheels[0]?.steer.visible) for (const w of vis.wheels) w.steer.visible = rolling; }
-    for (let i = 0; i < vis.wheels.length; i++) {
-      const w = vis.wheels[i]; const off = this.wheelOffsets[i];
-      if (ctl && off) {
-        const len = ctl.wheelSuspensionLength(i) ?? 0.25; const rest = ctl.wheelSuspensionRestLength(i) ?? 0.25;
-        w.steer.position.y = w.restY + (rest - len); // compressed suspension raises the wheel relative to the body
-        w.steer.rotation.y = off.steer ? this.steerVisual : 0; // yaw about Y is the same in model and body space; steerVisual is already signed for the physics turn direction
-        const radius = off.radius; this.spinAngle[i] += (this.forwardSpeed / radius) * dt; w.spin.rotation.x = -this.spinAngle[i];
-      } else if (!ctl) { w.spin.rotation.x -= (this.forwardSpeed / Math.max(0.1, w.def.radius)) * dt; }
-    }
-    for (const r of vis.rotors) { const spd = this.engineOn ? r.speed * (0.4 + 0.6 * clamp((this.spec.kind === 'helicopter' ? 1 : Math.max(this.controls.throttle, 0.3)), 0, 1)) : 0; if (r.axis === 'y') r.node.rotation.y += spd * dt; else if (r.axis === 'z') r.node.rotation.z += spd * dt; else r.node.rotation.x += spd * dt; }
-    if (vis.lift) vis.lift.position.y = this.liftHeight;
-    for (const d of vis.doors) { const target = this.doorOpen; d.open += (target - d.open) * Math.min(1, dt * 6); d.pivot.rotation.y = d.side * d.open * 1.1; } // hinged at the front edge: +x doors swing +y, −x doors −y — outwards
     this.beaconPhase = this.beacon ? (this.beaconPhase < 0 ? 0 : this.beaconPhase + dt) : -1;
     const braking = this.controls.brake > 0.05 || (this.controls.throttle < -0.05 && this.forwardSpeed > 0.5);
     const headOn = (this.lightsOn || (night && this.engineOn)) && this.driveable;
-    vis.setLights(headOn, braking && this.engineOn, this.beaconPhase);
+    // wheels, doors, steering wheel, lamps and LOD: the data-driven controller reads the drive state (Mint bodies carry
+    // their own painted wheels: the spinning overlays only show once the car rolls)
+    const ctl = this.controller;
+    if (vis.overlay) { const rolling = Math.abs(this.forwardSpeed) > 0.6; if (rolling !== vis.wheels[0]?.steer.visible) for (const w of vis.wheels) w.steer.visible = rolling; }
+    this.anim.update(dt, cameraDistance, {
+      forwardSpeed: this.forwardSpeed, steer: this.steerVisual, wheelspin: this.wheelspin, locked: this.lockup,
+      suspension: ctl ? (i) => (ctl.wheelSuspensionRestLength(i) ?? 0.25) - (ctl.wheelSuspensionLength(i) ?? 0.25) : null,
+      doorOpen: this.doorOpen, engineOn: this.engineOn, driveable: this.driveable, night, headlights: this.lightsOn,
+      braking, reversing: this.engineOn && this.forwardSpeed < -0.3, indicator: this.indicator, beaconPhase: this.beaconPhase
+    });
+    const far = this.anim.isFar; this.farLod = far;
+    if (far) return;
+    for (const r of vis.rotors) { const spd = this.engineOn ? r.speed * (0.4 + 0.6 * clamp((this.spec.kind === 'helicopter' ? 1 : Math.max(this.controls.throttle, 0.3)), 0, 1)) : 0; if (r.axis === 'y') r.node.rotation.y += spd * dt; else if (r.axis === 'z') r.node.rotation.z += spd * dt; else r.node.rotation.x += spd * dt; }
+    if (vis.lift) vis.lift.position.y = this.liftHeight;
     this.updateBeams(g, headOn && night && this.spec.kind !== 'boat' && this.spec.kind !== 'plane' && this.spec.kind !== 'helicopter');
     if (vis.sign) vis.sign.color.setScalar(night ? 1.6 : 1);
     if (this.hornTimer > 0) this.hornTimer -= dt;
@@ -432,7 +459,7 @@ export class Vehicle {
     for (const d of vis.doors) { d.open = this.doorOpen; d.pivot.rotation.y = d.side * d.open * 1.1; }
     for (const c of [...old.root.children]) if (c !== old.near && c !== old.far) vis.root.add(c); // riders' models and scripted props ride along
     parent?.add(vis.root); old.dispose();
-    (this as unknown as { visual: VehicleVisual }).visual = vis;
+    (this as unknown as { visual: VehicleVisual }).visual = vis; this.anim.bind(vis);
     // the artwork's axles rarely sit exactly where the stand-in's did: rebuild the ray-cast wheels so physics and meshes agree
     if (this.controller) { this.physics.world.removeVehicleController(this.controller); this.controller = null; this.wheelOffsets.length = 0; this.spinAngle.length = 0; this.setupWheels(); }
   }

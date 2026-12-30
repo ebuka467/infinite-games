@@ -40,6 +40,8 @@ export class PostFX {
   private sun: THREE.Mesh | null = null;
   private passes: EffectPass[] = [];
   quality: Quality = 'medium';
+  /** scales the god rays (0 switches them off): a settings toggle and a diagnostics knob */
+  godRaysScale = 1;
   /** true while the stack is drawing (false on 'low', where the caller renders directly) */
   get active() { return this.quality !== 'low'; }
 
@@ -79,7 +81,7 @@ export class PostFX {
     const punch = new BrightnessContrastEffect({ brightness: 0.0, contrast: 0.07 }); const colour = new HueSaturationEffect({ saturation: 0.09 });
     // god rays: the sun disc is masked by the scene depth and smeared radially, so whatever the skyline leaves uncovered streams
     // through; half resolution and a small blur keep it a soft haze rather than a stripe pattern. Faded by setMood with the sun.
-    if (this.sun) this.godRays = new GodRaysEffect(this.camera, this.sun as THREE.Mesh, { blendFunction: BlendFunction.SCREEN, samples: q === 'high' ? 60 : 36, density: 0.96, decay: 0.93, weight: 0.32, exposure: 0.45, clampMax: 0.9, resolutionScale: q === 'high' ? 0.5 : 0.35, kernelSize: KernelSize.SMALL, blur: true });
+    if (this.sun) this.godRays = new GodRaysEffect(this.camera, this.sun as THREE.Mesh, { blendFunction: BlendFunction.SCREEN, samples: q === 'high' ? 60 : 36, density: 0.96, decay: 0.93, weight: 0.14, exposure: 0.35, clampMax: 0.9, resolutionScale: q === 'high' ? 0.5 : 0.35, kernelSize: KernelSize.SMALL, blur: true });
     const grade = new EffectPass(this.camera, ...(this.godRays ? [this.godRays] : []), this.bloom, this.vignette, this.tone, punch, colour);
     const aa = new EffectPass(this.camera, new SMAAEffect({ preset: q === 'high' ? SMAAPreset.ULTRA : SMAAPreset.MEDIUM }));
     this.composer.addPass(grade); this.composer.addPass(aa); this.passes.push(grade, aa);
@@ -92,7 +94,7 @@ export class PostFX {
     if (this.bloom) this.bloom.intensity = 0.45 + 0.7 * night + 0.1 * overcast;
     if (this.vignette) this.vignette.darkness = 0.34 + 0.18 * night;
     if (this.ao) this.ao.configuration.intensity = (this.quality === 'high' ? 2.6 : 2.2) * (1 - 0.35 * night);
-    if (this.godRays) { const k = Math.max(0, Math.min(1, sun)); this.godRays.blendMode.opacity.value = k; this.godRays.blendMode.blendFunction = k > 0.01 ? BlendFunction.SCREEN : BlendFunction.SKIP; }
+    if (this.godRays) { const k = Math.max(0, Math.min(1, sun)) * this.godRaysScale; this.godRays.blendMode.opacity.value = k; this.godRays.blendMode.blendFunction = k > 0.01 ? BlendFunction.SCREEN : BlendFunction.SKIP; }
   }
   /** call after the renderer's size or pixel ratio changed (the composer re-reads the drawing buffer size) */
   resize() { const s = this.renderer.getSize(new THREE.Vector2()); this.composer.setSize(s.x, s.y, false); }

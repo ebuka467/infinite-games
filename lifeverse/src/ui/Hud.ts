@@ -10,7 +10,7 @@ export interface HudState {
   hour: number; day: number; weekday: string; money: number; district: string;
   health: number; stamina: number; energy: number; hunger: number; wanted: number; wantedFlash: boolean;
   x: number; z: number; heading: number; speedKmh: number | null; inVehicle: boolean;
-  vehicle: { name: string; fuel: number | null; damage: number; electric: boolean; lights: boolean; altitude: number | null; /** gear 1…n (0 = reverse, undefined = no gearbox) */ gear?: number } | null;
+  vehicle: { name: string; fuel: number | null; damage: number; electric: boolean; lights: boolean; altitude: number | null; /** gear 1…n (0 = reverse, undefined = no gearbox) */ gear?: number; /** manual gearbox engaged (the HUD shows an M and the rev band) */ manual?: boolean; rpm?: number; /** a lit turn signal this frame: −1 left, 1 right, 2 hazards */ signal?: number } | null;
   objective: { title: string; text: string; x?: number; z?: number } | null;
   waypoint: { x: number; z: number; label: string } | null;
   /** where you live — always on the minimap, the atlas and (as a beam) in the world */ home: { x: number; z: number; label: string } | null;
@@ -106,8 +106,10 @@ export class Hud {
       const v = s.vehicle; const fuel = v && v.fuel !== null ? `<div class="vbar" title="${v.electric ? 'Charge' : 'Fuel'}"><span style="width:${Math.round(v.fuel * 100)}%" class="${v.fuel < 0.15 ? 'low' : ''}"></span></div>` : '';
       const dmg = v ? `<div class="vbar dmg" title="Damage"><span style="width:${Math.round(v.damage * 100)}%"></span></div>` : '';
       const alt = v && v.altitude !== null ? ` <span class="unit">· ${Math.round(v.altitude)} m</span>` : '';
-      const gear = v && v.gear !== undefined ? ` <span class="unit">· ${v.gear === 0 ? 'R' : v.gear}</span>` : '';
-      this.speed.innerHTML = `<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${gear}${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}`;
+      const gear = v && v.gear !== undefined ? ` <span class="unit">· ${v.gear === 0 ? 'R' : v.gear}${v.manual ? 'M' : ''}</span>` : '';
+      const rev = v && v.manual && v.rpm !== undefined ? `<div class="vbar rev" title="Revs"><span style="width:${Math.round(v.rpm * 100)}%" class="${v.rpm > 0.95 ? 'low' : ''}"></span></div>` : '';
+      const sig = v && v.signal ? `<span class="sig">${v.signal === -1 ? '◀' : v.signal === 1 ? '▶' : '◀ ▶'}</span> ` : '';
+      this.speed.innerHTML = `${sig}<span class="kmh">${Math.round(s.speedKmh)}</span> <span class="unit">km/h</span>${gear}${alt}<div class="vname">${v?.name ?? ''}</div>${fuel}${dmg}${rev}`;
     } else this.speed.classList.add('hidden');
     if (s.weapon) {
       this.weapon.classList.remove('hidden'); const key = `${s.weapon.icon}${s.weapon.name}${s.weapon.ammo}`;

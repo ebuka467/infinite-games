@@ -10,6 +10,8 @@ import { MAT } from '../render/Materials';
 import { withColor } from '../render/Geo';
 import { buildParts, wheelGeometry, mergeAll, type Parts, type WheelDef } from './ProceduralVehicles';
 import type { VehicleSpec } from './Fleet';
+import { placeArtwork, rigMint, rigFromManifest, detectAxles, detectAxlesByScan, tightAttr, doorsWanted, lampLayout, VEHICLE_MANIFEST, type MintRig, type RigWheel, type RigDoor } from './VehicleRig';
+export { detectAxles, findWheel, rigMint, tightPositions, tightAttr, wheelFail, type MintRig, type RigWheel, type RigDoor } from './VehicleRig';
 import { loadMint, mintAvailable, mintFailed, mintStats, mintQuality, MINT_BUDGET, reflectSky, forgetReflections, decimate, triBudget, deferDecimation, type MintModel } from '../assets/Mint';
 // vehicles arrive at full resolution and are trimmed here, after the rig has cut the wheels and doors out of the artwork
 deferDecimation('vehicles');
@@ -29,8 +31,12 @@ export interface VehicleVisual {
   /** the prototype this instance was built from (a stand-in until the artwork has arrived — see finalProto) */
   proto: Proto;
   lamp: THREE.MeshBasicMaterial | null; tail: THREE.MeshBasicMaterial | null; beaconA: THREE.MeshBasicMaterial | null; beaconB: THREE.MeshBasicMaterial | null; sign: THREE.MeshBasicMaterial | null;
+  indicatorL: THREE.MeshBasicMaterial | null; indicatorR: THREE.MeshBasicMaterial | null;
+  /** the steering wheel pivot (rotates about its own axis with the steering) and the cabin shell (hidden from the driver's seat) */
+  steeringWheel: THREE.Object3D | null; cabin: THREE.Object3D | null;
   setPaint(hex: string): void;
-  setLights(head: boolean, brake: boolean, beaconPhase: number): void;
+  /** lamps: head / brake / beacon phase (−1 off) / indicators (left, right) / reversing */
+  setLights(head: boolean, brake: boolean, beaconPhase: number, indicatorL?: boolean, indicatorR?: boolean, reverse?: boolean): void;
   setLod(far: boolean): void;
   dispose(): void;
 }
@@ -38,6 +44,12 @@ export interface VehicleVisual {
 interface Proto {
   body: THREE.BufferGeometry | null; paint: THREE.BufferGeometry | null; glass: THREE.BufferGeometry | null;
   lamp: THREE.BufferGeometry | null; tail: THREE.BufferGeometry | null; beaconA: THREE.BufferGeometry | null; beaconB: THREE.BufferGeometry | null; sign: THREE.BufferGeometry | null;
+  /** amber indicator blocks, left and right (textured artwork only) */
+  indicatorL?: THREE.BufferGeometry | null; indicatorR?: THREE.BufferGeometry | null;
+  /** the texture already shows the lamps: the emissive blocks only appear when lit */
+  lampsBaked?: boolean;
+  /** a steering wheel for the interior view, at the driver's hands */
+  steeringWheel?: { geo: THREE.BufferGeometry; x: number; y: number; z: number } | null;
   /** `mat` / `offset`: a wheel cut out of textured artwork keeps the artwork's material and is drawn at `offset` from its pivot (the geometry stays in model space) */
   wheels: { def: WheelDef; geo: THREE.BufferGeometry; mat?: THREE.Material; offset?: [number, number, number] }[];
   rotors: { geo: THREE.BufferGeometry; x: number; y: number; z: number; axis: 'x' | 'y' | 'z'; speed: number }[];
@@ -55,6 +67,8 @@ interface Proto {
   skins?: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
   /** the wheel meshes are overlays over wheels baked into the skin: shown while rolling, hidden at rest */
   overlay?: boolean;
+  /** an invisible placeholder: the artwork has not arrived yet */
+  ghost?: boolean;
 }
 
 const protos = new Map<string, Proto>();    // final prototypes (GLB artwork where the spec has it)
@@ -73,7 +87,7 @@ export function evictMint(inUse: Set<string>, now = nowMs()): number {
   for (const id of idle) {
     if (n >= over) break; const m = mintOf.get(id)!; const p = protos.get(id);
     if (p) {
-      for (const w of p.wheels) w.geo.dispose(); for (const sk of p.skins ?? []) sk.geo.dispose(); for (const sk of p.farSkins ?? []) sk.geo.dispose(); p.cabin?.dispose(); p.lamp?.dispose(); p.tail?.dispose(); p.beaconA?.dispose(); p.beaconB?.dispose();
+      for (const w of p.wheels) w.geo.dispose(); for (const sk of p.skins ?? []) sk.geo.dispose(); for (const sk of p.farSkins ?? []) sk.geo.dispose(); p.cabin?.dispose(); p.lamp?.dispose(); p.tail?.dispose(); p.indicatorL?.dispose(); p.indicatorR?.dispose(); p.steeringWheel?.geo.dispose(); p.beaconA?.dispose(); p.beaconB?.dispose();
       const doorMats = new Set<THREE.Material>(); for (const d of p.doors) { d.geo.dispose(); if (d.mat) doorMats.add(d.mat); }
       for (const dm of doorMats) { forgetReflections(dm as THREE.MeshStandardMaterial); dm.dispose(); } // the clone shares its textures with the model, which disposes them
     }
@@ -81,7 +95,19 @@ export function evictMint(inUse: Set<string>, now = nowMs()): number {
   }
   return n;
 }
-const standIns = new Map<string, Proto>();  // procedural stand-ins handed out until the GLB has arrived
+const standIns = new Map<string, Proto>();  // stand-ins handed out until the GLB has arrived: invisible ghosts for artwork specs, procedural models for the rest
+/**
+ * What a vehicle is before its artwork has arrived (or when the file cannot be loaded): nothing visible at all — the
+ * physics wheels on the spec's nominal axles, no geometry. The procedural cars that used to stand in are gone; the
+ * artwork pops in when the GLB has loaded (VehicleManager swaps the visual).
+ */
+function ghostProto(s: VehicleSpec): Proto {
+  const two = s.mint?.wheels === 2; const xs = two ? [0] : [-s.track / 2, s.track / 2];
+  const wheels: Proto['wheels'] = [];
+  if (s.drivetrain === 'wheels' || s.kind === 'plane') for (const z of [-s.wheelbase, 0]) for (const x of (s.mint?.wheels === 3 && z === -s.wheelbase ? [0] : xs)) wheels.push({ def: { x, z, radius: s.wheelRadius, width: 0.2, steer: z === -s.wheelbase, drive: z === 0 || two }, geo: new THREE.BufferGeometry() });
+  return { body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null, wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles: 0, opaqueGlass: true, ghost: true };
+}
+const standInFor = (s: VehicleSpec): Proto => { let p = standIns.get(s.id); if (!p) { p = s.source === 'mint' ? ghostProto(s) : protoFromParts(buildParts(s), s); standIns.set(s.id, p); } return p; };
 const pending = new Map<string, Promise<Proto>>();
 const inBrowser = () => typeof document !== 'undefined' && typeof window !== 'undefined' && !(window as unknown as { __LIFEVERSE_NO_GLB?: boolean }).__LIFEVERSE_NO_GLB && !(navigator.userAgent ?? '').includes('jsdom');
 let loader: GLTFLoader | null = null;
@@ -162,168 +188,6 @@ export function protoFromGltf(scene: THREE.Group, spec: VehicleSpec): Proto {
     far: mergeList(farParts), farPaint: paint ? paint.clone() : null, triangles, opaqueGlass: true
   };
 }
-/* ───────── Mint → Proto ───────── */
-/**
- * Find the two axles of a rigid car mesh: in the band of vertices below ~1.7 wheel radii the wheels add two clear
- * peaks to the vertex count along z (the floor and sills contribute a flat baseline). Returns the axle z's
- * (front < rear in model space, forward −Z) or null when the picture is not clear enough to trust.
- */
-export function detectAxles(pos: ArrayLike<number>, zMin: number, zMax: number, radius: number, twoWheeler: boolean): { front: number; rear: number } | null {
-  const L = zMax - zMin; if (!(L > 0.5)) return null;
-  const BINS = 48; const h = new Float64Array(BINS); const yMax = radius * 1.7; const n = pos.length / 3; const step = n > 90000 ? Math.ceil(n / 90000) : 1;
-  for (let i = 0; i < n; i += step) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (y > yMax) continue; if (twoWheeler && Math.abs(x) > 0.3) continue; const b = Math.min(BINS - 1, Math.max(0, Math.floor(((z - zMin) / L) * BINS))); h[b]++; }
-  const sm = new Float64Array(BINS); for (let i = 0; i < BINS; i++) sm[i] = (h[Math.max(0, i - 1)] + 2 * h[i] + h[Math.min(BINS - 1, i + 1)]) / 4;
-  const sorted = [...sm].sort((a, b) => a - b); const base = sorted[BINS >> 1]; let hmax = 0; for (const v of sm) hmax = Math.max(hmax, v);
-  if (hmax < base * 1.6 + 4) return null; // no peaks: a flat underside, nothing to find
-  const minSep = Math.floor(BINS * (twoWheeler ? 0.5 : 0.42)), maxSep = Math.ceil(BINS * 0.78); const floor = base + 0.3 * (hmax - base);
-  const edge = Math.floor(BINS * 0.06); // axles never sit on the bumpers
-  let best = -1, bi = -1, bj = -1;
-  for (let i = edge; i < BINS; i++) { if (sm[i] < floor) continue; for (let j = i + minSep; j <= Math.min(BINS - 1 - edge, i + maxSep); j++) { if (sm[j] < floor) continue; const sc = sm[i] + sm[j]; if (sc > best) { best = sc; bi = i; bj = j; } } }
-  if (bi < 0) return null;
-  const refine = (b: number) => { let w = 0, zs = 0; for (let k = Math.max(0, b - 1); k <= Math.min(BINS - 1, b + 1); k++) { w += sm[k]; zs += sm[k] * (zMin + (k + 0.5) * L / BINS); } return w > 0 ? zs / w : zMin + (b + 0.5) * L / BINS; };
-  const front = refine(bi), rear = refine(bj);
-  if (front - zMin < 0.07 * L || zMax - rear < 0.07 * L || rear - front < 0.4 * L) return null;
-  return { front, rear };
-}
-/* ───────── the Mint rig: body, wheels and doors cut out of one rigid mesh ───────── */
-export interface RigWheel { x: number; y: number; z: number; r: number; hw: number; tris: number }
-export interface RigDoor { hingeZ: number; z1: number; side: -1 | 1; tris: number }
-export interface MintRig {
-  body: THREE.BufferGeometry; wheels: { geo: THREE.BufferGeometry; w: RigWheel }[]; doors: { geo: THREE.BufferGeometry; d: RigDoor }[];
-  /** cabin shell bounds behind the doors (x half width, y0..y1, z0..z1) */ cabin: { hx: number; y0: number; y1: number; z0: number; z1: number } | null;
-}
-/** positions as a tight xyz array (glTF attributes may be interleaved or normalized: read through the accessors then) */
-export function tightPositions(geo: THREE.BufferGeometry): ArrayLike<number> {
-  const a = geo.attributes.position as THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
-  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.array instanceof Float32Array && a.itemSize === 3 && !a.normalized) return a.array;
-  const out = new Float32Array(a.count * 3); for (let i = 0; i < a.count; i++) { out[i * 3] = a.getX(i); out[i * 3 + 1] = a.getY(i); out[i * 3 + 2] = a.getZ(i); } return out;
-}
-/** vertex index of corner `c` of triangle `t` (indexed or sequential geometry) */
-const corner = (idx: ArrayLike<number> | null, t: number, c: number) => (idx ? idx[t * 3 + c] : t * 3 + c);
-/** a geometry that shares `src`'s attributes and draws only the triangles in `tris` */
-function subset(src: THREE.BufferGeometry, tris: number[]): THREE.BufferGeometry {
-  const idx = src.index ? src.index.array : null; const out = new Uint32Array(tris.length * 3);
-  for (let i = 0; i < tris.length; i++) { const t = tris[i]; out[i * 3] = corner(idx, t, 0); out[i * 3 + 1] = corner(idx, t, 1); out[i * 3 + 2] = corner(idx, t, 2); }
-  const g = new THREE.BufferGeometry(); for (const k of Object.keys(src.attributes)) g.setAttribute(k, src.attributes[k]); g.setIndex(new THREE.BufferAttribute(out, 1)); return g;
-}
-/** any vertex attribute as a tight float array (glTF attributes may be interleaved or normalized ints) */
-export function tightAttr(geo: THREE.BufferGeometry, name: string): Float32Array | null {
-  const a = geo.attributes[name] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined; if (!a) return null;
-  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.array instanceof Float32Array && !a.normalized) return a.array;
-  const n = a.itemSize; const out = new Float32Array(a.count * n); for (let i = 0; i < a.count; i++) for (let k = 0; k < n; k++) out[i * n + k] = a.getComponent(i, k); return out;
-}
-/**
- * Find one wheel of a parked car mesh (feet on y = 0, forward −z). The only geometry touching the road is the tyres, so the
- * vertices at y ≈ 0 near the axle give the tyre's width and x. The tread is a cylinder about the axle, so every tread vertex's
- * normal points straight away from the hub: a vertex at height y whose normal has the downward component ny (in the y/z
- * plane) lies on a circle of radius r = y / (1 + ny) through the road with its hub at z − r·nz. The tread's votes pile up at one
- * (r, hub) while sills, floor pans, rims and arches scatter; the winners are then fitted geometrically. Null when the picture
- * is not a wheel.
- */
-export function findWheel(pos: ArrayLike<number>, nrm: ArrayLike<number>, guessX: number, guessZ: number, R: number, W: number): RigWheel | null {
-  const n = pos.length / 3; const tw = clamp(0.16 * W, 0.18, 0.34); const centreLine = Math.abs(guessX) < 0.2;
-  let xMin = Infinity, xMax = -Infinity, zSum = 0, cnt = 0;
-  const yContact = 0.08 * R + 0.03;
-  for (let i = 0; i < n; i++) {
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    if (y > yContact || Math.abs(z - guessZ) > 0.6 * R) continue;
-    if (centreLine ? Math.abs(x) > 1.6 * tw : (Math.sign(x) !== Math.sign(guessX) || Math.abs(x) < Math.abs(guessX) - 2.2 * tw)) continue;
-    xMin = Math.min(xMin, x); xMax = Math.max(xMax, x); zSum += z; cnt++;
-  }
-  if (cnt < 6) return null;
-  const hw = (xMax - xMin) / 2, wx = (xMin + xMax) / 2, wz0 = zSum / cnt;
-  if (hw < 0.035 || hw > 0.45) return null;
-  // tread candidates: inside the tyre's width, on the lower half of the wheel but off the ill-conditioned bottom, normal across the axle
-  const band = Math.max(0.02, hw - 0.025); const RB = 0.02, ZB = 0.03; const votes = new Map<number, number>(); const cand: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    if (Math.abs(x - wx) > band || y < 0.15 * R || y > 0.8 * R || Math.abs(z - wz0) > 1.6 * R) continue;
-    const nx = nrm[i * 3], ny = nrm[i * 3 + 1], nz = nrm[i * 3 + 2]; const l = Math.hypot(ny, nz); if (l < 0.7 || Math.abs(nx) > 0.45) continue;
-    const dy = ny / l, dz = nz / l; if (dy > -0.15 || dy < -0.98) continue;
-    const r = y / (1 + dy); if (r < 0.4 * R || r > 2 * R) continue;
-    const zc = z - r * dz; cand.push(r, zc, y, z);
-    const key = Math.round(r / RB) * 4096 + Math.round((zc - wz0) / ZB) + 2048; votes.set(key, (votes.get(key) ?? 0) + 1);
-  }
-  const total = cand.length / 4; if (total < 10) return null;
-  let bestKey = -1, bestN = 0;
-  for (const key of votes.keys()) { let c = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) c += votes.get(key + a * 4096 + b) ?? 0; if (c > bestN) { bestN = c; bestKey = key; } }
-  if (bestKey < 0 || bestN < Math.max(8, 0.25 * total)) return null;
-  const r0 = Math.floor(bestKey / 4096) * RB, zc0 = (bestKey % 4096 - 2048) * ZB + wz0;
-  // geometric fit on the winners: hub z as the median of their votes, radius from the circle through the road, twice
-  const zcs: number[] = []; for (let i = 0; i < cand.length; i += 4) if (Math.abs(cand[i] - r0) <= 1.75 * RB && Math.abs(cand[i + 1] - zc0) <= 2 * ZB) zcs.push(cand[i + 1]);
-  if (zcs.length < 8) return null; zcs.sort((a, b) => a - b); let zc = zcs[zcs.length >> 1], r = r0;
-  for (let pass = 0; pass < 2; pass++) {
-    let rs = 0, k = 0; for (let i = 0; i < cand.length; i += 4) { if (Math.abs(cand[i] - r0) > 1.75 * RB || Math.abs(cand[i + 1] - zc0) > 2 * ZB) continue; const y = cand[i + 2], dz = cand[i + 3] - zc; rs += (y * y + dz * dz) / (2 * y); k++; }
-    r = rs / k;
-    let zs = 0; k = 0; for (let i = 0; i < cand.length; i += 4) { if (Math.abs(cand[i] - r0) > 1.75 * RB || Math.abs(cand[i + 1] - zc0) > 2 * ZB) continue; const y = cand[i + 2], z = cand[i + 3]; const h = Math.sqrt(Math.max(0, r * r - (y - r) * (y - r))); zs += z - zc >= 0 ? z - h : z + h; k++; }
-    zc = zs / k;
-  }
-  if (r < 0.5 * R || r > 1.7 * R) return null;
-  let agree = 0, k = 0; for (let i = 0; i < cand.length; i += 4) { if (Math.abs(cand[i] - r0) > 1.75 * RB || Math.abs(cand[i + 1] - zc0) > 2 * ZB) continue; k++; if (Math.abs(Math.hypot(cand[i + 2] - r, cand[i + 3] - zc) - r) < 0.1 * r) agree++; }
-  if (agree < 0.7 * k) return null;
-  return { x: wx, y: r, z: zc, r, hw, tris: 0 };
-}
-/**
- * Split a rigid car mesh into body, wheels and doors. Wheels: every triangle whose corners all lie inside a wheel's cylinder
- * (a little slack outboard, more inboard for the hub and the brake). Doors: the outer side skin between the arches, from the sill
- * to just under the roof, hinged at the front edge — two per side when the span allows it (`fourDoor`), one otherwise.
- * Returns null when a wheel is missing or looks wrong (the caller falls back to tyre overlays).
- */
-export function rigMint(geo: THREE.BufferGeometry, axles: { front: number; rear: number }, R: number, W: number, o: { wheels: 3 | 4; fourDoor: boolean; doors: boolean }, pos: ArrayLike<number> = tightPositions(geo)): MintRig | null {
-  const idx = geo.index ? geo.index.array : null; const nrm = tightAttr(geo, 'normal'); if (!nrm) return null;
-  const triCount = idx ? idx.length / 3 : geo.attributes.position.count / 3;
-  const tw = clamp(0.16 * W, 0.18, 0.34); const xs = [-(W / 2 - tw / 2), W / 2 - tw / 2];
-  const wheels: RigWheel[] = [];
-  for (const z of [axles.front, axles.rear]) {
-    const axle: RigWheel[] = [];
-    for (const x of (o.wheels === 3 && z === axles.front ? [0] : xs)) { const w = findWheel(pos, nrm, x, z, R, W); if (!w) return null; axle.push(w); }
-    if (axle.length === 2 && Math.abs(axle[0].r - axle[1].r) > 0.25 * axle[0].r) return null; // the two wheels of an axle must agree
-    wheels.push(...axle);
-  }
-  const r = Math.max(...wheels.map((w) => w.r));
-  // doors: between the arches
-  const doors: RigDoor[] = [];
-  const zA = axles.front + r * 1.3 + 0.05, zB = axles.rear - r * 1.3 - 0.05; const span = zB - zA;
-  const sill = r * 0.95 + 0.06; let roof = -Infinity;
-  if (o.doors && span > 0.75) {
-    const n = pos.length / 3; for (let i = 0; i < n; i++) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (Math.abs(x) < 0.25 * W && z > zA && z < zB) roof = Math.max(roof, y); }
-    if (roof - sill > 0.6) {
-      const two = o.fourDoor && span > 1.75; const split = zA + span * 0.52;
-      for (const side of [-1, 1] as const) { doors.push({ hingeZ: zA, z1: two ? split : Math.min(zB, zA + 1.5), side, tris: 0 }); if (two) doors.push({ hingeZ: split, z1: zB, side, tris: 0 }); }
-    }
-  }
-  const yTop = Math.min(roof - 0.12, sill + 1.5), xDoor = W / 2 - 0.32;
-  const bodyTris: number[] = []; const wheelTris: number[][] = wheels.map(() => []); const doorTris: number[][] = doors.map(() => []);
-  const px = [0, 0, 0], py = [0, 0, 0], pz = [0, 0, 0];
-  tri: for (let t = 0; t < triCount; t++) {
-    for (let c = 0; c < 3; c++) { const v = corner(idx, t, c); px[c] = pos[v * 3]; py[c] = pos[v * 3 + 1]; pz[c] = pos[v * 3 + 2]; }
-    for (let k = 0; k < wheels.length; k++) {
-      const w = wheels[k]; let inside = true;
-      for (let c = 0; c < 3 && inside; c++) {
-        const dx = px[c] - w.x; const outboard = Math.sign(w.x) === 0 ? Math.abs(dx) : dx * Math.sign(w.x);
-        if (outboard > w.hw + 0.03 || -outboard > w.hw + 0.08) inside = false;
-        else if (Math.hypot(py[c] - w.y, pz[c] - w.z) > w.r + 0.02) inside = false;
-      }
-      if (inside) { wheelTris[k].push(t); continue tri; }
-    }
-    for (let k = 0; k < doors.length; k++) {
-      const d = doors[k]; let inside = true;
-      for (let c = 0; c < 3 && inside; c++) if (px[c] * d.side < xDoor || py[c] < sill || py[c] > yTop || pz[c] < d.hingeZ - 0.01 || pz[c] > d.z1 + 0.01) inside = false;
-      if (inside) { doorTris[k].push(t); continue tri; }
-    }
-    bodyTris.push(t);
-  }
-  for (let k = 0; k < wheels.length; k++) { wheels[k].tris = wheelTris[k].length; if (wheels[k].tris < 24) return null; }
-  const keptDoors = doors.map((d, k) => ({ d: { ...d, tris: doorTris[k].length }, tris: doorTris[k] })).filter((x) => x.tris.length >= 12);
-  for (const dropped of doors.map((_, k) => k).filter((k) => doorTris[k].length < 12)) bodyTris.push(...doorTris[dropped]);
-  bodyTris.sort((a, b) => a - b);
-  return {
-    body: subset(geo, bodyTris),
-    wheels: wheels.map((w, k) => ({ geo: subset(geo, wheelTris[k]), w })),
-    doors: keptDoors.map((x) => ({ geo: subset(geo, x.tris), d: x.d })),
-    cabin: keptDoors.length ? { hx: W / 2 - 0.1, y0: sill - 0.08, y1: yTop - 0.04, z0: zA - 0.15, z1: zB + 0.15 } : null
-  };
-}
 /** a coloured box as merge-ready geometry (lamps, beacons, the cabin shell) */
 function colourBox(w: number, h: number, d: number, color: string, x: number, y: number, z: number): THREE.BufferGeometry { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return withColor(g, color); }
 /** the model-space bounds of a cabin: a dark shell (drawn inside-out) and the seats the spec places */
@@ -337,96 +201,85 @@ function cabinGeometry(c: NonNullable<MintRig['cabin']>, spec: VehicleSpec): THR
   return mergeList([shell, ...seats]);
 }
 /**
- * Mint artwork is one rigid textured mesh (see assets/Mint.ts). Turn its long axis onto z and its front (+z in the
- * file) onto −z, scale it to the spec's length, park it on the
- * road with the rear axle at the origin, then look for the axles in the geometry. The wheels the physics needs are
- * placed there (or on the spec's nominal axles when the search fails) and, when the artwork allows it, carry a
- * spinning tyre overlay that is shown while the car rolls.
+ * Mint artwork is one rigid textured mesh (see assets/Mint.ts). `placeArtwork` turns it into model space; the rig
+ * (VehicleRig) then cuts the wheels and doors out of it — pinned by vehicle-manifest.json when the entry has pivots,
+ * detected from the geometry otherwise — so the VehicleController can steer, spin and swing them. Lamps the artwork
+ * has no separate geometry for (head, tail, indicators, a light bar on the services) are small emissive blocks on
+ * the body surface that only appear when lit; by day the texture's own lamps show. Nothing procedural stands in for
+ * the car: when the rig declines, the baked wheels simply stay still and the physics wheels are invisible.
  */
 export function protoFromMint(m: MintModel, spec: VehicleSpec): Proto {
-  const cfg = spec.mint ?? { slug: m.slug, face: 'auto' as const, widthScale: 1, wheels: 4 as const, overlay: true };
-  const geos = m.parts.map((p) => p.geo.clone());
-  const apply = (mat: THREE.Matrix4) => { for (const g of geos) g.applyMatrix4(mat); };
-  // aircraft keep the file's axes (wingspan along x is often the longer one; the fuselage is z and the nose +z, as for the cars)
-  const air = spec.drivetrain === 'air';
-  if (!air && m.size.x > m.size.z) apply(new THREE.Matrix4().makeRotationY(Math.PI / 2)); // long axis → z
-  const long = air ? m.size.z : Math.max(m.size.x, m.size.z); const k = spec.length / long;
-  apply(new THREE.Matrix4().makeScale(k * cfg.widthScale, k, k));
-  const box = new THREE.Box3(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
-  const W = box.max.x - box.min.x;
-  // Which way does it face? +z, the glTF convention, which the Mint library follows throughout (checked against the tail
-  // lamps in the textures of ~40 vehicles). A roofline guess used to override this for cars and turned a third of them
-  // round — a sedan with a long bonnet drove backwards. `face: '-z'` remains as a per-spec override.
-  const frontPlusZ = cfg.face !== '-z';
-  if (frontPlusZ) apply(new THREE.Matrix4().makeRotationY(Math.PI));
-  // park it: feet on the road, centred in x, bounds centre on the spec's collider centre (rear axle ≈ origin)
-  box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox!); }
-  const centreZ = spec.centreZ ?? -spec.wheelbase / 2;
-  apply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, centreZ - (box.min.z + box.max.z) / 2));
-  box.makeEmpty(); for (const g of geos) { g.computeBoundingBox(); g.computeBoundingSphere(); box.union(g.boundingBox!); }
+  const cfg = spec.mint ?? { slug: m.slug, face: 'auto' as const, widthScale: 1, wheels: 4 as const, overlay: false };
+  const pl = placeArtwork(m, spec); const { geos, box, W, H, L, pos } = pl;
   let triangles = 0; for (const g of geos) triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
   const skins = geos.map((geo, i) => ({ geo, mat: m.parts[i].mat }));
-  if (air) {
+  const none = (): Proto => ({ body: null, paint: null, glass: null, lamp: null, tail: null, indicatorL: null, indicatorR: null, beaconA: null, beaconB: null, sign: null, wheels: [], rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true, skins, overlay: false, lampsBaked: true, steeringWheel: null });
+  if (spec.drivetrain === 'air') {
     // the artwork carries its own undercarriage; the physics wheels (a tricycle: nose wheel steered, mains on the spec's track) are invisible.
     // Helicopters and balloons hover on impulses and have none.
-    const wheels: Proto['wheels'] = [];
-    if (spec.kind === 'plane') for (const [x, z, steer] of [[0, -spec.wheelbase, true], [-spec.track / 2, 0, false], [spec.track / 2, 0, false]] as const) wheels.push({ def: { x, z, radius: spec.wheelRadius, width: 0.2, steer, drive: false }, geo: new THREE.BufferGeometry() });
-    return { body: null, paint: null, glass: null, lamp: null, tail: null, beaconA: null, beaconB: null, sign: null, wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true, skins, overlay: false };
+    const p = none();
+    if (spec.kind === 'plane') for (const [x, z, steer] of [[0, -spec.wheelbase, true], [-spec.track / 2, 0, false], [spec.track / 2, 0, false]] as const) p.wheels.push({ def: { x, z, radius: spec.wheelRadius, width: 0.2, steer, drive: false }, geo: new THREE.BufferGeometry() });
+    return p;
   }
-  // axles
+  // the manifest pins the rig — but only for the artwork it was generated from (a re-exported or substituted file rigs afresh)
+  const entry = VEHICLE_MANIFEST[spec.id]; const pinned = entry && entry.wheels && entry.wheels.length && entry.glb.endsWith(`/${m.slug}.glb`) ? entry : null;
   const two = cfg.wheels === 2; const R = spec.wheelRadius;
-  let pos: ArrayLike<number> = tightPositions(geos[0]);
-  if (geos.length > 1) { const all: number[] = []; for (const g of geos) all.push(...(tightPositions(g) as Float32Array)); pos = all; }
-  const found = detectAxles(pos, box.min.z, box.max.z, R, two);
+  // axles: pinned by the manifest, else found in the geometry, else the spec's nominal wheelbase
+  const nrm = geos.length === 1 ? tightAttr(geos[0], 'normal') : null;
+  const found = pinned ? { front: Math.min(...pinned.wheels!.map((w) => w.z)), rear: Math.max(...pinned.wheels!.map((w) => w.z)) }
+    : detectAxles(pos, box.min.z, box.max.z, R, two) ?? (nrm ? detectAxlesByScan(pos, nrm, box.min.z, box.max.z, R, W, two) : null);
   const front = found ? found.front : -spec.wheelbase, rear = found ? found.rear : 0;
   const tw = two ? 0.12 : clamp(0.16 * W, 0.18, 0.34); const xs = two ? [0] : [-(W / 2 - tw / 2 - 0.01), W / 2 - tw / 2 - 0.01];
-  // lamps the artwork has no separate geometry for: emissive blocks on the bumpers (they light up and bloom after dark), a light bar on the services
-  const H = box.max.y, L = box.max.z - box.min.z; const lampY = clamp(0.33 * H, 0.45, 0.95), tailY = clamp(0.4 * H, 0.52, 1.25), lampX = two ? [0] : [-(W / 2 - 0.3), W / 2 - 0.3];
-  const lampW = two ? 0.16 : W > 2.2 ? 0.26 : 0.32, lampH = W > 2.2 ? 0.14 : 0.11;
-  // the bumpers curve back at the corners: find the body surface at each lamp's x/y so the block sits on it rather than inside it
-  const surfaceZ = (x: number, y: number, front: boolean) => { let z = front ? Infinity : -Infinity; for (let i = 0; i < pos.length; i += 3) { if (Math.abs(pos[i] - x) > 0.2 || Math.abs(pos[i + 1] - y) > 0.12) continue; z = front ? Math.min(z, pos[i + 2]) : Math.max(z, pos[i + 2]); } return Number.isFinite(z) ? z : front ? box.min.z : box.max.z; };
-  const lamp = mergeList(lampX.map((x) => colourBox(lampW, lampH, 0.08, '#eef7ff', x, lampY, surfaceZ(x, lampY, true) + 0.02)));
-  const tail = mergeList(lampX.map((x) => colourBox(lampW * 0.9, lampH, 0.08, '#ff3b3b', x, tailY, surfaceZ(x, tailY, false) - 0.02)));
+  // lamps: emissive blocks on the bumpers (they light up and bloom after dark), amber indicators at the corners, a light bar
+  // on the services — pinned by the manifest, else placed on the body surface (VehicleRig.lampLayout)
+  const layout = lampLayout(pos, W, H, two, box.min.z, box.max.z); const { lampW, lampH } = layout;
+  const headAt = entry?.lights.head.length ? entry.lights.head : layout.head;
+  const tailAt = entry?.lights.tail.length ? entry.lights.tail : layout.tail;
+  const indAt = entry?.lights.indicator.length ? entry.lights.indicator : layout.indicator;
+  const block = (c: string, w: number, h: number) => ([x, y, z]: [number, number, number]) => colourBox(w, h, 0.08, c, x, y, z);
+  const lamp = mergeList(headAt.map(block('#eef7ff', lampW, lampH)));
+  const tail = mergeList(tailAt.map(block('#ff3b3b', lampW * 0.9, lampH)));
+  const indicatorL = mergeList(indAt.filter((p) => p[0] < 0).map(block('#ffb347', 0.14, 0.08)));
+  const indicatorR = mergeList(indAt.filter((p) => p[0] >= 0).map(block('#ffb347', 0.14, 0.08)));
   const services = spec.kind === 'police' || spec.kind === 'ambulance' || spec.tags.includes('fire');
   const barZ = (front + rear) / 2 - (spec.kind === 'police' ? 0.1 : 0.4 * L * 0.5), barW = Math.min(1.2, W * 0.55);
   const beaconA = services ? colourBox(barW / 2 - 0.04, 0.1, 0.26, '#ff2a2a', -barW / 4, H + 0.05, barZ) : null;
   const beaconB = services ? colourBox(barW / 2 - 0.04, 0.1, 0.26, '#2a6bff', barW / 4, H + 0.05, barZ) : null;
-  // the rig: wheels and doors cut out of the artwork (medium / high quality, four- and three-wheelers whose axles were found)
-  const car = ['car', 'taxi', 'police', 'pickup', 'van', 'ambulance', 'supercar'].includes(spec.kind);
-  const rig = found && !two && geos.length === 1 && mintQuality() !== 'low'
-    ? rigMint(geos[0], found, R, W, { wheels: cfg.wheels === 3 ? 3 : 4, fourDoor: spec.seats >= 4 && spec.kind !== 'supercar', doors: car && spec.length < 8 }, pos)
-    : null;
+  // the rig: wheels and doors cut out of the artwork at every quality (the triangle budget differs, the pivots do not)
+  const count = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  const detect = () => { const f = detectAxles(pos, box.min.z, box.max.z, R, two) ?? (nrm ? detectAxlesByScan(pos, nrm, box.min.z, box.max.z, R, W, two) : null); return f ? rigMint(geos[0], f, R, W, { wheels: cfg.wheels, fourDoor: spec.seats >= 4 && spec.kind !== 'supercar', doors: doorsWanted(spec) }, pos) : null; };
+  // a pinned rig must still cut real wheels out of this mesh (a few dozen triangles each); otherwise detect from scratch
+  const fromManifest = pinned && geos.length === 1 ? rigFromManifest(geos[0], pinned, W, pos) : null;
+  const rig = geos.length !== 1 ? null : fromManifest && fromManifest.wheels.every((w) => count(w.geo) >= 24) ? fromManifest : (pinned ? detect() : found ? rigMint(geos[0], found, R, W, { wheels: cfg.wheels, fourDoor: spec.seats >= 4 && spec.kind !== 'supercar', doors: doorsWanted(spec) }, pos) : null);
+  if (fromManifest && rig !== fromManifest) { fromManifest.body.dispose(); for (const w of fromManifest.wheels) w.geo.dispose(); for (const d of fromManifest.doors) d.geo.dispose(); }
   // the quality budget (TRI_BUDGET): the parts share it in proportion, every wheel keeps enough to stay round
   const budget = triBudget('vehicles'); const trim = (g: THREE.BufferGeometry, share: number, floor = 200) => decimate(g, Math.max(floor, Math.round(budget * share)));
-  const count = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  // a steering wheel for the interior view: a thin ring ahead of the driver's seat, pinned by the manifest or placed from the seat
+  const sw = entry?.steeringWheel ?? (spec.kind === 'bicycle' || spec.kind === 'dirtbike' ? null : [spec.seat[0], spec.seat[1] + 0.34, spec.seat[2] - 0.42] as [number, number, number]);
+  const steeringWheel = sw ? { geo: withColor(new THREE.TorusGeometry(0.17, 0.018, 6, 20).rotateX(Math.PI / 2 - 0.45), '#1a1b1f'), x: sw[0], y: sw[1], z: sw[2] } : null;
+  const common = { body: null, paint: null, glass: null, lamp, tail, indicatorL, indicatorR, beaconA, beaconB, sign: null, rotors: [], lift: null, liftRange: [0, 0] as [number, number], far: null, farPaint: null, opaqueGlass: true, overlay: false, lampsBaked: true, steeringWheel };
   if (rig) {
     const mat = m.parts[0].mat;
     // the artwork is an outer skin: an open door shows its inner face, so doors draw both sides (one shared clone per model)
     const doorMat = rig.doors.length ? Object.assign(mat.clone(), { side: THREE.DoubleSide }) as THREE.MeshStandardMaterial : null; if (doorMat) reflectSky(doorMat);
     const bodyGeo = trim(rig.body, count(rig.body) / triangles);
-    const wheels: Proto['wheels'] = rig.wheels.map(({ geo, w }) => ({ def: { x: w.x, z: w.z, y: w.y, radius: w.r, width: w.hw * 2, steer: Math.abs(w.z - front) < Math.abs(w.z - rear), drive: Math.abs(w.z - rear) <= Math.abs(w.z - front) }, geo: trim(geo, w.tris / triangles, 400), mat, offset: [-w.x, -w.y, -w.z] }));
+    const pinnedWheel = (w: RigWheel) => pinned?.wheels!.find((p) => Math.abs(p.x - w.x) < 0.05 && Math.abs(p.z - w.z) < 0.05);
+    const wheels: Proto['wheels'] = rig.wheels.map(({ geo, w }) => {
+      const pw = pinnedWheel(w); const steer = pw ? pw.steer : Math.abs(w.z - front) < Math.abs(w.z - rear); const drive = pw ? pw.drive : two || Math.abs(w.z - rear) <= Math.abs(w.z - front);
+      return { def: { x: w.x, z: w.z, y: w.y, radius: w.r, width: w.hw * 2, steer, drive }, geo: trim(geo, w.tris / triangles, 400), mat, offset: [-w.x, -w.y, -w.z] as [number, number, number] };
+    });
     const doors: Proto['doors'] = rig.doors.map(({ geo, d }) => ({ x: d.side * (W / 2 - 0.06), y: 0, z: d.hingeZ, side: d.side, geo: trim(geo, d.tris / triangles), mat: doorMat!, offset: [-d.side * (W / 2 - 0.06), 0, -d.hingeZ] }));
     // the far LOD is the whole artwork at a fraction of the budget
     const farSkins = skins.map((sk) => ({ geo: decimate(sk.geo.clone(), Math.min(4000, Math.round(budget * 0.4))), mat: sk.mat }));
     let near = count(bodyGeo); for (const w of wheels) near += count(w.geo); for (const d of doors) near += count(d.geo);
-    return {
-      body: null, paint: null, glass: null, lamp, tail, beaconA, beaconB, sign: null,
-      wheels, rotors: [], lift: null, liftRange: [0, 0], doors, far: null, farPaint: null, triangles: near, opaqueGlass: true,
-      skins: [{ geo: bodyGeo, mat }], farSkins, cabin: rig.cabin ? cabinGeometry(rig.cabin, spec) : null, overlay: false
-    };
+    return { ...common, wheels, doors, triangles: near, skins: [{ geo: bodyGeo, mat }], farSkins, cabin: rig.cabin ? cabinGeometry(rig.cabin, spec) : null };
   }
-  // not rigged: the whole mesh, trimmed to the budget
+  // not rigged: the whole mesh, trimmed to the budget; the physics wheels sit on the axles and draw nothing (the baked wheels stay)
   if (triangles > budget * 1.2) { for (const sk of skins) sk.geo = trim(sk.geo, count(sk.geo) / triangles); triangles = 0; for (const sk of skins) triangles += count(sk.geo); }
-  const overlay = !!found && cfg.overlay;
-  const wheelGeo = () => (overlay ? wheelGeometry(R * 1.06, tw * 1.15) : new THREE.BufferGeometry());
   const wheels: Proto['wheels'] = [];
   // three-wheelers (rickshaws, kekes, tuk-tuks): one steered wheel on the centre line in front, the driven pair behind
-  for (const z of [front, rear]) for (const x of (cfg.wheels === 3 && z === front ? [0] : xs)) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: wheelGeo() });
-  return {
-    body: null, paint: null, glass: null, lamp, tail, beaconA, beaconB, sign: null,
-    wheels, rotors: [], lift: null, liftRange: [0, 0], doors: [], far: null, farPaint: null, triangles, opaqueGlass: true,
-    skins, overlay
-  };
+  for (const z of [front, rear]) for (const x of (cfg.wheels === 3 && z === front ? [0] : xs)) wheels.push({ def: { x, z, radius: R, width: tw, steer: z === front, drive: z === rear || two }, geo: new THREE.BufferGeometry() });
+  return { ...common, wheels, doors: [], triangles, skins, steeringWheel: null };
 }
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 /* ───────── Parts → Proto ───────── */
@@ -450,11 +303,11 @@ export function loadProto(s: VehicleSpec): Promise<Proto> {
   let p: Promise<Proto>;
   if (s.source === 'mint' && s.mint && mintAvailable()) p = loadMint(s.mint.slug).then((m) => {
     if (!m) { // not loaded (offline, CDN suspended, broken file): hand out the stand-in but do not cache it as final — a later spawn asks again
-      let si = standIns.get(s.id); if (!si) { si = protoFromParts(buildParts(s), s); standIns.set(s.id, si); } pending.delete(s.id); return si;
+      pending.delete(s.id); return standInFor(s);
     }
     mintOf.set(s.id, m); return protoFromMint(m, s);
   });
-  else if (s.source === 'procedural' || !s.path || !inBrowser()) p = Promise.resolve(standIns.get(s.id) ?? protoFromParts(buildParts(s), s));
+  else if (s.source === 'procedural' || !s.path || !inBrowser()) p = Promise.resolve(standInFor(s));
   else {
     loader ??= new GLTFLoader();
     p = new Promise<Proto>((resolve) => {
@@ -468,8 +321,7 @@ export function loadProto(s: VehicleSpec): Promise<Proto> {
 export function protoSync(s: VehicleSpec): Proto {
   const have = protos.get(s.id); if (have) return have;
   if ((s.source === 'glb' && s.path && inBrowser()) || (s.source === 'mint' && mintAvailable())) void loadProto(s);
-  let p = standIns.get(s.id); if (!p) { p = protoFromParts(buildParts(s), s); standIns.set(s.id, p); }
-  return p;
+  return standInFor(s);
 }
 /** true once the final prototype (GLB where available) for `s` is cached */
 export function protoReady(s: VehicleSpec): boolean { return protos.has(s.id); }
@@ -501,8 +353,17 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   const beaconA = proto.beaconA ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
   const beaconB = proto.beaconB ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x333333 }) : null;
   const sign = proto.sign ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff }) : null;
+  const indL = proto.indicatorL ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x000000 }) : null;
+  const indR = proto.indicatorR ? new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x000000 }) : null;
   mk(proto.body, MAT.flat, near); mk(proto.paint, paint, near); mk(proto.glass, proto.opaqueGlass ? MAT.window : MAT.glass, near, false);
-  if (lampM) mk(proto.lamp, lampM, near, false); if (tailM) mk(proto.tail, tailM, near, false); if (beaconA) mk(proto.beaconA, beaconA, near, false); if (beaconB) mk(proto.beaconB, beaconB, near, false); if (sign) mk(proto.sign, sign, near, false);
+  const lampMesh = lampM ? mk(proto.lamp, lampM, near, false) : null, tailMesh = tailM ? mk(proto.tail, tailM, near, false) : null;
+  if (beaconA) mk(proto.beaconA, beaconA, near, false); if (beaconB) mk(proto.beaconB, beaconB, near, false); if (sign) mk(proto.sign, sign, near, false);
+  const indLMesh = indL ? mk(proto.indicatorL ?? null, indL, near, false) : null, indRMesh = indR ? mk(proto.indicatorR ?? null, indR, near, false) : null;
+  const baked = !!proto.lampsBaked; // the texture paints the lamps: the blocks only show while lit
+  if (baked) { if (lampMesh) lampMesh.visible = false; if (tailMesh) tailMesh.visible = false; }
+  if (indLMesh) indLMesh.visible = false; if (indRMesh) indRMesh.visible = false;
+  let steeringWheel: THREE.Object3D | null = null;
+  if (proto.steeringWheel) { steeringWheel = new THREE.Group(); steeringWheel.position.set(proto.steeringWheel.x, proto.steeringWheel.y, proto.steeringWheel.z); mk(proto.steeringWheel.geo, MAT.flatSmooth, steeringWheel, false); near.add(steeringWheel); }
   const wheels: WheelVisual[] = proto.wheels.map((w) => {
     const restY = w.def.y ?? w.def.radius;
     const steer = new THREE.Group(); steer.position.set(w.def.x, restY, w.def.z); const spin = new THREE.Group(); steer.add(spin); const mesh = mk(w.geo, w.mat ?? MAT.flat, spin); if (mesh && w.offset) mesh.position.set(w.offset[0], w.offset[1], w.offset[2]); near.add(steer);
@@ -512,21 +373,24 @@ export function instantiate(s: VehicleSpec, proto: Proto, paintHex: string): Veh
   let lift: THREE.Object3D | null = null; if (proto.lift) { lift = new THREE.Group(); mk(proto.lift, MAT.flat, lift); near.add(lift); }
   const doors: DoorVisual[] = proto.doors.map((d) => { const pivot = new THREE.Group(); pivot.position.set(d.x, d.y, d.z); const mesh = mk(d.geo, d.mat ?? paint, pivot); if (mesh && d.offset) mesh.position.set(d.offset[0], d.offset[1], d.offset[2]); mk(d.glass ?? null, MAT.glass, pivot, false); mk(d.trim ?? null, MAT.flat, pivot); near.add(pivot); return { pivot, side: d.side, open: 0 }; });
   mk(proto.far, MAT.flat, far); mk(proto.farPaint, paint, far);
-  if (proto.cabin) mk(proto.cabin, MAT.flatSmooth, near, false);
+  const cabin = proto.cabin ? mk(proto.cabin, MAT.flatSmooth, near, false) : null;
   if (proto.skins) { for (const sk of proto.skins) mk(sk.geo, sk.mat, near); for (const sk of proto.farSkins ?? proto.skins) mk(sk.geo, sk.mat, far); }
   if (proto.overlay) for (const w of wheels) w.steer.visible = false;
   const v: VehicleVisual = {
-    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, overlay: !!proto.overlay, proto, lamp: lampM, tail: tailM, beaconA, beaconB, sign,
+    root, near, far, wheels, rotors, lift, liftRange: proto.liftRange, doors, paint, overlay: !!proto.overlay, proto, lamp: lampM, tail: tailM, beaconA, beaconB, sign, indicatorL: indL, indicatorR: indR, steeringWheel, cabin,
     setPaint(hex) { paint.color.set(hex); },
-    setLights(head, brake, phase) {
-      // lit lamps are HDR (> 1) so the bloom pass gives them a glow; off they are dull plastic
+    setLights(head, brake, phase, indicatorL = false, indicatorR = false, reverse = false) {
+      // lit lamps are HDR (> 1) so the bloom pass gives them a glow; off they are dull plastic (or, on textured artwork, hidden)
       if (lampM) lampM.color.setScalar(head ? 2.4 : 0.35);
-      if (tailM) tailM.color.setScalar(brake ? 2.6 : head ? 1.3 : 0.35);
+      if (tailM) { if (reverse) tailM.color.setRGB(2.2, 2.0, 1.8); else tailM.color.setScalar(brake ? 2.6 : head ? 1.3 : 0.35); }
+      if (baked) { if (lampMesh) lampMesh.visible = head; if (tailMesh) tailMesh.visible = brake || head || reverse; }
+      if (indLMesh) { indLMesh.visible = indicatorL; indL!.color.setScalar(indicatorL ? 2.8 : 0); }
+      if (indRMesh) { indRMesh.visible = indicatorR; indR!.color.setScalar(indicatorR ? 2.8 : 0); }
       if (beaconA) beaconA.color.setScalar(phase >= 0 ? (Math.sin(phase * 10) > 0 ? 3.0 : 0.25) : 0.3);
       if (beaconB) beaconB.color.setScalar(phase >= 0 ? (Math.sin(phase * 10) > 0 ? 0.25 : 3.0) : 0.3);
     },
     setLod(isFar) { near.visible = !isFar; far.visible = isFar; },
-    dispose() { root.removeFromParent(); forgetReflections(paint); paint.dispose(); lampM?.dispose(); tailM?.dispose(); beaconA?.dispose(); beaconB?.dispose(); sign?.dispose(); }
+    dispose() { root.removeFromParent(); forgetReflections(paint); paint.dispose(); lampM?.dispose(); tailM?.dispose(); beaconA?.dispose(); beaconB?.dispose(); sign?.dispose(); indL?.dispose(); indR?.dispose(); }
   };
   return v;
 }

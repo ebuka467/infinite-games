@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { protoFromMint, findWheel, rigMint, detectAxles, instantiate } from '../src/vehicles/VehicleModel';
-import { FLEET_BY_ID } from '../src/vehicles/Fleet';
+import { FLEET, FLEET_BY_ID } from '../src/vehicles/Fleet';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { MINT, setMintQuality, TRI_BUDGET, type MintModel } from '../src/assets/Mint';
 
@@ -43,10 +43,10 @@ const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.attribute
 function drawnBox(g: THREE.BufferGeometry): THREE.Box3 { const b = new THREE.Box3(); const p = g.attributes.position; const v = new THREE.Vector3(); const idx = g.index!; for (let i = 0; i < idx.count; i++) b.expandByPoint(v.fromBufferAttribute(p, idx.getX(i))); return b; }
 const have = (slug: string) => fs.existsSync(path.join(mintDir, `${slug}.glb`));
 
-// a spread of body styles from every wave of the fleet (the third wave is only on disk once the bundle has been pulled)
+// a spread of body styles from the curated registry (only ids whose own artwork is on disk: an alias of a retired id would load another car's file)
 const SAMPLE = ['beige-sedan-car', 'black-suv', 'blue-hatchback-car', 'white-delivery-van', 'blue-pickup-truck', 'red-sports-car', 'yellow-taxi-cab', 'black-and-white-police-car',
   'white-ambulance', 'navy-blue-luxury-sedan', '1990s-family-sedan', 'electric-coupe', 'classic-mini-city-car', 'blue-minivan', 'compact-cargo-van', 'single-cab-pickup-truck',
-  'rally-sedan', '1930s-art-deco-coupe', 'blue-rally-hatchback', 'pink-suv'].filter(have);
+  'rally-sedan', '1930s-art-deco-coupe', 'blue-rally-hatchback', 'pink-suv'].filter((id) => FLEET_BY_ID[id]?.mint?.slug === id && have(id));
 
 describe('Mint rig', () => {
   it('cuts wheels and doors out of real artwork', async () => {
@@ -118,6 +118,20 @@ describe('Mint rig', () => {
       expect(open.min.z, `${slug} hinge edge stays at the front`).toBeGreaterThan(closed.min.z - 0.15); expect(open.max.z - open.min.z, 'swung door is shorter along the car').toBeLessThan(closed.max.z - closed.min.z);
     }
   });
+
+  it('census: every registered car rigs (wheels and, where the class has them, doors)', async () => {
+    setMintQuality('high');
+    const cars = FLEET.filter((s) => s.mint && ['car', 'taxi', 'police', 'pickup', 'van', 'ambulance', 'supercar'].includes(s.kind) && s.drivetrain === 'wheels' && have(s.mint.slug));
+    expect(cars.length).toBeGreaterThanOrEqual(50);
+    let rigged = 0, doored = 0; const fails: string[] = [];
+    for (const s of cars) {
+      const m = await model(s.mint!.slug); const p = protoFromMint(m, s);
+      if (p.wheels[0]?.mat) { rigged++; if (p.doors.length) doored++; } else fails.push(s.id);
+      for (const part of m.parts) part.geo.dispose(); for (const w of p.wheels) w.geo.dispose(); for (const d of p.doors) d.geo.dispose();
+    }
+    console.log(`rig census: ${rigged}/${cars.length} rigged, ${doored} with doors; not rigged: ${fails.join(' ')}`);
+    expect(rigged / cars.length).toBeGreaterThanOrEqual(0.98); expect(doored / cars.length).toBeGreaterThanOrEqual(0.8);
+  }, 180000);
 
   it('finds a synthetic wheel from its tread and rejects a box', () => {
     // a tyre: rings of vertices around the hub (x=0.8, y=0.33, z=-2.6), 0.22 wide, with radial normals

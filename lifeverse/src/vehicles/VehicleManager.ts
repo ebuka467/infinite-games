@@ -35,7 +35,7 @@ export class VehicleManager implements GameSystem {
   /** transit systems may intercept a passenger's exit request (e.g. 'stop at the next stop'); return true when handled */
   passengerExitHook: ((v: Vehicle) => boolean) | null = null;
   ambient = new Set<string>(); private parkedKeys = new Map<string, string>(); private parkScan = 0;
-  stats = { bought: 0, distanceDriven: 0, crashes: 0, pedestriansHit: 0, refuels: 0, repairs: 0 };
+  stats: { bought: number; sold?: number; distanceDriven: number; crashes: number; pedestriansHit: number; refuels: number; repairs: number } = { bought: 0, sold: 0, distanceDriven: 0, crashes: 0, pedestriansHit: 0, refuels: 0, repairs: 0 };
   private nextId = 1; private offs: (() => void)[] = [];
   private enterCooldown = 0; private transition: { kind: 'enter' | 'exit'; t: number; v: Vehicle; seat: number } | null = null;
   private npcHitCooldown = new Map<string, number>();
@@ -52,7 +52,7 @@ export class VehicleManager implements GameSystem {
     this.offs.push(events.on('player:wasted', () => { if (this.current) this.exit(true); }));
     // pre-build the procedural prototypes used most (cheap) so first spawns don't hitch
     for (const id of ['beige-sedan-car', 'yellow-taxi-cab', 'white-delivery-van', 'city-commuter-bicycle']) protoSync(specOf(id));
-    // and start fetching the GLB artwork of the traffic pool so moving cars are the real models, not stand-ins
+    // and start fetching the GLB artwork of the traffic pool so moving cars are the real models, not ghosts
     for (const s of FLEET) if (s.source === 'glb') void loadProto(s);
   }
 
@@ -160,7 +160,7 @@ export class VehicleManager implements GameSystem {
       if (this.vehicles.some((v) => (v.position.x - st.x) ** 2 + (v.position.z - st.z) ** 2 < 36)) continue;
       const sp = FLEET_BY_ID[st.spec]; if (!sp) continue;
       const id = `stand-${st.spec}`; this.parkedKeys.set(key, id); this.ambient.add(id); parked++;
-      // the stand-in goes down at once (an apron with nothing on it reads as broken); upgradeStandIns swaps the artwork in as it arrives
+      // the ghost goes down at once so the slot is taken; upgradeStandIns swaps the artwork in as it arrives
       const v = this.spawnSync(sp.id, st.x, st.z, st.heading, { paint: sp.color, id, fuel: sp.fuelTank * 0.6 });
       v.ambient = true; v.controls.handbrake = true; v.locked = !!st.locked; const it = this.registry.get(`vehicle:${id}`); if (it) it.label = this.enterLabel(v);
     }
@@ -250,6 +250,7 @@ export class VehicleManager implements GameSystem {
     const out = v.exitPoint(g.terrain, -1);
     p.attachModelTo(null); p.collider.setCollisionGroups(groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP | GROUP_VEHICLE | GROUP_NPC));
     p.teleport(out.x, out.y, out.z, v.heading); p.mode = v.spec.drivetrain === 'hull' && g.terrain.isWater(out.x, out.z) ? 'swim' : 'walk'; p.animator.play('idle', 0.2);
+    if (v.visual.cabin) v.visual.cabin.visible = true;
     g.camera.leaveVehicle(g.settings.cameraMode); g.vehicleHeading = undefined; g.vehicleSize = 1; g.hudState.speedKmh = null; g.hudState.inVehicle = false; g.hudState.vehicle = null;
     g.touch?.setMode('walk'); v.doorOpen = 1; setTimeout(() => { v.doorOpen = 0; }, 900);
     const interact = g.getSystem<InteractSystem>('interact'); if (interact) interact.suppressed = false;
@@ -287,8 +288,10 @@ export class VehicleManager implements GameSystem {
     if (cur && this.seatIndex === 0) this.applyPlayerControls(cur, dt);
     else if (cur && g.input.consume('enterVehicle')) { if (!(this.passengerExitHook && this.passengerExitHook(cur))) this.exit(false); }
     if (cur && g.camera.mode === 'vehicle') { // camera: V cycles the views, hold C (or click the right stick) to look back — driver or passenger
-      if (g.input.consume('camera')) { const view = g.camera.cycleVehicleView(); events.emit('ui:toast', { text: view === 'chase' ? 'Camera: chase' : view === 'chase-far' ? 'Camera: far chase' : view === 'bonnet' ? 'Camera: bonnet' : 'Camera: cinematic' }); }
+      if (g.input.consume('camera')) { const view = g.camera.cycleVehicleView(); events.emit('ui:toast', { text: view === 'chase' ? 'Camera: chase' : view === 'chase-far' ? 'Camera: far chase' : view === 'bonnet' ? 'Camera: bonnet' : view === 'interior' ? 'Camera: interior' : 'Camera: cinematic' }); }
       g.camera.lookBack = g.input.isDown('crouch');
+      // from the driver's seat the dark cabin shell would be a box around the camera: hide it, the steering wheel and the world through the glass remain
+      const inside = g.camera.vehicleView === 'interior'; if (cur.visual.cabin && cur.visual.cabin.visible === inside) cur.visual.cabin.visible = !inside;
     }
     if (cur) { // never let the player's ride outrun the ground: force-load the chunk it is about to enter
       const vel = cur.body.linvel(); const look = 0.9; const ts = g.terrainStreamer;
@@ -324,6 +327,10 @@ export class VehicleManager implements GameSystem {
       if (v.spec.kind === 'bicycle') { if (fr.sprint && g.player.stamina > 1) { c.throttle *= 1.35; g.player.stamina = clamp(g.player.stamina - 6 * dt, 0, 100); } else g.player.stamina = clamp(g.player.stamina + 3 * dt, 0, 100); }
     }
     if (inp.consume('lights')) v.lightsOn = !v.lightsOn;
+    // turn signals and hazards (a signal cancels itself once the turn is done — Vehicle.fixedUpdate), the gearbox toggle and the manual shifts
+    if (inp.consume('signalLeft')) v.signal(-1); if (inp.consume('signalRight')) v.signal(1); if (inp.consume('hazards')) v.signal(2);
+    if (inp.consume('gearbox') && v.spec.drivetrain === 'wheels' && v.gearBands.length > 2) events.emit('ui:toast', { text: v.toggleTransmission() === 'manual' ? 'Gearbox: manual ( [ ] to shift )' : 'Gearbox: automatic' });
+    if (v.transmission === 'manual') { if (inp.consume('shiftUp')) v.shiftUp(); if (inp.consume('shiftDown')) v.shiftDown(); }
     if (inp.isDown('horn')) { if (v.hornTimer <= 0) { v.hornTimer = 0.4; events.emit('vehicle:horn', { vehicleId: v.id }); } c.horn = true; } else c.horn = false;
     if (inp.consume('secondary') && (v.spec.tags.includes('police') || v.spec.tags.includes('emergency'))) { v.sirenOn = !v.sirenOn; v.beacon = v.sirenOn; }
     if (inp.consume('enterVehicle')) this.exit(false);
@@ -348,7 +355,7 @@ export class VehicleManager implements GameSystem {
   }
 
   private evictTimer = 0; private upgradeTimer = 0;
-  /** vehicles wearing a procedural stand-in get their artwork the moment it is in: swap the visual in place (nothing else changes) */
+  /** vehicles still wearing their ghost get their artwork the moment it is in: swap the visual in place (nothing else changes) */
   private upgradeStandIns() {
     const p = this.game.player.position; let kicks = 0;
     for (const v of this.vehicles) {
@@ -376,7 +383,7 @@ export class VehicleManager implements GameSystem {
       if (cur.spec.kind === 'bicycle') { const anim = Math.abs(cur.forwardSpeed) < 0.3 ? 'sit' : 'cycle'; p.animator.play(anim, 0.3); }
       g.focus.copy(cur.position); g.vehicleHeading = cur.heading;
       const hs = g.hudState; hs.speedKmh = Math.abs(cur.forwardSpeed) * 3.6; hs.inVehicle = true;
-      hs.vehicle = { name: cur.label ?? cur.spec.name, fuel: cur.spec.fuelTank > 0 ? cur.fuel / cur.spec.fuelTank : null, damage: cur.damage / 100, electric: cur.spec.electric, lights: cur.lightsOn, altitude: cur.spec.drivetrain === 'air' ? Math.max(0, cur.position.y - g.terrain.heightAt(cur.position.x, cur.position.z)) : null, gear: cur.spec.drivetrain === 'wheels' && cur.spec.kind !== 'bicycle' ? (cur.forwardSpeed < -0.5 ? 0 : cur.gear) : undefined };
+      hs.vehicle = { name: cur.label ?? cur.spec.name, fuel: cur.spec.fuelTank > 0 ? cur.fuel / cur.spec.fuelTank : null, damage: cur.damage / 100, electric: cur.spec.electric, lights: cur.lightsOn, altitude: cur.spec.drivetrain === 'air' ? Math.max(0, cur.position.y - g.terrain.heightAt(cur.position.x, cur.position.z)) : null, gear: cur.spec.drivetrain === 'wheels' && cur.spec.kind !== 'bicycle' ? (cur.forwardSpeed < -0.5 ? 0 : cur.gear) : undefined, manual: cur.transmission === 'manual', rpm: cur.rpm, signal: cur.signalOn ? cur.indicator : 0 };
       this.servicePrompts(cur);
     }
     if (this.lastSpeedLog > 0) this.lastSpeedLog -= dt;
@@ -418,6 +425,24 @@ export class VehicleManager implements GameSystem {
   /** hook used by Activities' fuel-pump interactable (on foot) */
   refuelNearby(x: number, z: number): boolean { const v = this.nearest(x, z, 9, (v) => v.spec.fuelTank > 0 && v.spec.drivetrain !== 'rail'); if (!v) return false; return this.refuel(v); }
   repairCost(v: Vehicle) { return Math.ceil(v.damage * (v.spec.price > 0 ? Math.max(1.2, v.spec.price / 2500) : 4)); }
+  /**
+   * What a dealer pays for a car: 62 % of list for a clean one, less the outstanding repairs, less 1 % of list per
+   * 1 000 km on the clock (floored at a third of list), and nothing like list for a car that was never bought (a
+   * registered ambient car fetches a scrap price).
+   */
+  resaleValue(v: Vehicle): number {
+    if (v.spec.price <= 0) return 0;
+    const wear = Math.min(0.3, v.odometer / 1000 * 0.01); const base = v.spec.price * Math.max(0.33, 0.62 - wear);
+    return Math.max(0, Math.round((base - this.repairCost(v) * 0.9) / 10) * 10);
+  }
+  /** sell a car you own: it is driven away, the money lands in your account (never the car you are sitting in) */
+  sell(v: Vehicle): boolean {
+    const g = this.game; const eco = g.getSystem<Economy>('economy'); if (!v.owned || !eco || v === this.current || !this.vehicles.includes(v)) return false;
+    const value = this.resaleValue(v); eco.earn(value, `Sold ${v.spec.name}`);
+    this.remove(v); this.stats.sold = (this.stats.sold ?? 0) + 1;
+    events.emit('ui:toast', { text: `Sold the ${v.spec.name} for ${fmtMoney(value)}.`, kind: 'good' }); events.emit('vehicle:sold', { spec: v.spec.id, value });
+    return true;
+  }
   openGarage(v: Vehicle, b: PlacedBuilding) {
     const g = this.game; const eco = g.getSystem<Economy>('economy')!;
     const panel = new Panel(g.uiRoot, g.input, b.name || 'Garage', `${v.spec.name} · damage ${Math.round(v.damage)}% · ${Math.round(v.odometer / 1000)} km`);
@@ -425,6 +450,7 @@ export class VehicleManager implements GameSystem {
     const cost = this.repairCost(v);
     items.push({ id: 'repair', label: 'Full repair', sub: v.damage < 1 ? 'Nothing to fix' : 'Panels, engine, wheels', price: v.damage < 1 ? 0 : cost, disabled: v.damage < 1, onPick: () => { if (eco.pay(cost, 'Vehicle repair')) { v.damage = 0; this.stats.repairs++; events.emit('ui:toast', { text: 'Good as new.', kind: 'good' }); } } });
     for (const p of PAINT_SHOP) items.push({ id: p.id, label: p.name, swatch: p.hex, price: 220, onPick: () => { if (eco.pay(220, 'Respray')) { v.visual.setPaint(p.hex); v.paint = p.hex; events.emit('ui:toast', { text: `Resprayed in ${p.name}.`, kind: 'good' }); const police = this.game.getSystem<{ level: number; clear: () => void } & GameSystem>('police'); if (police && police.level > 0 && police.level <= 3) { police.clear(); events.emit('ui:toast', { text: 'New paint, new car as far as the police are concerned.', kind: 'good' }); } /* the respray shakes a tail */ } } });
+    if (v.owned && v !== this.current && this.resaleValue(v) > 0) items.push({ id: 'sell', label: `Sell the ${v.spec.name}`, sub: `Trade-in offer · ${Math.round(v.odometer / 1000)} km · ${Math.round(v.damage)}% damage`, price: -this.resaleValue(v), onPick: () => { this.sell(v); } });
     if (!v.owned && v.ambient) items.push({ id: 'plates', label: 'Register this car to you', sub: 'No questions asked', price: Math.round(v.spec.price * 0.35), onPick: () => { if (eco.pay(Math.round(v.spec.price * 0.35), 'Vehicle registration')) { v.owned = true; v.ambient = false; v.stolen = false; this.ambient.delete(v.id); events.emit('ui:toast', { text: `The ${v.spec.name} is yours now.`, kind: 'good' }); } } });
     panel.list(items, eco.money).actions([{ label: 'Close', onClick: () => undefined }]);
   }
@@ -434,7 +460,11 @@ export class VehicleManager implements GameSystem {
     const g = this.game; const eco = g.getSystem<Economy>('economy')!;
     const air = b.type.id === 'hangar' || b.type.id === 'terminal';
     const panel = new Panel(g.uiRoot, g.input, b.name || (air ? 'Flying club' : 'Dealership'), air ? 'Light aircraft and helicopters, delivered to the apron with a full tank.' : 'New and nearly-new. Keys handed over on the forecourt.');
-    panel.list((air ? HANGAR_SALES : SHOWROOM).map((s) => ({ id: s.id, label: s.name, sub: `${s.seats} seats · ${Math.round(s.maxSpeed * 3.6)} km/h · ${s.electric ? 'electric' : 'petrol'}`, swatch: s.color, price: s.price, badge: s.description, onPick: () => { this.buy(s, b); } })), eco.money)
+    const fd = frontDoor(b);
+    const tradeIns = this.vehicles.filter((v) => v.owned && v !== this.current && (v.spec.drivetrain === 'air') === air && Math.hypot(v.position.x - fd.outsideX, v.position.z - fd.outsideZ) < 70 && this.resaleValue(v) > 0);
+    const forSale = (air ? HANGAR_SALES : SHOWROOM).map((s) => ({ id: s.id, label: s.name, sub: `${s.seats} seats · ${Math.round(s.maxSpeed * 3.6)} km/h · ${s.electric ? 'electric' : 'petrol'}`, swatch: s.color, price: s.price, badge: s.description, onPick: () => { this.buy(s, b); } }));
+    const offers = tradeIns.map((v) => ({ id: `sell-${v.id}`, label: `Sell your ${v.label ?? v.spec.name}`, sub: `We offer ${fmtMoney(this.resaleValue(v))} · ${Math.round(v.odometer / 1000)} km · ${Math.round(v.damage)}% damage`, swatch: v.paint, price: -this.resaleValue(v), onPick: () => { this.sell(v); } }));
+    panel.list([...offers, ...forSale], eco.money)
       .actions([{ label: 'Just looking', onClick: () => undefined }]);
   }
   buy(s: VehicleSpec, b: PlacedBuilding, paint = s.color): boolean {

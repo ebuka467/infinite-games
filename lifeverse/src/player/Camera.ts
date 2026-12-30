@@ -14,8 +14,8 @@ import { clamp, damp, dampAngle, lerp, wrapAngle } from '../core/Random';
 import type { Vehicle } from '../vehicles/Vehicle';
 
 export type CameraMode = 'third' | 'first' | 'vehicle' | 'scene' | 'top';
-export type VehicleView = 'chase' | 'chase-far' | 'bonnet' | 'cinematic';
-export const VEHICLE_VIEWS: VehicleView[] = ['chase', 'chase-far', 'bonnet', 'cinematic'];
+export type VehicleView = 'chase' | 'chase-far' | 'bonnet' | 'interior' | 'cinematic';
+export const VEHICLE_VIEWS: VehicleView[] = ['chase', 'chase-far', 'bonnet', 'interior', 'cinematic'];
 const lerpAngle = (a: number, b: number, t: number) => a + wrapAngle(b - a) * t;
 const _c = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 
@@ -110,6 +110,19 @@ export class GameCamera {
       _e.set(-this.lookPitch - 0.08, this.lookYaw + back + Math.PI, 0, 'YXZ'); _q.copy(v.quaternion).multiply(new THREE.Quaternion().setFromEuler(_e));
       this.camera.position.copy(_p); this.camera.quaternion.copy(_q); this.pos.copy(_p); _d.set(0, 0, -1).applyQuaternion(_q); this.look.copy(_p).add(_d);
       const fov = this.fovBase + 6 + clamp(this.speedSmoothed * 0.22, 0, 9);
+      this.camera.fov = lerp(this.camera.fov, fov, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
+      return;
+    }
+    if (this.vehicleView === 'interior') {
+      // the driver's eyes: at the driver's seat, a little up and back from the seat point (model x is mirrored into body
+      // space by the π mount), looking straight down the bonnet; the steering wheel and the cabin shell stay in view,
+      // the bodywork shows its back faces so the pillars and roof read as the inside of the car
+      const seat = s.seat; const eye = Math.max(0.62, Math.min(1.0, s.height * 0.5)); // eye height above the seat point: a seated driver's eyes sit around 1.2 m in a car
+      const bike = s.kind === 'bicycle' || s.kind === 'dirtbike';
+      _p.set(-seat[0], seat[1] - s.chassisY + (bike ? 0.75 : eye), -seat[2] - (bike ? 0.1 : 0.22)).applyQuaternion(v.quaternion).add(v.position);
+      _e.set(-this.lookPitch, this.lookYaw + back + Math.PI, -v.rollAngle * 0.15, 'YXZ'); _q.copy(v.quaternion).multiply(new THREE.Quaternion().setFromEuler(_e));
+      this.camera.position.copy(_p); this.camera.quaternion.copy(_q); this.pos.copy(_p); _d.set(0, 0, -1).applyQuaternion(_q); this.look.copy(_p).add(_d);
+      const fov = this.fovBase + 10 + clamp(this.speedSmoothed * 0.18, 0, 8);
       this.camera.fov = lerp(this.camera.fov, fov, 1 - Math.exp(-dt * 4)); this.camera.updateProjectionMatrix();
       return;
     }

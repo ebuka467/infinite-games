@@ -62,7 +62,7 @@ describe('fleet catalogue', () => {
     for (const f of PLACE_FLEETS) check(f.pool, `place:${(f.ids ?? f.kinds ?? f.buildings ?? [])[0]}`);
     expect(missing).toEqual([]);
     const unknownModels = FLEET.filter((s) => s.source === 'mint' && !MINT[s.mint!.slug]).map((s) => `${s.id} → ${s.mint!.slug}`); expect(unknownModels, 'Mint slugs absent from the manifest').toEqual([]);
-    expect(FLEET.filter((s) => s.source === 'mint').length).toBeGreaterThan(300);
+    expect(FLEET.filter((s) => s.source === 'mint').length).toBeGreaterThanOrEqual(111); // the curated registry (registry.ts); the 349 retired ids alias into it
     // the Lagos trio ride on Mint artwork now, the keke on three wheels
     expect(FLEET_BY_ID['danfo-bus'].source).toBe('mint'); expect(FLEET_BY_ID['keke-napep'].mint?.wheels).toBe(3); expect(FLEET_BY_ID['okada-bike'].mint?.wheels).toBe(2);
   });

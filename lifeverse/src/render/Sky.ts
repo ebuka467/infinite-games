@@ -109,7 +109,7 @@ export class Sky {
 
   constructor(readonly scene: THREE.Scene) {
     this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.8, 2.4), fog: false, transparent: true, depthWrite: false, toneMapped: false }));
-    this.sunMesh.scale.setScalar(48); this.sunMesh.frustumCulled = false; this.sunMesh.renderOrder = -9;
+    this.sunMesh.scale.setScalar(78); this.sunMesh.frustumCulled = false; this.sunMesh.renderOrder = -9; // 1.7° across at 2600 m: just over the shader's own disc, so the two read as one sun
     this.group.add(this.sunMesh);
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 16), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: skyVert, fragmentShader: skyFrag, side: THREE.BackSide, depthWrite: false, fog: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
@@ -244,7 +244,7 @@ export class Sky {
     this.sunVisible = (1 - over * 0.85) * daylight;
     this.sunMesh.visible = elev > -0.08 && this.sunVisible > 0.02;
     this.sunMesh.position.copy(focus).addScaledVector(sunDir, 2600);
-    this.sunMesh.material.color.copy(this.uniforms.sunColor.value).multiplyScalar(2.2 * this.sunVisible); this.sunMesh.material.opacity = Math.min(1, this.sunVisible * 1.5);
+    this.sunMesh.material.color.copy(this.uniforms.sunColor.value).multiplyScalar(8 * this.sunVisible); this.sunMesh.material.opacity = Math.min(1, this.sunVisible * 1.5); // HDR enough to tone-map to white
     this.hemi.intensity = 0.3 + 0.55 * daylight * (1 - 0.25 * over);
     this.hemi.color.copy(horizon).lerp(new THREE.Color(0xffffff), 0.25); this.hemi.groundColor.set(0x8d8466).lerp(new THREE.Color(0x1c2230), night);
     this.ambient.intensity = 0.06 + 0.16 * night + 0.1 * over;

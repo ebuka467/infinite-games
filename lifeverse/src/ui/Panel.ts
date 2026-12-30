@@ -41,7 +41,7 @@ export class Panel {
       const card = el('div', { class: 'card' + (it.disabled || unaffordable ? ' off' : ''), tabindex: 0, role: 'button', onclick: () => { if (it.disabled || unaffordable) return; const r = it.onPick(); if (r !== 'keep') this.close(); }, onkeydown: (e) => { if ((e as KeyboardEvent).code === 'Enter') (e.target as HTMLElement).click(); } }, [
         it.swatch ? el('div', { class: 'swatch', style: `background:${it.swatch}` }) : null,
         el('div', { class: 'name' }, [it.label]), it.sub ? el('div', { class: 'muted', style: 'font-size:0.85em' }, [it.sub]) : null,
-        it.price !== undefined ? el('div', { class: 'price' }, [it.price === 0 ? 'Free' : fmtMoney(it.price)]) : null, it.badge ? el('div', { class: 'muted', style: 'font-size:0.75em' }, [it.badge]) : null
+        it.price !== undefined ? el('div', { class: 'price' + (it.price < 0 ? ' earn' : '') }, [it.price === 0 ? 'Free' : it.price < 0 ? `+${fmtMoney(-it.price)}` : fmtMoney(it.price)]) : null, it.badge ? el('div', { class: 'muted', style: 'font-size:0.75em' }, [it.badge]) : null
       ]);
       if (it.disabled || unaffordable) card.style.opacity = '0.45';
       return card;

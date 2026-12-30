@@ -30,8 +30,8 @@ describe('vehicle physics', () => {
       if (s.kind === 'bicycle' || s.kind === 'dirtbike') expect(vis.wheels.length, s.id).toBe(s.mint?.wheels ?? 2); // quads ride like dirt bikes on four wheels
       if (s.kind === 'tractor' || s.kind === 'forklift') expect(vis.wheels.length, s.id).toBe(4);
       if (s.kind === 'forklift') expect(vis.lift, s.id).toBeTruthy();
-      if ((s.kind === 'helicopter' || s.kind === 'plane') && !s.tags.includes('balloon') && !s.tags.includes('blimp')) expect(vis.rotors.length, s.id).toBeGreaterThan(0);
-      expect(vis.near.children.length).toBeGreaterThan(0); expect(vis.far.children.length).toBeGreaterThan(0);
+      if ((s.kind === 'helicopter' || s.kind === 'plane') && !s.tags.includes('balloon') && !s.tags.includes('blimp') && !vis.proto.ghost) expect(vis.rotors.length, s.id).toBeGreaterThan(0);
+      if (!vis.proto.ghost) { expect(vis.near.children.length).toBeGreaterThan(0); expect(vis.far.children.length).toBeGreaterThan(0); } // Mint specs are invisible ghosts until their artwork has loaded (no GLB in jsdom)
       vis.dispose();
     }
   });

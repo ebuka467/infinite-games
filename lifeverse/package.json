@@ -20,7 +20,9 @@
     "fetch:mint": "node tools/fetch-mint.mjs",
     "mint:pull": "node tools/mint-pull.mjs",
     "mint:optimise": "node tools/mint-optimise.mjs",
-    "build:full": "node tools/mint-pull.mjs && vite build"
+    "build:full": "node tools/mint-pull.mjs && node tools/mint-prune.mjs && vite build",
+    "mint:prune": "node tools/mint-prune.mjs",
+    "vehicles:manifest": "vite-node tools/vehicle-inspect.ts --manifest"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.19.3",

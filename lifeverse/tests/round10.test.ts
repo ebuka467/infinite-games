@@ -25,7 +25,7 @@ function toyCar(L = 1.9, W = 0.8, R = 0.17, cabinBack = true): THREE.Group {
 describe('round 10 · Mint library', () => {
   it('manifest and fleet agree: every mint spec exists, is sized to its class and tagged for the pools', () => {
     const all = FLEET.filter((v) => v.source === 'mint'); const mint = all.filter((v) => v.drivetrain !== 'air'), air = all.filter((v) => v.drivetrain === 'air');
-    expect(mint.length).toBeGreaterThanOrEqual(120); expect(air.length).toBeGreaterThanOrEqual(30);
+    expect(mint.length).toBeGreaterThanOrEqual(90); expect(air.length).toBeGreaterThanOrEqual(18); // the curated registry: 55 cars, 22 heavy, 8 motorcycles, 8 light, 18 aircraft
     for (const v of mint) {
       const e = mintEntry(v.mint!.slug); expect(e, v.id).toBeTruthy(); expect(e!.g).toBe('vehicles');
       expect(v.length).toBeGreaterThan(1.2); expect(v.length).toBeLessThan(20); expect(v.width).toBeGreaterThan(0.4); expect(v.width).toBeLessThan(3.2);
@@ -48,7 +48,8 @@ describe('round 10 · Mint library', () => {
     for (const id of TAXI_POOL) expect(FLEET_BY_ID[id].kind).toBe('taxi');
     for (const id of ['black-and-white-police-car', 'sheriff-patrol-car', 'police-suv', 'swat-armored-truck']) { expect(FLEET_BY_ID[id].kind).toBe('police'); expect(FLEET_BY_ID[id].tags).toContain('police'); }
     expect(trafficPaint(spec('yellow-taxi-cab'), 3)).toBe(spec('yellow-taxi-cab').color); // Mint artwork is never recoloured
-    expect(trafficPaint(spec('harbor-pickup'), 3)).not.toBe(spec('harbor-pickup').color); // Kenney models still are
+    expect(FLEET.filter((v) => v.drivetrain === 'wheels' && v.source === 'glb')).toEqual([]); // the Kenney road kit is gone: every road vehicle is Mint artwork (the watercraft kit still gets a paint pick)
+    expect(spec('harbor-pickup').source).toBe('mint'); // retired ids resolve to registry vehicles
     // the dealer sells the new metal, cheapest first, nothing liveried
     expect(SHOWROOM.length).toBeGreaterThan(40); for (let i = 1; i < SHOWROOM.length; i++) expect(SHOWROOM[i].price).toBeGreaterThanOrEqual(SHOWROOM[i - 1].price);
     expect(SHOWROOM.some((v) => v.id === 'electric-hypercar')).toBe(true); expect(SHOWROOM.some((v) => v.tags.includes('police'))).toBe(false);
@@ -71,13 +72,13 @@ describe('round 10 · Mint library', () => {
     for (const id of ['fire-station', 'works-depot']) expect(LOCATIONS.find((l) => l.id === id), id).toBeTruthy();
   });
 
-  it('finds the axles of a rigid car mesh, orients it and builds a drivable proto with overlay wheels', () => {
+  it('finds the axles of a rigid car mesh, orients it and builds a drivable proto with the wheels cut out of the mesh', () => {
     const s = spec('beige-sedan-car');
     for (const cabinBack of [true, false]) {
       const m = bakeScene(toyCar(1.9, 0.8, 0.17, cabinBack), 'toy', { g: 'vehicles', sha: '', d: [0.8, 0.6, 1.9], tris: 0, bytes: 0, name: 'toy' });
       expect(m.parts.length).toBe(1); expect(m.size.z).toBeCloseTo(1.9, 1);
       const p = protoFromMint(m, s);
-      expect(p.skins?.length).toBe(1); expect(p.wheels.length).toBe(4); expect(p.overlay).toBe(true); expect(p.opaqueGlass).toBe(true);
+      expect(p.skins?.length).toBe(1); expect(p.wheels.length).toBe(4); expect(p.overlay).toBe(false); expect(p.opaqueGlass).toBe(true); // no procedural tyres over the artwork any more
       // the body spans the spec length, sits on the ground, and the rear axle is at the origin with the front towards −Z
       const box = new THREE.Box3().setFromBufferAttribute(p.skins![0].geo.attributes.position as THREE.BufferAttribute);
       expect(box.max.z - box.min.z).toBeCloseTo(s.length, 1); expect(box.min.y).toBeCloseTo(0, 2);
@@ -88,7 +89,8 @@ describe('round 10 · Mint library', () => {
       // with its cabin at the back keeps it behind the centre, a cab-forward one (van, pickup) keeps it ahead
       const pos = p.skins![0].geo.attributes.position; let roofZ = 0, n = 0; for (let i = 0; i < pos.count; i++) if (pos.getY(i) > box.max.y - 0.05) { roofZ += pos.getZ(i); n++; }
       if (cabinBack) expect(roofZ / n).toBeGreaterThan((box.min.z + box.max.z) / 2); else expect(roofZ / n).toBeLessThan((box.min.z + box.max.z) / 2);
-      expect(p.wheels[0].geo.attributes.position.count).toBeGreaterThan(0); // overlay tyres have geometry
+      // no procedural tyres: a wheel the rig cut out keeps the artwork's material and a few dozen triangles; otherwise the physics wheel draws nothing
+      for (const w of p.wheels) { expect(w.def.radius).toBeGreaterThan(0.1); if (w.mat) expect(w.geo.index?.count ?? 0).toBeGreaterThan(24 * 3); else expect(w.geo.attributes.position).toBeUndefined(); }
     }
     // the detector gives up on a featureless slab rather than inventing axles
     const slab = new THREE.BoxGeometry(0.8, 0.4, 1.9, 2, 2, 12); slab.translate(0, 0.2, 0);
@@ -97,11 +99,11 @@ describe('round 10 · Mint library', () => {
     expect(mintAvailable()).toBe(false);
   });
 
-  it('instantiates a mint proto with its own textured material and wheels that only show when rolling', async () => {
+  it('instantiates a mint proto with its own textured material, the cut-out wheels under steer/spin pivots', async () => {
     const s = spec('red-sports-car');
     const m = bakeScene(toyCar(), 'toy2', { g: 'vehicles', sha: '', d: [0.8, 0.6, 1.9], tris: 0, bytes: 0, name: 'toy' });
     const p = protoFromMint(m, s); const v = instantiate(s, p, '#123456');
-    expect(v.overlay).toBe(true); expect(v.wheels.length).toBe(4); for (const w of v.wheels) expect(w.steer.visible).toBe(false);
+    expect(v.overlay).toBe(false); expect(v.wheels.length).toBe(4); for (const w of v.wheels) { expect(w.steer.visible).toBe(true); expect(w.spin.children.length).toBeGreaterThan(0); }
     const skinMeshes: THREE.Mesh[] = []; v.near.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === p.skins![0].mat) skinMeshes.push(o as THREE.Mesh); });
     expect(skinMeshes.length).toBe(1); expect(((skinMeshes[0].material as THREE.MeshStandardMaterial).color.getHex())).toBe(0xff0000); // the paint pick does not touch the artwork
     // a test-only loader stands in for the network: loadProto routes mint specs through it
@@ -126,7 +128,7 @@ describe('round 10 · Mint library', () => {
       for (let i = 0; i < 16 && !v.visual.proto.skins; i++) await settle(h, 50, 60); // the upgrade pass runs every 1.5 s of game time: one to ask, one to swap
       expect(v.visual.proto.skins?.length).toBe(1); expect(vm.byId('t-upgrade')).toBe(v); // same object: references held by missions stay valid
       expect(v.visual.root.children).toContain(prop); // the ladder in the bed / a rider's model moved over with it
-      expect(v.visual.root.parent).toBeTruthy(); expect(v.visual.wheels.length).toBe(4); expect(v.visual.overlay).toBe(true);
+      expect(v.visual.root.parent).toBeTruthy(); expect(v.visual.wheels.length).toBe(4); expect(v.visual.overlay).toBe(false);
       await settle(h, 50, 40); expect(v.visual.proto.skins?.length).toBe(1); // and it stays swapped
     } finally { setMintSceneLoader(null); vm.remove(v); g.dispose(); }
   }, 120000); // a whole headless world (now with street furniture) takes most of a minute on a loaded machine

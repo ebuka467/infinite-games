@@ -10,7 +10,7 @@
  * (production builds), otherwise straight from Mint's CDN — loads it, shrinks the textures to a
  * sane game size, re-bases the mesh (feet on y = 0, centred in x/z) and hands out geometry +
  * material pairs that the vehicle, fauna, house and prop systems scale into place. Anything that
- * fails to load resolves to `null` and the caller keeps its procedural stand-in.
+ * fails to load resolves to `null` and the caller keeps its ghost (vehicles) or stand-in (props).
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -280,7 +280,7 @@ export function loadMint(slug: string): Promise<MintModel | null> {
       const network = /fetch|network|load|HTTP|40\d|50\d/i.test(msg); if (network && !override) { noteNet(false); netErrors++; backoff(slug); }
       if (!network || override) failed.add(slug); // a broken file is final; a network error is retried once the breaker / backoff allows
       cache.delete(slug);
-      if (failed.size <= 3 || failed.size % 20 === 0) console.warn(`[mint] ${slug}: ${(e as Error)?.message ?? e} — keeping the procedural stand-in (${failed.size} failed so far)`);
+      if (failed.size <= 3 || failed.size % 20 === 0) console.warn(`[mint] ${slug}: ${(e as Error)?.message ?? e} — keeping the ghost / stand-in (${failed.size} failed so far)`);
       return null;
     } finally { release(); }
   })();

@@ -41,11 +41,26 @@ export class RoadNetwork {
     this.buildCanals(bucket);
     this.buildPlazas();
     this.buildLandmarks();
-    for (const b of buckets.values()) {
+    for (const [k, b] of buckets) {
       const solid = merge(b.solid); if (solid) { const m = new THREE.Mesh(solid, MAT.road); m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
-      const marks = merge(b.marks); if (marks) { const m = new THREE.Mesh(marks, MAT.marking); m.matrixAutoUpdate = false; this.group.add(m); }
+      const marks = merge(b.marks); if (marks) { const m = new THREE.Mesh(marks, MAT.marking); m.matrixAutoUpdate = false; this.group.add(m); this.markingCells.push({ x0: Math.floor(k / 100) * CELL - WORLD_HALF, z0: (k % 100) * CELL - WORLD_HALF, mesh: m }); }
     }
   }
+
+  /** lane markings per 512 m cell: a separate draw call each, so the far ones can be switched off (see updateLod) */
+  private markingCells: { x0: number; z0: number; mesh: THREE.Mesh }[] = [];
+  private lodFx = 1e9; private lodFz = 1e9; private lodDist = -1;
+  /**
+   * Markings are sub-pixel long before the asphalt is: draw them only for cells within `distance` metres of the focus (the asphalt ribbons
+   * stay, they are what makes the road network readable from a hill). Cheap when nothing moved.
+   */
+  updateLod(fx: number, fz: number, distance: number) {
+    if (Math.abs(fx - this.lodFx) < 32 && Math.abs(fz - this.lodFz) < 32 && distance === this.lodDist) return;
+    this.lodFx = fx; this.lodFz = fz; this.lodDist = distance;
+    for (const c of this.markingCells) { const dx = Math.max(c.x0 - fx, 0, fx - (c.x0 + CELL)), dz = Math.max(c.z0 - fz, 0, fz - (c.z0 + CELL)); c.mesh.visible = dx * dx + dz * dz <= distance * distance; }
+  }
+  /** how many marking cells are currently drawn (tests, perf overlay) */
+  get markingCellsVisible() { let n = 0; for (const c of this.markingCells) if (c.mesh.visible) n++; return n; }
 
   // ── street furniture: lamps, trees, power poles — recorded as cheap jobs per 512 m cell, built near the player, dropped when far ──
   private jobs = new Map<number, FurnitureJob[]>();

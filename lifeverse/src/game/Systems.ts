@@ -9,6 +9,7 @@ import { Activities } from './Activities';
 import { HomeSystem } from './Home';
 import { ProgressionSystem } from './Progression';
 import { NpcManager } from '../npc/NpcManager';
+import { CrowdSystem } from '../npc/Crowd';
 import { VehicleManager } from '../vehicles/VehicleManager';
 import { TrafficSystem } from '../transit/Traffic';
 import { SignalSystem } from '../transit/Signals';
@@ -37,6 +38,7 @@ export function registerSystems(game: Game, session: Session) {
   game.addSystem(new HomeSystem(game));
   game.addSystem(new ProgressionSystem(game));
   game.addSystem(new NpcManager(game, registry));
+  game.addSystem(new CrowdSystem(game));
   game.addSystem(new VehicleManager(game, registry));
   game.addSystem(new TrafficSystem(game));
   game.addSystem(new SignalSystem(game));

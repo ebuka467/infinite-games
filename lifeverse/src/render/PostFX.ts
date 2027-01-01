@@ -42,6 +42,10 @@ export class PostFX {
   quality: Quality = 'medium';
   /** scales the god rays (0 switches them off): a settings toggle and a diagnostics knob */
   godRaysScale = 1;
+  /** the frame-rate governor switches the ambient occlusion off before it touches the resolution; the pass stays built so it comes back for free */
+  private _aoOn = true;
+  get aoOn() { return this._aoOn; }
+  setAO(on: boolean) { this._aoOn = on; if (this.ao) this.ao.enabled = on; }
   /** true while the stack is drawing (false on 'low', where the caller renders directly) */
   get active() { return this.quality !== 'low'; }
 
@@ -71,7 +75,7 @@ export class PostFX {
     ao.configuration.aoRadius = 1.6; ao.configuration.distanceFalloff = 0.6; ao.configuration.intensity = q === 'high' ? 2.6 : 2.2;
     ao.configuration.color = new THREE.Color(0.02, 0.02, 0.04); ao.configuration.halfRes = q !== 'high'; ao.configuration.screenSpaceRadius = false;
     ao.setQualityMode(q === 'high' ? 'High' : 'Medium');
-    this.composer.addPass(ao); this.ao = ao;
+    ao.enabled = this._aoOn; this.composer.addPass(ao); this.ao = ao;
     this.guard = nanGuard(); this.composer.addPass(this.guard);
     // bloom: only HDR values (lit emissives, specular sun hits) glow; mipmap blur keeps it soft and cheap
     this.bloom = new BloomEffect({ blendFunction: BlendFunction.ADD, luminanceThreshold: 1.0, luminanceSmoothing: 0.15, mipmapBlur: true, intensity: 0.55, radius: 0.72, levels: q === 'high' ? 8 : 6 });

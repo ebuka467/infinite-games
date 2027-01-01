@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { packFor, packsEnabled, setPacksEnabled, warmPacks, whenPack } from '../characters/Packs';
-import { Physics, FIXED_STEP, MAX_STEP, MAX_STEPS } from '../core/Physics';
+import { Physics, FIXED_STEP, MAX_STEP, MAX_STEPS, quatY } from '../core/Physics';
 import { Clock } from '../core/Clock';
 import { Input } from '../core/Input';
 import { Settings, defaultSettings, sanitizeSettings } from '../core/Settings';
@@ -19,6 +19,7 @@ import { Sky } from '../render/Sky';
 import { Water } from '../render/Water';
 import { Beacons } from '../render/Beacons';
 import { PostFX } from '../render/PostFX';
+import { WorldLod, Governor } from '../render/Lod';
 import { groundDetail } from '../render/GroundDetail';
 import { setNightFactor, setWetFactor, applyColorMode, setSurfaceEnvironment, setSurfaceEnvIntensity } from '../render/Materials';
 import { Player } from '../player/Player';
@@ -51,6 +52,10 @@ export class Game {
   player!: Player; camera!: GameCamera; hud!: Hud; touch!: TouchControls;
   /** the post-processing stack (null in the headless harness, where there is no WebGL) */
   post: PostFX | null = null;
+  /** the distance rings every system places its work on (metres from the focus), scaled under load by the governor */
+  readonly lod: WorldLod;
+  /** decides from the frame rate how far down the quality ladder to stand (far things first, resolution last) */
+  readonly governor = new Governor();
   systems: GameSystem[] = [];
   /** shared interactable registry (set by registerSystems) */
   interactables!: import('./Interact').Interactables;
@@ -81,6 +86,7 @@ export class Game {
   constructor(readonly canvas: HTMLCanvasElement, readonly uiRoot: HTMLElement, bootStatus: (text: string, pct: number) => void) {
     this.bootStatus = bootStatus;
     this.settings = this.loadSettings();
+    this.lod = new WorldLod(this.settings.quality);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.settings.quality !== 'low', powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = this.settings.quality !== 'low'; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -102,9 +108,9 @@ export class Game {
     groundDetail.setQuality(s.quality, this.renderer); // photographic ground sets: off / 512² / 1024²
     if (this.sky) { this.sky.setShadows(s.quality !== 'low'); this.sky.setShadowQuality(s.quality === 'high' ? 4096 : s.quality === 'medium' ? 2048 : 1024); }
     if (this.terrainStreamer) { this.terrainStreamer.lod = LOD_PRESETS[s.quality]; this.terrainStreamer.replan(); }
-    // detailed buildings within N chunks (the massing boxes stand in beyond): 25 / 49 / 121 chunks of ~50k triangles each
-    if (this.roads) this.roads.furnitureRadius = s.quality === 'high' ? 520 : s.quality === 'medium' ? 420 : 240;
-    if (this.buildings) { this.buildings.detailRadius = s.quality === 'high' ? 5 : s.quality === 'medium' ? 3 : 2; this.buildings.physicsRadius = s.quality === 'high' ? 2 : 1; }
+    if (this.lod.quality !== s.quality) { this.lod.quality = s.quality; this.governor.reset(); this.applyGovernor(); }
+    this.applyRings();
+    if (this.buildings) this.buildings.physicsRadius = s.quality === 'high' ? 2 : 1;
     setMintQuality(s.quality); // texture sizes, triangle budgets and the furniture view radius of artwork loaded from now on
     this.clock.dayLengthMinutes = s.dayLengthMinutes;
     this.input.sensitivity = 0.0022 * s.sensitivity; this.input.invertY = s.invertY;
@@ -114,6 +120,20 @@ export class Game {
     if (this.camera) this.camera.mode = this.camera.mode === 'first' || this.camera.mode === 'third' ? s.cameraMode : this.camera.mode;
   }
   showPerfOverlay = false;
+  /** pushes the current rings to the streamers that plan ahead (the simulation systems read `lod.rings` every tick themselves) */
+  applyRings() {
+    const r = this.lod.rings;
+    if (this.buildings) { this.buildings.detailDistance = r.detail; this.buildings.nearDistance = r.near; }
+    if (this.roads) this.roads.furnitureRadius = Math.round(r.detail * 0.7);
+  }
+  /** applies the governor's rung: ring scale, post effects, shadow map and render scale */
+  private applyGovernor() {
+    const L = this.governor.current; const s = this.settings;
+    this.lod.scale = L.lodScale; this.applyRings();
+    if (this.post) { this.post.setAO(L.ao); this.post.godRaysScale = L.godRays ? 1 : 0; }
+    if (this.sky) this.sky.setShadowQuality((s.quality === 'high' ? 4096 : s.quality === 'medium' ? 2048 : 1024) / L.shadowDiv);
+    if (Math.abs(L.renderScale - this.renderScale) > 1e-6) { this.renderScale = L.renderScale; this.renderer.setPixelRatio(this.basePixelRatio * this.renderScale); this.post?.resize(); }
+  }
 
   /** Builds the world. Call once. */
   async init(appearance?: Appearance) {
@@ -130,7 +150,8 @@ export class Game {
     await nextFrame();
     this.bootStatus('Paving roads and canals…', 30);
     this.roads = new RoadNetwork(this.terrain); this.scene.add(this.roads.group);
-    for (const d of this.roads.deckColliders) this.physics.staticBox(d.x, d.y, d.z, d.hw, d.thickness, d.hd, d.rot);
+    // every bridge and jetty deck on the island as one triangle shell rather than seven hundred boxes (the broad phase pays per collider per step)
+    this.physics.staticShell(this.roads.deckColliders.map((d) => ({ kind: 'box' as const, x: d.x, y: d.y, z: d.z, hx: d.hw, hy: d.thickness, hz: d.hd, q: quatY(d.rot) })), 0.9);
     await nextFrame();
     this.bootStatus('Raising the city…', 45);
     this.buildings = new BuildingStreamer(this.plan, this.physics); this.scene.add(this.buildings.group);
@@ -231,7 +252,7 @@ export class Game {
     this.guarded('world', () => {
       this.terrainStreamer.update(this.focus.x, this.focus.z);
       this.buildings.update(this.focus.x, this.focus.z, dt);
-      this.roads.updateFurniture(this.focus.x, this.focus.z);
+      this.roads.updateFurniture(this.focus.x, this.focus.z); this.roads.updateLod(this.focus.x, this.focus.z, this.lod.rings.detail);
       const storm = this.sky.weather === 'storm' ? 1 : this.sky.weather === 'rain' ? 0.5 : 0;
       { const d = this.camera.camera.getWorldDirection(this.tmpDir); this.sky.lookAhead(d.x, d.z); } // shadow detail goes where the camera looks
       this.sky.update(dt, this.clock.hour, this.focus, this.settings.quality === 'high' ? 1.3 : this.settings.quality === 'medium' ? 1 : 0.75, this.settings.reduceMotion);
@@ -250,33 +271,29 @@ export class Game {
       const hs = this.hudState; hs.hour = this.clock.hour; hs.day = this.clock.day; hs.weekday = this.clock.weekday;
       hs.district = districtAt(this.focus.x, this.focus.z).name; hs.x = this.focus.x; hs.z = this.focus.z; hs.heading = this.camera.mode === 'vehicle' ? this.vehicleHeading ?? this.player.heading : this.player.heading;
       hs.health = this.player.health; hs.stamina = this.player.stamina; hs.energy = this.player.energy; hs.hunger = this.player.hunger;
-      const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`;
+      if (this.hud.showPerf) { const info = this.renderer.info; hs.perf = `${this.fps} fps  ${this.frameMs.toFixed(1)} ms\ndraw ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nchunks ${this.terrainStreamer.residentCount} (+${this.terrainStreamer.pendingCount})  bld q${this.buildings.pendingCount}  lod ${this.governor.current.id} ×${this.lod.scale.toFixed(2)}  crowd ${(this.getSystem('crowd') as unknown as { count?: number } | undefined)?.count ?? 0}\n${this.focus.x.toFixed(0)}, ${this.focus.z.toFixed(0)}  h ${this.player.position.y.toFixed(1)}`; }
       this.hud.update(dt, hs, this.terrain);
     });
   }
   /**
-   * Keeps phones and weak GPUs smooth: after a warm-up, a sustained low frame rate lowers the render scale (down to 60 %,
-   * 50 % on Low), headroom raises it again. A machine that still cannot hold 20 fps at the lowest scale is switched to
-   * Low quality once (with a toast) rather than left to crawl.
+   * Holds the frame rate on weak machines without touching the quality preset: once a second (after a warm-up, and never
+   * while the streamers are busy loading) the governor reads the frame rate and climbs or descends its ladder — the far
+   * rings shrink first, then ambient occlusion and god rays go, then the shadow map halves, and only at the end does the
+   * render scale drop (to 60 %). A machine that is still slow at the bottom is told once where the Low setting lives;
+   * nothing is changed behind the player's back.
    */
-  private slowChecks = 0; private autoLowered = false;
-  /** dynamic resolution + the one-time drop to Low on machines that cannot keep up; off for captures and benchmarks */
+  private advised = false;
+  /** the governor; off for captures and benchmarks */
   adaptiveQuality = true;
   private adaptResolution(dt: number) {
     this.runSeconds += dt; this.dynTimer += dt;
-    if (!this.adaptiveQuality || this.runSeconds < 8 || this.dynTimer < 2.5 || this.terrainStreamer.pendingCount > 4) return; // ignore streaming bursts
-    this.dynTimer = 0; let scale = this.renderScale;
-    const floor = this.settings.quality === 'low' ? 0.5 : 0.6;
-    if (this.fps < 12 && scale > floor) scale = floor; // far too slow: one jump (each resize is itself a long frame on a weak GPU)
-    else if (this.fps < 26 && scale > floor) scale = Math.max(floor, scale - 0.1);
-    else if (this.fps > 56 && scale < 1) scale = Math.min(1, scale + 0.1);
-    if (scale !== this.renderScale) { this.renderScale = scale; this.renderer.setPixelRatio(this.basePixelRatio * scale); this.post?.resize(); }
-    if (this.fps < 20 && scale <= floor + 1e-6 && this.settings.quality !== 'low') {
-      if (++this.slowChecks >= 3 && !this.autoLowered) {
-        this.autoLowered = true; this.settings.quality = 'low'; this.saveSettings();
-        events.emit('ui:toast', { text: 'Graphics switched to Low for a smoother frame rate — change it any time in Menu → Settings.' });
-      }
-    } else this.slowChecks = 0;
+    if (!this.adaptiveQuality || this.runSeconds < 6 || this.dynTimer < 1) return;
+    this.dynTimer = 0;
+    const busy = this.terrainStreamer.pendingCount > 4 || this.buildings.pendingCount > 8;
+    if (this.governor.observe(this.fps, busy)) this.applyGovernor();
+    if (this.governor.atBottom && this.fps < 24 && !busy && !this.advised && this.settings.quality !== 'low') {
+      this.advised = true; events.emit('ui:toast', { text: 'This device is struggling — Menu → Settings → Graphics: Low will help.' });
+    }
   }
   /** overridden by vehicle system when driving */
   cameraTarget(): THREE.Vector3 { return this.player.position; }

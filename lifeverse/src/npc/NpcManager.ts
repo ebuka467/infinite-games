@@ -81,6 +81,7 @@ export class NpcManager implements GameSystem {
   /** extra people expected inside a building right now (dates at a café, a wedding at the chapel…) */
   presence: ((b: PlacedBuilding, hour: number, weekend: boolean) => { person: Person; where: Whereabouts }[])[] = [];
   maxStreet = 20; maxInterior = 14;
+  private frustum = new THREE.Frustum(); private projView = new THREE.Matrix4(); private sphere = new THREE.Sphere();
   stats = { moments: 0, spawned: 0, conversations: 0, bumps: 0, greetings: 0, sits: 0, frights: 0 };
   /** bench seats currently claimed (key = bench position + seat index) */
   private seatsTaken = new Set<string>();
@@ -203,11 +204,19 @@ export class NpcManager implements GameSystem {
     if (this.spawnTimer <= 0) { this.spawnTimer = 0.25; this.spawnStreet(); }
     // visuals with LOD
     const f = g.focus; const cam = g.camera.camera;
+    // three does not frustum-cull skinned meshes (their bind-pose spheres are shared), so the manager does it with a generous
+    // sphere per person: whoever is behind the camera costs nothing but a pose update every eighth frame. People close enough to
+    // cast a shadow stay drawn — their shadow can fall into view from behind the camera.
+    this.frustum.setFromProjectionMatrix(this.projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     for (const n of this.npcs) {
       const d2 = n.position.distanceToSquared(f);
       n.lodTick++;
-      const full = d2 < 45 * 45 || (d2 < 90 * 90 && n.lodTick % 2 === 0) || n.lodTick % 4 === 0;
-      n.model.mesh.castShadow = d2 < 35 * 35; n.model.headMesh.castShadow = d2 < 35 * 35;
+      const casts = d2 < 35 * 35;
+      this.sphere.center.set(n.position.x, n.position.y + n.height * 0.5, n.position.z); this.sphere.radius = Math.max(1.6, n.height);
+      const onScreen = casts || this.frustum.intersectsSphere(this.sphere);
+      if (n.group.visible !== onScreen) n.group.visible = onScreen; n.visible = onScreen;
+      const full = onScreen ? d2 < 45 * 45 || (d2 < 90 * 90 && n.lodTick % 2 === 0) || n.lodTick % 4 === 0 : n.lodTick % 8 === 0;
+      n.model.mesh.castShadow = casts; n.model.headMesh.castShadow = casts;
       // awareness: street walkers notice the player coming close (more so when running at them); a greeting pins the gaze elsewhere for a moment
       if (n.gazeHold > 0) n.gazeHold -= dt;
       else if (!n.interior && !n.scripted && n.state !== 'talk' && n.state !== 'anchored') {
@@ -261,8 +270,8 @@ export class NpcManager implements GameSystem {
         }
       }
     }
-    // 2. despawn: anchored people no longer wanted, street walkers too far, over budget
-    const far2 = 150 * 150;
+    // 2. despawn: anchored people no longer wanted, street walkers past the live ring (the painted crowd takes over there), over budget
+    const live = g.lod.rings.npcLive; const far2 = live * live;
     const street = this.npcs.filter((n) => !n.interior);
     for (const n of [...this.npcs]) {
       if (n === this.talking || n.scripted) continue;
@@ -347,13 +356,14 @@ export class NpcManager implements GameSystem {
     const g = this.game; const f = g.focus;
     const street = this.npcs.filter((n) => !n.interior).length; if (street >= this.crowdCap()) return;
     const pool = this.walkers(); if (!pool.length) return;
-    // candidate node near the focus but out of the immediate area
-    const cx = Math.floor(f.x / CELL), cz = Math.floor(f.z / CELL); const R = 5;
+    // candidate node near the focus but out of the immediate area, inside the live ring (the crowd impostors walk beyond it)
+    const spawnMax = Math.max(60, g.lod.rings.npcLive - 25);
+    const cx = Math.floor(f.x / CELL), cz = Math.floor(f.z / CELL); const R = Math.ceil(spawnMax / CELL);
     for (let attempt = 0; attempt < 6; attempt++) {
       const k = (cx + Math.floor(Math.random() * (R * 2 + 1)) - R) * 100000 + (cz + Math.floor(Math.random() * (R * 2 + 1)) - R);
       const list = this.nodeCells.get(k); if (!list || !list.length) continue;
       const pick = list[Math.floor(Math.random() * list.length)]; const node = pick.p.nodes[pick.i];
-      const d = Math.hypot(node.x - f.x, node.z - f.z); if (d < 30 || d > 125) continue;
+      const d = Math.hypot(node.x - f.x, node.z - f.z); if (d < 30 || d > spawnMax) continue;
       if (this.npcs.some((n) => n.position.distanceToSquared(this.tmp.set(node.x, 0, node.z).setY(n.position.y)) < 4 * 4)) continue;
       const person = pool[Math.floor(Math.random() * pool.length)]; if (this.byPerson.has(person.id)) continue;
       const route: Route = { profile: pick.p, s: node.s, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, offset: pick.p.halfWidth + 1.4 + Math.random() * 1.4 };
@@ -553,7 +563,7 @@ export class NpcManager implements GameSystem {
     const nightlife = style === 'neon' || style === 'deco' || style === 'towers';
     let k: number;
     if (hour < 5) k = nightlife ? 0.45 : 0.2; else if (hour < 7) k = 0.5; else if (hour < 9) k = 0.95; else if (hour < 18) k = 1; else if (hour < 23) k = nightlife ? 1.2 : 0.75; else k = nightlife ? 0.9 : 0.4;
-    return Math.max(4, Math.round(this.maxStreet * k));
+    return Math.max(4, Math.round(this.maxStreet * k * this.game.lod.scale));
   }
   private vehicles(): VehicleManager | null { return this.game.getSystem<VehicleManager>('vehicles') ?? null; }
   private get signals(): SignalSystem | null { return this.game.getSystem<SignalSystem>('signals') ?? null; }

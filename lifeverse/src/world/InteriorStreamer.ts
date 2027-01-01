@@ -12,7 +12,7 @@ import { buildInterior, storeyY, storeyH, type InteriorLayout, type PlacedFurnit
 import { FURNITURE_BY_ID, type InteriorPalette } from './Furniture';
 import { box, merge, quad } from '../render/Geo';
 import { MAT } from '../render/Materials';
-import { GROUP_WORLD, ALL, groups } from '../core/Physics';
+import type { ShellPart } from '../core/Physics';
 import { events } from '../core/Events';
 import { CHUNK, WORLD_HALF } from './WorldMap';
 
@@ -316,13 +316,14 @@ export class InteriorStreamer implements GameSystem {
     const cg = merge(ceilings); let ceilingMesh: THREE.Mesh | null = null; if (cg) { cg.applyMatrix4(M); ceilingMesh = new THREE.Mesh(cg, MAT.ceiling); ceilingMesh.castShadow = false; ceilingMesh.receiveShadow = false; ceilingMesh.matrixAutoUpdate = false; this.group.add(ceilingMesh); }
     const eg = merge(emissive); let emissiveMesh: THREE.Mesh | null = null; if (eg) { eg.applyMatrix4(M); emissiveMesh = new THREE.Mesh(eg, MAT.emissive); emissiveMesh.matrixAutoUpdate = false; this.group.add(emissiveMesh); }
     // colliders
-    const colliders: RAPIER.Collider[] = [];
+    // walls, floors, stairs and furniture as one triangle shell per interior (one collider instead of a few hundred, see Physics.staticShell)
+    const colliders: RAPIER.Collider[] = []; const shell: ShellPart[] = [];
     for (const c of cols) {
       const [wx, wz] = InteriorStreamer.world(b, c.x, c.z);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(c.rotX ?? 0, b.rot + c.rotY, 0, 'YXZ'));
-      const desc = RAPIER.ColliderDesc.cuboid(c.hx, c.hy, c.hz).setTranslation(wx, b.y + c.y, wz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
-      const col = this.game.physics.world.createCollider(desc); if (c.tag) this.game.physics.tag(col, c.tag); colliders.push(col);
+      shell.push({ kind: 'box', x: wx, y: b.y + c.y, z: wz, hx: c.hx, hy: c.hy, hz: c.hz, q: { x: q.x, y: q.y, z: q.z, w: q.w } });
     }
+    const sc = this.game.physics.staticShell(shell, 0.8); if (sc) { this.game.physics.tag(sc, { interior: b.id }); colliders.push(sc); }
     const roomCentres = layout.rooms.filter((r) => r.kind !== 'service' && r.kind !== 'stairs' && r.kind !== 'bathroom').map((r) => { const [wx, wz] = InteriorStreamer.world(b, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); return new THREE.Vector3(wx, b.y + SY(r.floor) + SH(r.floor) - 0.4, wz); });
     // door leaves: one instanced mesh per interior, swung open by whoever walks up to them
     let leafMesh: THREE.InstancedMesh | null = null;

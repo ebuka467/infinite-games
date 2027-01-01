@@ -34,7 +34,7 @@ export class Driver {
   hold = 0; // seconds to stay stopped
   private shuntCooldown = 0;
   private stuck = 0; private stuckDist = 0; private reversing = 0; private ghostS = 0; arrived = false; aggressive = false;
-  private passTimer = 0; private passBias = 0; private passFor = 0; private passTries = 0; private stuckCount = 0; private ghosting = false; debugBlock = ''; debugWho = '';
+  private passTimer = 0; private passBias = 0; private passFor = 0; private passTries = 0; private stuckCount = 0; private stuckAt = new THREE.Vector3(); private reverseStuck = 0; private ghosting = false; debugBlock = ''; debugWho = '';
   constructor(readonly v: Vehicle, public kind: DriverKind) { v.driver = 'ai'; v.engineOn = true; }
 
   setPath(points: RoutePoint[], onArrive: (() => void) | null = null) {
@@ -67,8 +67,8 @@ export class Driver {
     }
     if (this.hold > 0) { this.hold -= dt; c.throttle = 0; c.brake = 1; c.handbrake = true; c.steer = 0; return; }
     c.handbrake = false;
-    if (ghost && !this.chaseTarget) { if (!this.ghosting) { this.ghosting = true; v.body.setGravityScale(0, true); } v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.ghostStep(dt); return; }
-    if (this.ghosting) { this.ghosting = false; v.body.setGravityScale(1, true); }
+    if (ghost && !this.chaseTarget) { if (!this.ghosting) { this.ghosting = true; v.ghost = true; v.body.setGravityScale(0, true); } v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.ghostStep(dt); return; }
+    if (this.ghosting) { this.ghosting = false; v.ghost = false; v.body.setGravityScale(1, true); }
     // ── target point ──
     let tx: number, tz: number, targetSpeed: number;
     if (this.chaseTarget) { tx = this.chaseTarget.x; tz = this.chaseTarget.z; targetSpeed = v.spec.maxSpeed * this.chaseSpeed; }
@@ -158,7 +158,13 @@ export class Driver {
     } else { this.passTimer = Math.max(0, this.passTimer - dt); if (this.passFor <= 0) this.passTries = 0; }
     // ── throttle / brake ──
     const diff = targetSpeed - v.forwardSpeed;
-    if (this.reversing > 0) { this.reversing -= dt; c.throttle = -0.6; c.brake = 0; c.steer = -steer; return; }
+    if (this.reversing > 0) {
+      this.reversing -= dt; c.throttle = -0.6; c.brake = 0; c.steer = -steer;
+      // reversing into something (a lamp post behind, a wall at a dead end) with the target still behind us would loop for ever:
+      // a reverse that covers no ground for a few seconds ends with the car set back on its lane instead
+      if (v.speed < 0.3) { this.reverseStuck += dt; if (this.reverseStuck > 2.5) { this.reverseStuck = 0; this.reversing = 0; this.unstick(); } } else this.reverseStuck = 0;
+      return;
+    }
     if (Math.abs(err) > 2.1 && v.forwardSpeed < 1.5 && blockDist === Infinity && !this.chaseTarget) { this.reversing = 1.3; return; } // target behind us: three-point turn
     c.steer += (steer - c.steer) * Math.min(1, dt * 8);
     if (diff > 0.3) { c.throttle = clamp(diff * 0.45, 0.15, 1); c.brake = 0; }
@@ -169,9 +175,11 @@ export class Driver {
     // bollard or a bike rack (speed flickering, never quite zero) counts as stuck too instead of grinding its bodywork to 100 % damage
     if (targetSpeed > 1.5 && blockDist === Infinity) {
       this.stuck += dt; this.stuckDist += v.speed * dt;
-      if (this.stuck > 3) { if (this.stuckDist < 2.5) { if (++this.stuckCount >= 3) this.unstick(); else this.reversing = 1.6; } this.stuck = 0; this.stuckDist = 0; }
+      if (this.stuck > 3) { if (this.stuckDist < 2.5) { if (++this.stuckCount >= 3) this.unstick(); else { this.reversing = 1.6; this.stuckAt.set(v.position.x, 0, v.position.z); } } this.stuck = 0; this.stuckDist = 0; }
     } else { this.stuck = 0; this.stuckDist = 0; }
-    if (v.speed > 3) this.stuckCount = 0;
+    // the episode count only clears once the car has actually got away (15 m from where it was stuck) — a car that reverses,
+    // picks up speed and hits the same lamp post again must not start its count from zero every time, or it never gets set back on its lane
+    if (this.stuckCount && (v.position.x - this.stuckAt.x) ** 2 + (v.position.z - this.stuckAt.z) ** 2 > 15 * 15) this.stuckCount = 0;
   }
 
   /** last resort after repeated failed reversing attempts: set the vehicle back onto its lane */
@@ -179,7 +187,7 @@ export class Driver {
     this.stuckCount = 0; const v = this.v; if (this.path.length < 2) return;
     const i = Math.min(Math.max(1, this.idx), this.path.length - 1); const a = this.path[i - 1], b = this.path[i];
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; const t = clamp(((v.position.x - a.x) * (b.x - a.x) + (v.position.z - a.z) * (b.z - a.z)) / (l * l), 0, 1);
-    v.teleport(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t + 0.3, a.z + (b.z - a.z) * t, Math.atan2(b.x - a.x, b.z - a.z));
+    v.teleport(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t + 0.3, a.z + (b.z - a.z) * t, Math.atan2(b.x - a.x, b.z - a.z), 0, true); // and clear of whatever it was wedged on
   }
 
   /** far from the player: slide along the path at road speed without physics */
@@ -213,7 +221,7 @@ export class TrafficSystem implements GameSystem {
   private hailCooldown = 0;
 
   constructor(readonly game: Game) {
-    this.maxTraffic = game.settings.quality === 'high' ? 10 : game.settings.quality === 'medium' ? 8 : 4;
+    this.maxTraffic = game.lod.trafficCap;
   }
 
   start() {
@@ -271,9 +279,14 @@ export class TrafficSystem implements GameSystem {
   private maintainTraffic(dt: number) {
     this.spawnTimer -= dt; if (this.spawnTimer > 0) return; this.spawnTimer = 1.6;
     const vm = this.vm; if (!vm) return;
-    let count = 0; for (const d of this.drivers.values()) if (d.kind === 'traffic') count++;
+    const rings = this.game.lod.rings; const pl = this.game.player.position; const liveR2 = rings.trafficLive ** 2;
+    let count = 0, near = 0; for (const [v, d] of this.drivers) if (d.kind === 'traffic') { count++; if ((v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2 < liveR2) near++; }
+    this.maxTraffic = this.game.lod.trafficCap;
     if (count >= this.maxTraffic || vm.vehicles.length >= vm.maxAmbient + vm.maxMoored + this.maxTraffic + 6) return;
-    const pl = this.game.player.position; const n = this.graph.randomNodeNear(pl.x, pl.z, 150, 240); if (n < 0) return;
+    // the bubble has two bands: half the cap drives with real physics in the live band (pedestrian ring → trafficLive), the rest
+    // joins further out, to the traffic ring (600 m on Medium), ghosted along their routes until the player comes within `trafficLive`
+    const wantNear = near < Math.ceil(this.maxTraffic / 2);
+    const n = this.graph.randomNodeNear(pl.x, pl.z, wantNear ? rings.npcLive : rings.trafficLive, wantNear ? rings.trafficLive : rings.traffic); if (n < 0) return;
     const node = this.graph.nodes[n]; if (!node.profile || node.profile.road.cls === 'dirt' || node.profile.road.cls === 'highway' && Math.random() < 0.4) return;
     const pick = Math.random() < 0.12 ? TAXI_POOL[Math.floor(Math.random() * TAXI_POOL.length)] : Math.random() < 0.05 ? SERVICE_POOL[Math.floor(Math.random() * SERVICE_POOL.length)] : trafficPick(districtAt(node.x, node.z).id, Math.random(), Math.random());
     const dest = this.graph.nodes[this.graph.randomNodeNear(node.x, node.z, 500, 1600)];
@@ -397,10 +410,10 @@ export class TrafficSystem implements GameSystem {
   fixedUpdate(dt: number) {
     const vm = this.vm; if (!vm || !this.graph) return;
     const g = this.game; const pl = g.player.position; const onFoot = g.player.mode === 'walk' || g.player.mode === 'swim';
-    const live = new Set(vm.vehicles);
+    const live = new Set(vm.vehicles); const liveR2 = g.lod.rings.trafficLive ** 2;
     for (const [v, d] of this.drivers) {
       if (!live.has(v)) { this.drivers.delete(v); continue; }
-      const far = !v.playerInside && ((v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2 > 300 * 300 || !g.terrainStreamer.hasPhysicsAt(v.position.x, v.position.z));
+      const far = !v.playerInside && ((v.position.x - pl.x) ** 2 + (v.position.z - pl.z) ** 2 > liveR2 || !g.terrainStreamer.hasPhysicsAt(v.position.x, v.position.z));
       d.update(dt, vm.vehicles, this.npcs, pl, onFoot, far, this.drivers, this.signals);
     }
   }

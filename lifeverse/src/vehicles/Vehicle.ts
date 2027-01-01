@@ -36,6 +36,10 @@ export class Vehicle {
   fuel: number; damage = 0; odometer = 0; lightsOn = false; engineOn = false; beacon = false;
   owned = false; stolen = false; locked = false; sirenOn = false; ambient = false; label: string | undefined; paint: string;
   driver: string | null = null; passengers: (string | null)[];
+  /** seconds the vehicle has sat idle with nobody at the wheel (it is put to sleep after 1.5 s) */
+  private idleTime = 0;
+  /** far traffic: the driver moves the car along its route kinematically (Traffic.Driver) and the wheel physics are skipped */
+  ghost = false;
   wheelsOnGround = 0; airborne = 0; crashed = 0;
   liftHeight = 0; doorOpen = 0; hornTimer = 0; beaconPhase = -1; wake = 0;
   lastImpact = 0; /** set by the manager when the player is inside */ playerInside = false;
@@ -58,6 +62,8 @@ export class Vehicle {
   private readonly halfExtents: { x: number; y: number; z: number };
   /** body-space z of the collider / hull centre (the body origin sits at the rear axle or stern) */
   private readonly centreZ: number;
+  /** body-space y of the chassis collider centre (see clearOfWorld) */
+  private readonly colliderY: number = 0;
 
   constructor(readonly id: string, readonly spec: VehicleSpec, readonly visual: VehicleVisual, readonly physics: Physics, x: number, y: number, z: number, heading: number, paint: string) {
     this.paint = paint; this.fuel = spec.fuelTank; this.passengers = new Array(Math.max(0, Math.min(spec.extraSeats.length, spec.seats - 1))).fill(null);
@@ -79,6 +85,7 @@ export class Vehicle {
     const comGround = spec.kind === 'supercar' || two(spec) ? spec.wheelRadius * 0.9 : Math.min(spec.wheelRadius * 1.2, halfTrack / 1.7);
     const comY = (spec.drivetrain === 'wheels' ? comGround : spec.drivetrain === 'hull' ? cy * 0.6 : cy) - spec.chassisY;
     const m = spec.mass; const inertia = { x: (m / 3) * (he.y * he.y + he.z * he.z), y: (m / 3) * (he.x * he.x + he.z * he.z), z: (m / 3) * (he.x * he.x + he.y * he.y) };
+    this.colliderY = cy - spec.chassisY;
     const cd = RAPIER.ColliderDesc.cuboid(he.x, he.y, he.z).setTranslation(0, cy - spec.chassisY, centreZ)
       .setMassProperties(m, { x: 0, y: comY - (cy - spec.chassisY), z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 }) // COM is collider-local
       .setFriction(0.5).setRestitution(0.05).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_WORLD | GROUP_VEHICLE | GROUP_PROP | GROUP_PLAYER | GROUP_NPC));
@@ -144,7 +151,15 @@ export class Vehicle {
     this.forwardSpeed = vel.x * _f.x + vel.y * _f.y + vel.z * _f.z; this.speed = Math.hypot(vel.x, vel.y, vel.z); this.velocity.set(vel.x, vel.y, vel.z);
     const engineOk = this.engineOn && this.driveable;
     if (b.isSleeping() && (engineOk && (Math.abs(c.throttle) > 0.05 || Math.abs(c.collective) > 0.05 || Math.abs(c.lift) > 0.05) || this.playerInside)) b.wakeUp();
-    if (s.drivetrain === 'wheels' || s.drivetrain === 'air') this.stepWheels(dt, engineOk);
+    // A car nobody is driving goes to sleep once it has sat still for a moment: the ray-cast wheels would otherwise keep
+    // the body awake forever (their suspension impulses count as motion), and forty parked cars at full physics were most
+    // of the step. Rapier wakes it again on contact (another car, a bullet, the player's shoulder), and the wake-up above
+    // covers somebody getting in. While asleep the wheel step is skipped altogether.
+    const parkedIdle = !this.playerInside && this.driver === null && !engineOk && this.speed < 0.08 && !b.isKinematic() && (s.drivetrain === 'wheels' || s.drivetrain === 'air');
+    this.idleTime = parkedIdle ? this.idleTime + dt : 0;
+    if (parkedIdle && this.idleTime > 1.5 && !b.isSleeping()) b.sleep();
+    const asleep = b.isSleeping();
+    if (!asleep && (s.drivetrain === 'wheels' || s.drivetrain === 'air')) this.stepWheels(dt, engineOk);
     if (s.drivetrain === 'hull' && !b.isKinematic()) this.stepHull(dt, terrain, engineOk);
     if (s.drivetrain === 'air') this.stepAir(dt, terrain, engineOk);
     if (s.kind === 'forklift') this.liftHeight = clamp(this.liftHeight + c.lift * 0.6 * dt, this.visual.liftRange[0], this.visual.liftRange[1]);
@@ -436,15 +451,69 @@ export class Vehicle {
     return p;
   }
   /** hard-place the vehicle (ghost simulation far from the player, rail stock, scripted spawns) and sync its visual */
-  teleport(x: number, y: number, z: number, heading: number, pitch = 0) {
+  /**
+   * Put the vehicle at (x, y, z) facing `heading` (y is the ground under it: the chassis origin goes `chassisY` higher).
+   * A deliberate teleport (anything but the per-frame moves of a ghosted traffic car) also steps the car clear of any
+   * wall, pump or post the destination overlaps — see clearOfWorld. Pass `clear` to force either way.
+   */
+  teleport(x: number, y: number, z: number, heading: number, pitch = 0, clear?: boolean) {
     const b = this.body; const q = yQuat(heading);
     if (pitch !== 0) { const qp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -pitch); const qy = new THREE.Quaternion(q.x, q.y, q.z, q.w).multiply(qp); q.x = qy.x; q.y = qy.y; q.z = qy.z; q.w = qy.w; }
     const cur = b.translation(); const jump = Math.hypot(cur.x - x, cur.z - z) > 40;
+    if ((clear ?? !this.ghost) && !b.isKinematic() && pitch === 0) { const c = this.clearOfWorld(x, y, z, heading); x = c.x; y = c.y; z = c.z; }
     if (b.isKinematic() && !jump) { b.setNextKinematicTranslation({ x, y: y + this.spec.chassisY, z }); b.setNextKinematicRotation(q); } // smooth kinematic motion (velocity is derived)
     else { b.setTranslation({ x, y: y + this.spec.chassisY, z }, true); b.setRotation(q, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); }
     this.position.set(x, y + this.spec.chassisY, z); this.quaternion.set(q.x, q.y, q.z, q.w); this.heading = heading;
     this.visual.root.parent?.position.copy(this.position); this.visual.root.parent?.quaternion.copy(this.quaternion);
     this.syncFromBody(true);
+  }
+  /**
+   * The nearest spot to (x, y, z) where the chassis, facing `heading`, overlaps no static geometry. The static world is a
+   * handful of triangle shells (Physics.staticShell), and a dynamic body left intersecting one is shoved out by the contact
+   * solver far harder than the old solid cuboids did — a car spawned with its tail in a fuel pump used to be nudged half a
+   * metre and now leaves at 8 m/s. So a spawn or a real teleport probes the destination first: forwards and backwards along
+   * the heading, then sideways, out to 7 m, and takes the first clear pose (the ground under it re-measured). Only the
+   * tagged world — buildings, props, interiors, bridge kerbs and trunks — counts; the terrain itself (untagged), the road
+   * and pavement slabs (`deck` shells a car rests on, or clips by a few centimetres on a slope), other vehicles and people
+   * are left to the solver, which handles them gently. A small lift is tried before any sideways move, so a wheel over a
+   * porch step does not move the car off its parking spot.
+   */
+  clearOfWorld(x: number, y: number, z: number, heading: number): { x: number; y: number; z: number } {
+    const w = this.physics.world; const he = this.halfExtents; const shape = new RAPIER.Cuboid(he.x, he.y, he.z); const q = yQuat(heading);
+    const sn = Math.sin(heading), cs = Math.cos(heading); const oy = this.colliderY, oz = this.centreZ;
+    const isObstacle = (c: RAPIER.Collider) => { const t = this.physics.tagOf(c); return !!t && !t.vehicle && !t.deck; };
+    const blocked = (px: number, py: number, pz: number) => {
+      // collider centre in world space: the body origin plus the rotated local offset (0, colliderY, centreZ)
+      const pos = { x: px + oz * sn, y: py + this.spec.chassisY + oy, z: pz + oz * cs };
+      if (w.intersectionWithShape(pos, q, shape, undefined, groups(GROUP_VEHICLE, GROUP_WORLD), undefined, this.body, isObstacle) !== null) return true;
+      // shells created since the last step are not in the broad phase yet: test those directly
+      const reach = he.z + Math.abs(oz) + he.x;
+      for (const f of this.physics.fresh) if (px + reach > f.minX && px - reach < f.maxX && pz + reach > f.minZ && pz - reach < f.maxZ && f.c.isValid() && isObstacle(f.c) && f.c.intersectsShape(shape, pos, q)) return true;
+      return false;
+    };
+    if (!blocked(x, y, z)) return { x, y, z };
+    for (const lift of [0.25, 0.5]) if (!blocked(x, y + lift, z)) return { x, y: y + lift, z };
+    for (const d of [0.4, 0.8, 1.2, 1.8, 2.5, 3.5, 5, 7]) {
+      for (const [fx, fz] of [[sn, cs], [-sn, -cs], [cs, -sn], [-cs, sn]]) {
+        const nx = x + fx * d, nz = z + fz * d;
+        // the ground under the candidate must be the same ground: a probe that lands on top of the pump (or a porch) is no escape
+        const g = this.physics.groundHeight(nx, nz, y + 4, 12); if (g !== null && Math.abs(g + 0.15 - y) > 0.75) continue;
+        const ny = g !== null ? Math.max(y, g + 0.15) : y;
+        if (!blocked(nx, ny, nz)) return { x: nx, y: ny, z: nz };
+      }
+    }
+    return { x, y, z };
+  }
+  /** Does the chassis, where it stands now, intersect a static shell created since the last physics step? */
+  overlapsFreshShell(): boolean {
+    const fresh = this.physics.fresh; if (!fresh.length) return false;
+    const he = this.halfExtents; const p = this.body.translation(); const q = this.body.rotation(); const reach = he.z + Math.abs(this.centreZ) + he.x;
+    const c = this.collider.translation(); const pos = { x: c.x, y: c.y, z: c.z }; // the collider's own world pose (local offset included)
+    const stale = Math.hypot(c.x - p.x, c.z - p.z) > reach + 1; // not yet propagated after a teleport: fall back to the body pose + offset
+    if (stale) { const sn = 2 * (q.w * q.y + q.x * q.z), cs = 1 - 2 * (q.y * q.y + q.x * q.x); pos.x = p.x + this.centreZ * sn; pos.y = p.y + this.colliderY; pos.z = p.z + this.centreZ * cs; }
+    const shape = new RAPIER.Cuboid(he.x, he.y, he.z);
+    for (const f of fresh) { if (p.x + reach < f.minX || p.x - reach > f.maxX || p.z + reach < f.minZ || p.z - reach > f.maxZ || !f.c.isValid()) continue; const t = this.physics.tagOf(f.c); if (!t || t.vehicle || t.deck) continue; if (f.c.intersectsShape(shape, pos, q)) return true; }
+    return false;
   }
   setPose(x: number, y: number, z: number, heading: number) { this.body.setTranslation({ x, y: y + this.spec.chassisY, z }, true); this.body.setRotation(yQuat(heading), true); this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.prevVel.set(0, 0, 0); this.syncFromBody(true); }
   dispose() { if (this.beams) { this.beams.removeFromParent(); this.beams.geometry.dispose(); this.beams = null; } if (this.controller) this.physics.world.removeVehicleController(this.controller); this.physics.removeCollider(this.collider); this.physics.world.removeRigidBody(this.body); this.visual.dispose(); }

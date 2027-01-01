@@ -16,7 +16,7 @@ import type { PlacedBuilding } from './CityPlan';
 import { frontDoor } from './CityPlan';
 import { LOCATIONS, districtAt, rotateLocal, BEACH_SHELVES } from './WorldMap';
 import { Rng } from '../core/Random';
-import { GROUP_WORLD, GROUP_PROP, ALL, groups, quatY } from '../core/Physics';
+import { GROUP_PROP, ALL, groups, quatY, type ShellPart } from '../core/Physics';
 import { loadMint, mintAvailable, mintSuspended, mintFailed, mintMerged, fitHeight, fitLength, mintEntry, mintQuality, PROP_TRIS, type MintModel } from '../assets/Mint';
 
 /** one prop kind: the Mint slug, how it is sized (height or length in metres), its collider footprint, and how it faces */
@@ -226,9 +226,9 @@ export class PropSystem implements GameSystem {
     for (let dz = -PHYSICS_RING; dz <= PHYSICS_RING; dz++) for (let dx = -PHYSICS_RING; dx <= PHYSICS_RING; dx++) {
       const k = (sx + dx) * 1000 + (sz + dz); const list = this.solidBySector.get(k); if (!list) continue; wanted.add(k);
       if (this.sectorColliders.has(k)) continue;
-      const cols: RAPIER.Collider[] = []; const dyn: { s: Spot; body: RAPIER.RigidBody; hy: number }[] = [];
+      const cols: RAPIER.Collider[] = []; const dyn: { s: Spot; body: RAPIER.RigidBody; hy: number }[] = []; const shell: ShellPart[] = [];
       for (const s of list) {
-        if (s.cyl) { const desc = RAPIER.ColliderDesc.cylinder(s.cyl.h / 2, s.cyl.r).setTranslation(s.x, s.y + s.cyl.h / 2, s.z).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8); const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: 'post' }); cols.push(c); continue; }
+        if (s.cyl) { shell.push({ kind: 'cyl', x: s.x, y: s.y + s.cyl.h / 2, z: s.z, r: s.cyl.r, h: s.cyl.h }); continue; }
         const def = PROPS[s.kind]; if (!def) continue; const [hx, hy, hz] = footprint(def).map((v) => v * s.scale) as [number, number, number];
         if (def.mass && (!isSmall(def) || this.dressed.has(s.kind))) {
           // a loose object: a dynamic body with the prop's mass, resting where it was last left
@@ -238,9 +238,10 @@ export class PropSystem implements GameSystem {
           const c = ph.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setMass(def.mass).setFriction(0.9).setRestitution(0.1).setCollisionGroups(groups(GROUP_PROP, ALL)), body);
           ph.tag?.(c, { prop: s.kind, loose: true }); body.sleep(); dyn.push({ s, body, hy }); continue;
         }
-        const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(s.x, s.y + hy, s.z).setRotation(quatY(s.rot)).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
-        const c = ph.world.createCollider(desc); ph.tag?.(c, { prop: s.kind }); cols.push(c);
+        shell.push({ kind: 'box', x: s.x, y: s.y + hy, z: s.z, hx, hy, hz, q: quatY(s.rot) });
       }
+      // the fixed furniture of the sector (benches, bins, posts, planters…) as one triangle shell: one collider instead of hundreds
+      const sc = ph.staticShell?.(shell, 0.8); if (sc) { ph.tag?.(sc, { prop: 'sector' }); cols.push(sc); }
       if (dyn.length) this.dynamics.set(k, dyn);
       this.sectorColliders.set(k, cols);
     }

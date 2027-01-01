@@ -1,3 +1,4 @@
+import RAPIER from '@dimforge/rapier3d-compat';
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { buildCityPlan, frontDoor } from '../src/world/CityPlan';
@@ -24,8 +25,10 @@ describe('interior streamer', () => {
       expect(streamer.inside?.id, `${b.type.interior} inside detection`).toBe(b.id);
       const loaded = (streamer as any).loaded.get(b.id);
       expect(loaded.solid, `${b.type.interior} mesh`).not.toBeNull();
-      expect(loaded.colliders.length, `${b.type.interior} colliders`).toBeGreaterThanOrEqual(3);
-      totalColliders += loaded.colliders.length;
+      // the interior's walls, floors and furniture are one triangle shell (Physics.staticShell): a single collider with at least three boxes' worth of corners
+      expect(loaded.colliders.length, `${b.type.interior} colliders`).toBeGreaterThanOrEqual(1);
+      const shell = loaded.colliders[0]; expect(shell.shapeType(), `${b.type.interior} shell shape`).toBe(RAPIER.ShapeType.TriMesh); expect(shell.vertices().length, `${b.type.interior} shell corners`).toBeGreaterThanOrEqual(3 * 8 * 3);
+      totalColliders += shell.vertices().length / 24;
       const near = registry.best(game.player.position, b.rot + Math.PI);
       void near; // may be null if nothing within reach of the doorway — fine
     }

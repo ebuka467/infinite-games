@@ -73,6 +73,8 @@ export class VehicleManager implements GameSystem {
     const t = this.game.terrain; const phys = this.game.physics.groundHeight(x, z, t.heightAt(x, z) + 60, 120);
     const ground = s.drivetrain === 'hull' ? t.waterLevelAt(x, z) - 0.1 : Math.max(phys ?? t.heightAt(x, z), t.waterLevelAt(x, z));
     const v = new Vehicle(id, s, vis, this.game.physics, x, opts.y ?? ground + 0.15, z, heading, opts.paint ?? s.color);
+    // a spawn spot inside a pump, post or porch step would launch the car off the static shell: step clear of it first
+    if (opts.y === undefined && !v.body.isKinematic()) { const c = v.clearOfWorld(x, ground + 0.15, z, heading); if (c.x !== x || c.z !== z) { x = c.x; z = c.z; v.teleport(c.x, c.y, c.z, heading, 0, false); } }
     v.owned = !!opts.owned; if (opts.fuel !== undefined) v.fuel = opts.fuel; if (opts.damage !== undefined) v.damage = opts.damage; if (opts.odometer !== undefined) v.odometer = opts.odometer;
     if (opts.name) v.label = opts.name;
     this.vehicles.push(v);
@@ -114,18 +116,20 @@ export class VehicleManager implements GameSystem {
 
   /* ───────────── parked ambient cars ───────────── */
   private scanParking() {
-    const g = this.game; const f = g.focus;     const wanted = new Set<string>();
+    const g = this.game; const f = g.focus; const wanted = new Set<string>(); const rings = g.lod.rings;
+    // parked cars fill the streets within 200 m (a density, not a view distance: the same cap spread wider would empty the near kerbs)
+    const parkR = Math.min(200, Math.round(rings.trafficLive * 0.67)); const parkR2 = parkR * parkR;
     for (const p of g.terrain.roadProfiles) {
       const r = p.road; if (r.cls === 'highway' || r.cls === 'dirt' || r.cls === 'runway' || r.cls === 'taxiway' || r.cls === 'airstrip') continue;
       // quick reject by bounding distance of nodes
-      let near = false; for (let i = 0; i < p.nodes.length; i += 4) { const n = p.nodes[i]; if (Math.abs(n.x - f.x) < 220 && Math.abs(n.z - f.z) < 220) { near = true; break; } } if (!near) continue;
+      let near = false; for (let i = 0; i < p.nodes.length; i += 4) { const n = p.nodes[i]; if (Math.abs(n.x - f.x) < parkR + 20 && Math.abs(n.z - f.z) < parkR + 20) { near = true; break; } } if (!near) continue;
       for (let s = PARK_SPACING / 2; s < p.length; s += PARK_SPACING) {
         const key = `${r.id}@${Math.round(s)}`; const h = hashString(key) >>> 0;
         const chance = r.cls === 'street' || r.cls === 'lane' ? 0.34 : 0.14; if ((h % 1000) / 1000 > chance) continue;
         if (s < 16 || s > p.length - 16) continue; // keep junction mouths clear
         const pt = pointAlong(p, s); if (!pt) continue; if (Math.abs(pt.x - f.x) > 200 || Math.abs(pt.z - f.z) > 200) continue;
         if (this.nearJunction(p, pt.x, pt.z)) continue;
-        const d2 = (pt.x - f.x) ** 2 + (pt.z - f.z) ** 2; if (d2 > 200 * 200) continue;
+        const d2 = (pt.x - f.x) ** 2 + (pt.z - f.z) ** 2; if (d2 > parkR2) continue;
         wanted.add(key); if (this.parkedKeys.has(key) || this.ambient.size >= this.maxAmbient) continue;
         const side = (h >>> 4) & 1 ? 1 : -1; const off = p.halfWidth <= 3.6 ? p.halfWidth + 0.6 : p.halfWidth - 0.9; // narrow lanes: park half on the kerb; elsewhere tight against it (the lane points stay a car's width inside, see RoadGraph.lanePoints)
         const x = pt.x + pt.nx * off * side, z = pt.z + pt.nz * off * side; const heading = Math.atan2(pt.tx, pt.tz) + (side > 0 ? 0 : Math.PI);
@@ -139,11 +143,13 @@ export class VehicleManager implements GameSystem {
       }
     }
     this.scanMoorings(wanted); this.scanStands(wanted);
+    // parked cars leave a little beyond the ring they were spawned in; traffic leaves beyond the traffic ring (600 m on Medium)
+    const parkFar2 = (rings.trafficLive + 80) ** 2, trafficFar2 = (rings.traffic + 60) ** 2;
     for (const v of [...this.vehicles]) {
       if (!v.ambient || v === this.current) continue;
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
       const key = [...this.parkedKeys.entries()].find(([, id]) => id === v.id)?.[0];
-      if (d2 > 280 * 280 || (key && !wanted.has(key) && d2 > 120 * 120 && !v.stolen)) this.remove(v);
+      if (d2 > (key ? parkFar2 : trafficFar2) || (key && !wanted.has(key) && d2 > 120 * 120 && !v.stolen)) this.remove(v);
     }
   }
 
@@ -276,6 +282,13 @@ export class VehicleManager implements GameSystem {
   fixedUpdate(dt: number) {
     const g = this.game; const f = g.focus;
     if (this.enterCooldown > 0) this.enterCooldown -= dt;
+    // A chunk's static shell streamed in since the last step: any car standing inside it (teleported ahead of the
+    // streamer, or parked where a building has just loaded) must be moved clear before the solver sees the overlap
+    if (g.physics.fresh.length) for (const v of this.vehicles) {
+      if (v.ghost || v.body.isKinematic() || !v.overlapsFreshShell()) continue;
+      const y = v.position.y - v.spec.chassisY; const c = v.clearOfWorld(v.position.x, y, v.position.z, v.heading);
+      if (c.x !== v.position.x || c.z !== v.position.z || c.y !== y) v.teleport(c.x, c.y, c.z, v.heading, 0, false);
+    }
     if (this.transition) {
       const tr = this.transition; tr.t += dt;
       if (tr.kind === 'enter') {
@@ -298,9 +311,10 @@ export class VehicleManager implements GameSystem {
       ts.ensurePhysicsAt(cur.position.x, cur.position.z); ts.ensurePhysicsAt(cur.position.x + vel.x * look, cur.position.z + vel.z * look);
     }
     this.shuntCooldown = Math.max(0, this.shuntCooldown - dt);
+    const liveR2 = g.lod.rings.trafficLive ** 2;
     for (const v of this.vehicles) {
       const d2 = (v.position.x - f.x) ** 2 + (v.position.z - f.z) ** 2;
-      if (v === cur || d2 < 320 * 320 || v.speed > 0.5) v.fixedUpdate(dt, g.terrain);
+      if (v === cur || (!v.ghost && (d2 < liveR2 || v.speed > 0.5))) v.fixedUpdate(dt, g.terrain);
       // the player's car shunting someone else's: witnesses call it in (the other driver is parked on the horn for a while — Traffic.ts)
       if (v.lastImpact > 4 && cur && v !== cur && !v.playerInside && cur.speed + v.speed > 4 && v.position.distanceToSquared(cur.position) < (v.spec.length + cur.spec.length) ** 2 * 0.5 && this.shuntCooldown <= 0) {
         this.shuntCooldown = 6; events.emit('crime:committed', { kind: 'reckless-driving', severity: Math.min(2, v.lastImpact / 5) });
@@ -371,8 +385,9 @@ export class VehicleManager implements GameSystem {
     this.upgradeTimer += dt; if (this.upgradeTimer > 1.5) { this.upgradeTimer = 0; this.upgradeStandIns(); }
     const g = this.game; const cur = this.current; const night = g.sky.nightFactor > 0.45;
     this.parkScan -= dt; if (this.parkScan <= 0) { this.parkScan = 1.5; this.scanParking(); }
-    const cam = g.camera.camera.position;
+    const cam = g.camera.camera.position; const farLod = g.lod.rings.vehicleFar;
     for (const v of this.vehicles) {
+      v.anim.lodDistance = farLod;
       v.update(dt, night, cam.distanceTo(v.position));
       if (v === cur || v.speed > 0.05 || v.ambient) { const it = this.registry.get(`vehicle:${v.id}`); if (it) { it.x = v.position.x; it.y = v.position.y; it.z = v.position.z; } } // the one you are in moves too — its prompt must be where you step out
     }

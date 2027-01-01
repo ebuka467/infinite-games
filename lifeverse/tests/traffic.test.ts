@@ -66,7 +66,8 @@ describe('collision aftermath', () => {
     const tr = g.getSystem<TrafficSystem>('traffic')!; const vm = g.getSystem<VehicleManager>('vehicles')!;
     h.hold({ forward: true }); h.tick(3); h.release();
     await settle(h, 40, 60);
-    const moving = [...tr.drivers.entries()].filter(([v, d]) => d.kind === 'traffic' && v.speed > 1);
+    // a live car (inside the trafficLive ring, real physics): the far ones are ghosted along their routes and skip the wheel step entirely
+    const moving = [...tr.drivers.entries()].filter(([v, d]) => d.kind === 'traffic' && v.speed > 1 && !v.ghost);
     expect(moving.length).toBeGreaterThan(0);
     const [v, d] = moving[0];
     const horns: string[] = []; const crimes: string[] = [];

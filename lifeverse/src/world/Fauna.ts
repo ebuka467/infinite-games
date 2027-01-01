@@ -132,6 +132,7 @@ export class Fauna implements GameSystem {
   private all: Animal[] = [];
   private t = 0; private acc = 0;
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 });
+  private tmpBase = new THREE.Matrix4(); private tmpL = new THREE.Matrix4(); private tmpPart = new THREE.Matrix4();
   private tmpM = new THREE.Matrix4(); private tmpQ = new THREE.Quaternion(); private tmpP = new THREE.Vector3(); private tmpS = new THREE.Vector3(); private tmpE = new THREE.Euler();
   private hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   private feedTimer = 0;
@@ -242,12 +243,16 @@ export class Fauna implements GameSystem {
     this.acc += dt;
     if (this.acc > 0.5) { this.acc = 0; for (const s of this.spots) { const d = Math.hypot(s.x - f.x, s.z - f.z); s.near = d < NEAR_SPOT; if (s.near && !s.spawned) this.spawn(s); } }
     const feedT = this.feedTarget(); const fi = this.registry.get('fauna:feed'); if (fi && feedT) { fi.x = feedT.x; fi.y = feedT.y + 0.4; fi.z = feedT.z; fi.label = feedT.kind === 'dog' ? 'Give the dog a treat' : feedT.kind === 'cat' ? 'Offer the cat a treat' : 'Scatter bird seed'; }
+    // animals inside the live ring are simulated every frame; beyond it every third frame with a triple step (a sheep 100 m
+    // away grazing in 20 Hz steps is indistinguishable from one at 60 Hz, and the height lookups are what fauna costs)
+    const liveR2 = g.lod.rings.faunaLive ** 2; this.frameNo++;
     for (const [kind, flock] of this.flocks) {
       const def = flock.def; let dirty = false;
       for (const a of flock.animals) {
         const dx = a.x - f.x, dz = a.z - f.z; const d2 = dx * dx + dz * dz;
         if (d2 > FAR * FAR) { if (a.spot.near === false || d2 > FAR * FAR * 2) { this.hide(flock, a); continue; } }
-        this.step(a, def, dt, p, terrain); this.pose(flock, a, def); dirty = true;
+        const far = d2 > liveR2; if (far && (this.frameNo + a.i) % 3 !== 0) continue;
+        this.step(a, def, far ? dt * 3 : dt, p, terrain); this.pose(flock, a, def); dirty = true;
       }
       // only the slots in use are drawn: the meshes are sized to the kind's cap, and a hidden (zero-scale) instance still costs its vertices
       const n = flock.animals.length;
@@ -259,7 +264,7 @@ export class Fauna implements GameSystem {
     // artwork that did not arrive (offline, CDN suspended) is asked for again once a minute while the kind is on screen
     this.skinRetry -= dt; if (this.skinRetry <= 0) { this.skinRetry = 60; for (const [kind, flock] of this.flocks) if (!flock.skinRequested && flock.animals.length) this.requestSkins(kind, flock); }
   }
-  private skinRetry = 60;
+  private skinRetry = 60; private frameNo = 0;
   private hide(flock: Flock, a: Animal) { for (const m of Object.values(flock.meshes)) m.setMatrixAt(a.i, this.hidden); for (const sk of flock.skins) if (sk) sk.setMatrixAt(a.i, this.hidden); }
 
   private step(a: Animal, def: KindDef, dt: number, p: THREE.Vector3, terrain: Game['terrain']) {
@@ -339,13 +344,13 @@ export class Fauna implements GameSystem {
       sk.setMatrixAt(a.i, M); return;
     }
     const body = flock.meshes.body; if (body) body.setMatrixAt(a.i, M);
-    const base = M.clone();
-    const legSwing = (sign: number, m: THREE.InstancedMesh) => { const L = new THREE.Matrix4().makeRotationX(gait * 0.55 * sign); m.setMatrixAt(a.i, base.clone().multiply(L)); };
+    const base = this.tmpBase.copy(M); const L = this.tmpL;
+    const legSwing = (sign: number, m: THREE.InstancedMesh) => { L.makeRotationX(gait * 0.55 * sign); m.setMatrixAt(a.i, this.tmpPart.multiplyMatrices(base, L)); };
     if (flock.meshes.legA) legSwing(1, flock.meshes.legA); if (flock.meshes.legB) legSwing(-1, flock.meshes.legB);
     if (flock.meshes.wingL && flock.meshes.wingR) {
       const flying = a.state === 'fly' || a.state === 'land'; const ang = flying ? Math.sin(this.t * (a.kind === 'gull' ? 7 : 14) + a.phase) * 0.8 * a.flap : 1.25; // folded when perched
-      const L = new THREE.Matrix4().makeRotationZ(ang), R = new THREE.Matrix4().makeRotationZ(-ang);
-      flock.meshes.wingL.setMatrixAt(a.i, base.clone().multiply(L)); flock.meshes.wingR.setMatrixAt(a.i, base.clone().multiply(R));
+      L.makeRotationZ(ang); flock.meshes.wingL.setMatrixAt(a.i, this.tmpPart.multiplyMatrices(base, L));
+      L.makeRotationZ(-ang); flock.meshes.wingR.setMatrixAt(a.i, this.tmpPart.multiplyMatrices(base, L));
     }
   }
 

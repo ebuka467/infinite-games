@@ -60,6 +60,7 @@ export async function createHeadlessGame(opts: { save?: SaveData; name?: string;
   if (opts.seed !== undefined) seedRandom(opts.seed);
   const canvas = document.getElementById('game') as HTMLCanvasElement; const ui = document.getElementById('ui-root') as HTMLElement;
   const game = new Game(canvas, ui, () => undefined);
+  game.adaptiveQuality = false; // the frame-rate governor would read a test's coarse tick(frameDt) as a slow machine and shrink the rings mid-test (tests/lod.test.ts switches it on deliberately)
   const save = opts.save ?? blankSave(defaultAppearance(2), opts.name ?? 'Tester', 42);
   if (opts.systems) Object.assign(save.systems, opts.systems);
   if (!opts.save) { save.player.x = opts.x ?? PLAYER_START.x; save.player.z = opts.z ?? PLAYER_START.z; save.player.heading = PLAYER_START.heading; if (opts.hour !== undefined) save.clock.minute = opts.hour * 60; }

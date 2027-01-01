@@ -10,11 +10,12 @@ import { buildBuilding, type BuildingParts } from '../render/Buildings';
 import { signMaterial } from '../render/Signs';
 import { merge, box } from '../render/Geo';
 import { MAT } from '../render/Materials';
-import type { Physics } from '../core/Physics';
-import { GROUP_WORLD, ALL, groups, quatY } from '../core/Physics';
+import type { Physics, ShellPart } from '../core/Physics';
+import { quatY } from '../core/Physics';
+import { cellDistance } from '../render/Lod';
 
 interface DoorInfo { b: PlacedBuilding; first: number; leaves: number; w: number; h: number; sill: number; z: number; roll: boolean; open: number }
-interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; glass: THREE.Mesh | null; signs: THREE.Mesh | null; doors: THREE.InstancedMesh | null; doorInfo: DoorInfo[]; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean }
+interface BChunk { cx: number; cz: number; solid: THREE.Mesh | null; emissive: THREE.Mesh | null; glass: THREE.Mesh | null; signs: THREE.Mesh | null; doors: THREE.InstancedMesh | null; doorInfo: DoorInfo[]; colliders: RAPIER.Collider[]; animated: THREE.Object3D[]; built: boolean; physics: boolean; /** 'near' draws everything and casts shadows; 'mid' is bodywork, windows and lit panels only */ ring: 'near' | 'mid' }
 
 /** unit door leaf: hinge edge on the local Y axis, leaf spanning x 0..1, y 0..1 */
 const LEAF_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0);
@@ -37,8 +38,13 @@ export class BuildingStreamer {
   private byChunk = new Map<number, PlacedBuilding[]>();
   private chunks = new Map<number, BChunk>();
   private partsCache = new Map<string, BuildingParts>();
-  private focusCx = -999; private focusCz = -999;
-  detailRadius = 4; physicsRadius = 2;
+  private focusCx = -999; private focusCz = -999; private lastFx = 1e9; private lastFz = 1e9; private lastDetail = 0; private lastNear = 0;
+  /** detailed buildings are streamed for every chunk whose nearest edge is within `detailDistance` metres of the focus (the massing boxes
+   * stand in beyond); inside `nearDistance` a chunk also draws its lettered signs and swinging doors and casts shadows */
+  detailDistance = 600; nearDistance = 170; physicsRadius = 2;
+  /** compatibility: the detail horizon expressed in whole chunks (what the old square planner used) */
+  get detailRadius() { return Math.ceil(this.detailDistance / CHUNK); }
+  set detailRadius(r: number) { this.detailDistance = r * CHUNK; }
   /** build budget per frame in ms */
   budgetMs = 6;
   private queue: BChunk[] = [];
@@ -82,14 +88,21 @@ export class BuildingStreamer {
 
   update(fx: number, fz: number, dt: number) {
     const cx = Math.floor((fx + WORLD_HALF) / CHUNK), cz = Math.floor((fz + WORLD_HALF) / CHUNK);
-    if (cx !== this.focusCx || cz !== this.focusCz) {
+    // re-plan when the focus has moved a street's width or the rings changed: the wanted set is a disc in metres, not a square of chunks,
+    // so the corners of the old square (up to 40 % of its chunks) are no longer built
+    const moved = Math.abs(fx - this.lastFx) > 24 || Math.abs(fz - this.lastFz) > 24 || this.detailDistance !== this.lastDetail || this.nearDistance !== this.lastNear;
+    if (moved) {
+      this.lastFx = fx; this.lastFz = fz; this.lastDetail = this.detailDistance; this.lastNear = this.nearDistance;
       this.focusCx = cx; this.focusCz = cz;
-      const wanted = new Set<number>();
-      for (let dz = -this.detailRadius; dz <= this.detailRadius; dz++) for (let dx = -this.detailRadius; dx <= this.detailRadius; dx++) {
-        const k = this.key(cx + dx, cz + dz); if (!this.byChunk.has(k)) continue; wanted.add(k);
-        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, glass: null, signs: null, doors: null, doorInfo: [], colliders: [], animated: [], built: false, physics: false }; this.chunks.set(k, c); }
+      const wanted = new Set<number>(); const R = Math.ceil(this.detailDistance / CHUNK);
+      for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+        const k = this.key(cx + dx, cz + dz); if (!this.byChunk.has(k)) continue;
+        const d = cellDistance(fx, fz, (cx + dx) * CHUNK - WORLD_HALF, (cz + dz) * CHUNK - WORLD_HALF, CHUNK);
+        if (d > this.detailDistance) continue; wanted.add(k);
+        let c = this.chunks.get(k); if (!c) { c = { cx: cx + dx, cz: cz + dz, solid: null, emissive: null, glass: null, signs: null, doors: null, doorInfo: [], colliders: [], animated: [], built: false, physics: false, ring: 'mid' }; this.chunks.set(k, c); }
         const r = Math.max(Math.abs(dx), Math.abs(dz));
         if (r <= this.physicsRadius && !c.physics) this.attachPhysics(c); else if (r > this.physicsRadius && c.physics) this.detachPhysics(c);
+        const ring = d <= this.nearDistance ? 'near' : 'mid'; if (ring !== c.ring) { c.ring = ring; if (c.built) this.applyRing(c); }
       }
       for (const [k, c] of this.chunks) if (!wanted.has(k)) { this.unload(c); this.chunks.delete(k); }
       this.queue = [...this.chunks.values()].filter((c) => !c.built).sort((a, b) => dist(a, cx, cz) - dist(b, cx, cz));
@@ -155,8 +168,20 @@ export class BuildingStreamer {
     const eg = merge(emissive); if (eg) { c.emissive = new THREE.Mesh(eg, MAT.emissive); c.emissive.matrixAutoUpdate = false; this.group.add(c.emissive); }
     const gg = merge(glass); if (gg) { c.glass = new THREE.Mesh(gg, MAT.windowGlass); c.glass.receiveShadow = true; c.glass.matrixAutoUpdate = false; this.group.add(c.glass); }
     const ng = merge(signs); if (ng) { c.signs = new THREE.Mesh(ng, signMaterial()); c.signs.matrixAutoUpdate = false; this.group.add(c.signs); }
-    c.built = true;
+    c.built = true; this.applyRing(c);
   }
+
+  /** What a chunk draws for its ring: the near ring everything, with shadows; the mid ring (beyond `nearDistance`) keeps the bodywork,
+   * windows and lit panels but drops the lettered signs (unreadable from there), the door leaves and the shadow pass. */
+  private applyRing(c: BChunk) {
+    const near = c.ring === 'near';
+    if (c.solid) c.solid.castShadow = near;
+    if (c.signs) c.signs.visible = near;
+    if (c.doors) { c.doors.visible = near; c.doors.castShadow = near; }
+    for (const a of c.animated) a.visible = near;
+  }
+  /** chunks currently built, by ring (perf overlay, tests) */
+  get ringCounts() { let near = 0, mid = 0; for (const c of this.chunks.values()) if (c.built) { if (c.ring === 'near') near++; else mid++; } return { near, mid }; }
 
   /** Instance matrices for one door: hinge frame = building frame, leaf scaled to the opening, swung by `open`. */
   private writeDoor(im: THREE.InstancedMesh, d: DoorInfo) {
@@ -173,15 +198,16 @@ export class BuildingStreamer {
   private attachPhysics(c: BChunk) {
     c.physics = true;
     const list = this.byChunk.get(this.key(c.cx, c.cz)) ?? [];
+    // every wall, step and ledge of the chunk as one triangle shell: one collider instead of a few hundred (see Physics.staticShell)
+    const parts: ShellPart[] = [];
     for (const b of list) {
       const p = this.parts(b); const q = quatY(b.rot); const cs = Math.cos(b.rot), sn = Math.sin(b.rot);
       for (const col of p.colliders) {
         const wx = b.x + col.x * cs + col.z * sn, wz = b.z - col.x * sn + col.z * cs;
-        const desc = RAPIER.ColliderDesc.cuboid(col.hx, col.hy, col.hz).setTranslation(wx, b.y + col.y, wz).setRotation(q).setCollisionGroups(groups(GROUP_WORLD, ALL)).setFriction(0.8);
-        const collider = this.physics.world.createCollider(desc); this.physics.tag(collider, { building: b.id });
-        c.colliders.push(collider);
+        parts.push({ kind: 'box', x: wx, y: b.y + col.y, z: wz, hx: col.hx, hy: col.hy, hz: col.hz, q });
       }
     }
+    const shell = this.physics.staticShell(parts, 0.8); if (shell) { this.physics.tag(shell, { building: 'chunk' }); c.colliders.push(shell); }
   }
   private detachPhysics(c: BChunk) { for (const col of c.colliders) this.physics.world.removeCollider(col, false); c.colliders = []; c.physics = false; }
   private unload(c: BChunk) {

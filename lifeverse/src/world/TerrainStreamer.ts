@@ -11,8 +11,7 @@ import { chunkOrigin } from './ChunkBuilder';
 import { MAT } from '../render/Materials';
 import { buildScatterGroup } from '../render/Vegetation';
 import { disposeObject } from '../render/Geo';
-import type { Physics } from '../core/Physics';
-import { GROUP_WORLD, ALL, groups } from '../core/Physics';
+import type { Physics, ShellPart } from '../core/Physics';
 
 export interface LodConfig { nearRadius: number; midRadius: number; farRadius: number; viewRadius: number; physicsRadius: number; scatterRadius: number }
 export const LOD_PRESETS: Record<'low' | 'medium' | 'high', LodConfig> = {
@@ -49,7 +48,7 @@ export class TerrainStreamer {
   lod: LodConfig = LOD_PRESETS.medium;
   focusCx = -999; focusCz = -999;
   /** chunks (any LOD) resident */
-  get residentCount() { return [...this.slots.values()].filter((s) => s.mesh).length; }
+  get residentCount() { let n = 0; for (const s of this.slots.values()) if (s.mesh) n++; return n; }
   get pendingCount() { return this.queue.length + this.inflight.size; }
   onFirstNearReady: (() => void) | null = null;
   private firstNearFired = false;
@@ -191,7 +190,7 @@ export class TerrainStreamer {
    * streets get kerb/pavement slabs one step higher — so shoes and tyres rest on the surface they appear to touch.
    * Bridges and viaducts (decks well above the ground) additionally get side kerbs.
    */
-  private attachRoadDecks(s: ChunkSlot) {
+  private attachRoadDecks(s: ChunkSlot, parts: ShellPart[], kerbs: ShellPart[]) {
     const [ox, oz] = chunkOrigin(s.cx, s.cz); const x0 = ox, x1 = ox + CHUNK, z0 = oz, z1 = oz + CHUNK;
     const t = this.terrain;
     for (const p of [...t.roadProfiles, ...t.railProfiles]) {
@@ -207,8 +206,7 @@ export class TerrainStreamer {
         const yaw = Math.atan2(dx, dz), pitch = -Math.asin(dy / len);
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
         const thick = 0.3; const midY = (a.y + b.y) / 2 + roadLift;
-        const desc = RAPIER.ColliderDesc.cuboid(p.halfWidth + (lift >= 0.3 ? 0.4 : 0.05), thick, len / 2 + 0.15).setTranslation(mx, midY - thick, mz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.9).setCollisionGroups(groups(GROUP_WORLD, ALL));
-        const c = this.physics.world.createCollider(desc); this.physics.tag(c, { road: p.road.id, deck: true }); s.obstacleColliders.push(c);
+        parts.push({ kind: 'box', x: mx, y: midY - thick, z: mz, hx: p.halfWidth + (lift >= 0.3 ? 0.4 : 0.05), hy: thick, hz: len / 2 + 0.15, q });
         // kerb + pavement slabs (urban streets), broken where the pavement line would cross another carriageway
         const pv = rail ? null : t.pavementOf(p, mx, mz);
         if (pv) {
@@ -217,26 +215,25 @@ export class TerrainStreamer {
             const px = mx + cy * side * off, pz = mz - sy * side * off; // perpendicular offset (same convention as Roads.offset)
             const ex = cy * side * off, ez = -sy * side * off;
             if (t.onOtherRoad(p, px, pz) || t.onOtherRoad(p, a.x + ex, a.z + ez) || t.onOtherRoad(p, b.x + ex, b.z + ez)) continue;
-            const pd = RAPIER.ColliderDesc.cuboid(half, thick, len / 2 + 0.15).setTranslation(px, midY + (pv.lift - roadLift) - thick, pz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setFriction(0.95).setCollisionGroups(groups(GROUP_WORLD, ALL));
-            const pc = this.physics.world.createCollider(pd); this.physics.tag(pc, { road: p.road.id, deck: true }); s.obstacleColliders.push(pc);
+            parts.push({ kind: 'box', x: px, y: midY + (pv.lift - roadLift) - thick, z: pz, hx: half, hy: thick, hz: len / 2 + 0.15, q });
           }
         }
         if (lift > 1.5) { // bridge kerbs so cars don't drift off the side (skipped at junctions so turning traffic is not blocked)
           const junction = this.terrain.roadProfiles.some((o) => o !== p && o.nodes.some((n) => Math.abs(n.x - mx) < 12 && Math.abs(n.z - mz) < 12 && Math.abs(n.y - (a.y + b.y) / 2) < 2));
-          if (!junction) for (const side of [-1, 1]) {
-            const pd = RAPIER.ColliderDesc.cuboid(0.15, 0.2, len / 2 + 0.15).setTranslation(mx + Math.cos(yaw) * side * (p.halfWidth + 0.25), (a.y + b.y) / 2 + 0.1, mz - Math.sin(yaw) * side * (p.halfWidth + 0.25)).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(groups(GROUP_WORLD, ALL));
-            s.obstacleColliders.push(this.physics.world.createCollider(pd));
-          }
+          if (!junction) for (const side of [-1, 1]) kerbs.push({ kind: 'box', x: mx + Math.cos(yaw) * side * (p.halfWidth + 0.25), y: (a.y + b.y) / 2 + 0.1, z: mz - Math.sin(yaw) * side * (p.halfWidth + 0.25), hx: 0.15, hy: 0.2, hz: len / 2 + 0.15, q });
         }
       }
     }
   }
   private attachObstacles(s: ChunkSlot) {
-    this.attachRoadDecks(s);
-    for (const o of s.obstacles) {
-      const desc = RAPIER.ColliderDesc.cylinder(o.h / 2, o.r).setTranslation(o.x, o.y + o.h / 2, o.z).setCollisionGroups(groups(GROUP_WORLD, ALL));
-      s.obstacleColliders.push(this.physics.world.createCollider(desc));
-    }
+    // the chunk's static geometry as two triangle shells (see Physics.staticShell): the ground-like one — decks and pavement
+    // slabs, which a car may rest on or clip harmlessly — and the obstacles: bridge kerbs and tree trunks, which a vehicle
+    // placed by hand must be kept clear of (Vehicle.clearOfWorld only looks at shells that are not tagged `deck`)
+    const decks: ShellPart[] = [], obstacles: ShellPart[] = [];
+    this.attachRoadDecks(s, decks, obstacles);
+    for (const o of s.obstacles) obstacles.push({ kind: 'cyl', x: o.x, y: o.y + o.h / 2, z: o.z, r: o.r, h: o.h });
+    const deck = this.physics.staticShell(decks, 0.9); if (deck) { this.physics.tag(deck, { road: 'chunk', deck: true }); s.obstacleColliders.push(deck); }
+    const obst = this.physics.staticShell(obstacles, 0.9); if (obst) { this.physics.tag(obst, { road: 'chunk', obstacle: true }); s.obstacleColliders.push(obst); }
   }
   private detachObstacles(s: ChunkSlot) { for (const c of s.obstacleColliders) this.physics.world.removeCollider(c, false); s.obstacleColliders = []; }
   private detachPhysics(s: ChunkSlot) { if (s.collider) { this.physics.removeCollider(s.collider); s.collider = null; } this.detachObstacles(s); }
